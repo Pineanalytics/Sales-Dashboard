@@ -97,14 +97,15 @@ export const ROLE_DEFAULT_PAGES: Record<Role, readonly PageKey[]> = {
     "jp-adherence",
     "timestamps",
     "order-360",
+    "order-vs-delivery",
     "principal-kpis",
     "sales-returns",
     "reports",
   ],
   FINANCE_MANAGER: ["executive-summary", "sales", "performance-analysis", "profitability", "receivables", "finance-presentation", "reports"],
   ACCOUNTANT: ["profitability", "receivables", "reports"],
-  LOGISTICS_MANAGER: ["stock", "dormant-stock", "order-360", "sales-returns", "reports"],
-  STORES_MANAGER: ["stock", "dormant-stock", "order-360", "reports"],
+  LOGISTICS_MANAGER: ["stock", "dormant-stock", "order-360", "order-vs-delivery", "sales-returns", "reports"],
+  STORES_MANAGER: ["stock", "dormant-stock", "order-360", "order-vs-delivery", "reports"],
 };
 
 export function roleLabel(role: string): string {

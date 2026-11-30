@@ -2781,6 +2781,32 @@ model SalesLineMonth {
 // Which SFA outlet a SAP invoice reference (NumAtCard) belongs to, looked up in the system that raised it: Pine orders and sales,
 // EABL DMS, Upfield DataEdge, or the Leverage reference that carries the outlet code. The outlet's channel, segment and territory
 // are read from OutletUniverse by (source, outletKey). Written by scripts/db-bridge/customer-outlets/sync.ts.
+/// One order or sale as the field system that raised it recorded it, for the Order vs Delivery module (lib/orderDelivery). Pine orders
+/// and van sales and EABL DMS sales are read from their systems; Upfield DataEdge and Leverage (Centegy) documents are built from the
+/// rows the dashboard already stores (UpfieldTransaction, SalesReturnLine). Written by the sfa-orders job (scripts/db-bridge/sfa-orders),
+/// which replaces each source's rows for the days it reads.
+model SfaOrder {
+  id           String   @id @default(cuid())
+  source       String // "PINE_ORDER" | "PINE_SALE" | "UPFIELD" | "LEVERAGE" | "EABL"
+  sourceKey    String // the document's own id in its system, unique per source
+  ref          String? // the reference SAP carries in NumAtCard, normalized (trimmed, capitals); null when the document has none
+  orderDate    DateTime @db.Date
+  orderTime    DateTime?
+  customerCode String?
+  customerName String
+  repName      String
+  amount       Float
+  lineCount    Int
+  items        Json // [{ code, name, qty, amount }]
+  deliveryDate DateTime? @db.Date // when the system itself records a delivery (Centegy's delivery date)
+  syncToken    String
+  updatedAt    DateTime @updatedAt
+
+  @@unique([source, sourceKey])
+  @@index([orderDate])
+  @@index([ref])
+}
+
 model InvoiceOutlet {
   ref        String   @id // NumAtCard, trimmed and in capitals
   source     String // "PINE" | "LEVERAGE" | "EABL" | "UPFIELD"

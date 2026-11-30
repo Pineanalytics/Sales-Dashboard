@@ -52,6 +52,7 @@ export function AnalyticsShell({
     !pathname?.startsWith("/principal-kpis") &&
     !pathname?.startsWith("/receivables") &&
     !pathname?.startsWith("/my-sales") &&
+    !pathname?.startsWith("/order-vs-delivery") &&
     !(isFinancials && !canViewProfitability);
 
   // Same fallback pattern as the old DashboardShell: the store starts empty
