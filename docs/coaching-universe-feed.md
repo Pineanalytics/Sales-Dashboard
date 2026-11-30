@@ -119,3 +119,20 @@ trends and rep association. Target values, credentials and dashboard-user author
 ## Rep timestamps (`resource=rep-timestamps&codes=<code,...>&from=YYYY-MM-DD&to=YYYY-MM-DD`)
 
 The Coaching app's timestamp report: when a rep was in trade, from `RepCall` (`lib/coachingRepTimestamps.ts`). Per code and day: first and last call (the call records' own Nairobi wall-clock times, as the Timestamps page shows them), hours between them, calls, productive calls and the average gap between calls; plus totals (days worked, average start, finish and hours). For windows of 31 days or less (`callsIncluded: true`) each day also carries every call: time, outlet ID and name, outcome, no-sale reason and the gap since the previous call. No sales value per call. Same limits as `rep-activity` (up to 8 codes, 400 days).
+
+## A rep's orders, stock and credit notes (`resource=rep-orders` / `rep-stock` / `rep-credits`, `&codes=<code,...>`)
+
+Added 30 November 2026 for the Coaching app. One request answers for one rep (all their codes, at most 8) and is worked out when asked; nothing is stored. Rules in
+`lib/coachingRepReports.ts`, reads in `lib/coachingRepReportsQuery.ts`.
+
+- **`rep-orders&month=YYYY-MM`** (default the current month, up to eleven months back): Order vs Delivery (`lib/orderDelivery`) cut to the orders a field system
+  (Pine orders and van sales, Upfield DataEdge, Leverage Centegy, EABL DMS) recorded under the rep's name: totals (placed, invoiced, delivered, not invoiced) and
+  up to 1,500 orders, newest first, each with status, SAP invoice, delivery, flags and its lines. The systems give a name, not a code, so the name is looked up as
+  the outlet universe does it, then in the roster. A name shared with a code that was not asked for matches nobody. A rep with no field orders gets an empty list.
+- **`rep-stock`**: the opening quantities (cases and pieces) of Operations > Stock Balance (`StockActual`) for every principal the rep sells (their outlets'
+  principals and their roster assignments), items with pieces in stock only, returnable empties left out. No values, run rates or cover. Cut by principal, not by
+  the items the rep has sold. `asOf` is the day of the stock snapshot, which the stock sync refreshes through the day.
+- **`rep-credits&month=YYYY-MM`**: `creditNotes` are SAP credit-note lines (`SalesLine`) under the rep's SAP salesperson name (roster names, principal assignment
+  names and rep directory links), one document per credit note and principal, with the reason group of the typed remark. `dataAsOf` is when the month's lines were
+  read (daily at 21:30); null when the month is not held. `distributorReturns` are Centegy return documents (types 18 and 19) for Leverage rep codes. The two are
+  not added together: Centegy credit notes are also posted into SAP.
