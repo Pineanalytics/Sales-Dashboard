@@ -74,6 +74,8 @@ const jobs: Record<JobName, JobDefinition> = {
   "sales-lines": { name: "sales-lines", entry: "scripts/db-bridge/sales-lines-sync.ts", intervalEnv: "SALES_LINES_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "SALES_LINES_DAILY_AT", runOnStartEnv: "SALES_LINES_RUN_ON_START", args: ["--months=2"], nodeOptions: "--max-old-space-size=800" },
   // Links the invoice references of those lines to Pine, EABL DMS, Upfield and Leverage outlets (InvoiceOutlet), for the extract's
   // channel, segment and territory. Once a day after the line sync, and never on start.
+  // Every order or sale the field systems recorded in the last 45 days (Pine, EABL DMS, DataEdge, Centegy), for Order vs Delivery.
+  "sfa-orders": { name: "sfa-orders", entry: "scripts/db-bridge/sfa-orders/sync.ts", intervalEnv: "SFA_ORDERS_INTERVAL_SECONDS", defaultSeconds: 1800, args: ["--days=45"] },
   "customer-outlets": { name: "customer-outlets", entry: "scripts/db-bridge/customer-outlets/sync.ts", intervalEnv: "CUSTOMER_OUTLETS_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "CUSTOMER_OUTLETS_DAILY_AT", runOnStartEnv: "CUSTOMER_OUTLETS_RUN_ON_START", args: ["--months=2"] },
 };
 

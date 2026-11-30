@@ -23,6 +23,7 @@ export const SYNC_JOB_NAMES = [
   "sap-items",
   "sales-lines",
   "customer-outlets",
+  "sfa-orders",
 ] as const;
 
 export type SyncJobName = (typeof SYNC_JOB_NAMES)[number];
@@ -54,6 +55,7 @@ export const SYNC_JOB_INFO: Record<SyncJobName, SyncJobInfo> = {
   "sap-items": { label: "Item master (SAP)" },
   "sales-lines": { label: "Invoice lines for the customer extract (SAP)", heavyWarning: "This reads every SAP invoice line of the current and previous month (about 200,000)." },
   "customer-outlets": { label: "Customer outlets (channel and territory)" },
+  "sfa-orders": { label: "SFA orders (Order vs Delivery)" },
 };
 
 /** The jobs that read the SAP SQL Server: the ones run by the `sap-sync-worker` container (docker-compose.yml). The "SAP jobs"
@@ -66,6 +68,6 @@ export function isSyncJobName(value: unknown): value is SyncJobName {
 
 /** The jobs that have no row of their own in Sync Health (their data tables have no usable freshness
  *  column), so the panel adds one for them from the worker's own run record. */
-export const SYNC_JOBS_WITHOUT_HEALTH_ROW: readonly SyncJobName[] = ["sfa-sales", "purchases", "coverage", "mars-kpis", "eabl", "eabl-customers", "performance", "sap-reps", "pine-reps", "rep-directory", "sap-items", "sales-lines", "customer-outlets"];
+export const SYNC_JOBS_WITHOUT_HEALTH_ROW: readonly SyncJobName[] = ["sfa-sales", "purchases", "coverage", "mars-kpis", "eabl", "eabl-customers", "performance", "sap-reps", "pine-reps", "rep-directory", "sap-items", "sales-lines", "customer-outlets", "sfa-orders"];
 
 export type SyncRunState = "PENDING" | "RUNNING" | "COMPLETED" | "FAILED";

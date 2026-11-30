@@ -142,7 +142,7 @@ services:
       # The worker and API share this private Docker network; keep bridge
       # uploads server-to-server rather than traversing the public proxy.
       PL_BRIDGE_APP_URL: http://pinefrost-analytics-app:3000
-      CONTINUOUS_SYNC_JOBS: active-outlets,customer-outlets
+      CONTINUOUS_SYNC_JOBS: active-outlets,customer-outlets,sfa-orders
       # Incremental passes keep the dashboard current hourly. The bridge
       # itself promotes one pass to a bounded full safety refresh about every
       # 22 hours, so this does not turn into an hourly YTD rebuild. Running on
@@ -154,6 +154,8 @@ services:
       # runs on Nairobi time. Not run on start.
       CUSTOMER_OUTLETS_DAILY_AT: "22:15"
       CUSTOMER_OUTLETS_RUN_ON_START: "false"
+      # SFA orders for Order vs Delivery: every order and sale of the last 45 days from Pine, EABL DMS, DataEdge and Centegy, every 30 minutes.
+      SFA_ORDERS_INTERVAL_SECONDS: 1800
       TZ: Africa/Nairobi
     cpus: 0.75
     mem_limit: 1024m
