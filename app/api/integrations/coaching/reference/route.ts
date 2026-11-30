@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { loadCoachingPerformance } from "@/lib/coachingPerformanceQuery";
 import { loadRepActivity, MAX_ACTIVITY_CODES, MAX_ACTIVITY_DAYS } from "@/lib/coachingRepActivityQuery";
+import { loadRepCredits, loadRepOrders, loadRepStock, reportMonth } from "@/lib/coachingRepReportsQuery";
 import { loadRepTimestamps, MAX_TIMESTAMP_CALL_DAYS } from "@/lib/coachingRepTimestamps";
 import { getUnifiedLocations } from "@/lib/locationUnify/source";
 import { historySnapshot, paginate, universeSnapshot } from "@/lib/universeFeed";
@@ -36,7 +37,11 @@ function boundedPageSize(value: string | null) {
  * (resource=universe) and its monthly buying and call history per outlet and
  * principal (resource=universe-history); by the business's decision those two
  * DO carry sales values and tiers, so the Coaching app can read buying trends
- * and rep association by principal. Target values, credentials and
+ * and rep association by principal. Since 2026-11-30 it also answers for one
+ * rep at a time with their field orders against SAP invoices and deliveries
+ * (resource=rep-orders), the opening quantities in stock for the principals
+ * they sell (resource=rep-stock, no values) and their credit notes and returns
+ * (resource=rep-credits). Target values, credentials and
  * dashboard-user authorization data never leave Pinefrost Analytics. The two applications
  * retain independent authentication until an explicit SSO project is approved.
  */
@@ -137,6 +142,18 @@ export async function GET(request: NextRequest) {
     if (!Number.isFinite(days) || days < 1 || days > MAX_ACTIVITY_DAYS) return NextResponse.json({ error: `The window must be 1 to ${MAX_ACTIVITY_DAYS} days.` }, { status: 400 });
     const reps = await loadRepTimestamps(codes, start, endExclusive);
     return NextResponse.json({ syncedAt: new Date().toISOString(), from, to, callsIncluded: days <= MAX_TIMESTAMP_CALL_DAYS, reps }, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  if (resource === "rep-orders" || resource === "rep-stock" || resource === "rep-credits") {
+    // A rep's own orders against deliveries, the opening stock of what they sell, and their credit notes: see lib/coachingRepReports.ts.
+    const codes = [...new Set((url.searchParams.get("codes") ?? "").split(",").map((c) => c.trim()).filter((c) => /^[A-Za-z0-9._-]{1,30}$/.test(c)))].slice(0, MAX_ACTIVITY_CODES);
+    if (codes.length === 0) return NextResponse.json({ error: "codes is required." }, { status: 400 });
+    const headers = { "Cache-Control": "no-store" };
+    if (resource === "rep-stock") return NextResponse.json({ syncedAt: new Date().toISOString(), ...(await loadRepStock(codes)) }, { headers });
+    const month = reportMonth(url.searchParams.get("month"));
+    if (!month) return NextResponse.json({ error: "month must be YYYY-MM within the last twelve months." }, { status: 400 });
+    const report = resource === "rep-orders" ? await loadRepOrders(codes, month) : await loadRepCredits(codes, month);
+    return NextResponse.json({ syncedAt: new Date().toISOString(), ...report }, { headers });
   }
 
   if (resource === "performance") {

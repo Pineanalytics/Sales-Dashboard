@@ -25,11 +25,22 @@ export const MAX_WINDOW_DAYS = 92;
 
 const cache = new Map<string, { at: number; analysis: Analysis; lastSync: string | null }>();
 
-/** The full analysis for orders placed from `from` to `to` (inclusive, yyyy-mm-dd), reused for five minutes. */
+const building = new Map<string, Promise<{ analysis: Analysis; lastSync: string | null }>>();
+
+/** The full analysis for orders placed from `from` to `to` (inclusive, yyyy-mm-dd), reused for five minutes. Requests arriving while one is
+ *  being worked out share it: many reps open their orders at the same time. */
 export async function loadOrderDelivery(from: Date, toInclusive: Date): Promise<{ analysis: Analysis; lastSync: string | null }> {
   const key = `${from.toISOString()}|${toInclusive.toISOString()}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
+  const running = building.get(key);
+  if (running) return running;
+  const work = analyseWindow(key, from, toInclusive).finally(() => building.delete(key));
+  building.set(key, work);
+  return work;
+}
+
+async function analyseWindow(key: string, from: Date, toInclusive: Date): Promise<{ analysis: Analysis; lastSync: string | null }> {
   const toExclusive = new Date(toInclusive.getTime() + DAY_MS);
   const loadFrom = new Date(from.getTime() - MARGIN_DAYS * DAY_MS);
   const loadTo = new Date(toExclusive.getTime() + MARGIN_DAYS * DAY_MS);

@@ -42,12 +42,9 @@ export const nameKey = (value: string | null | undefined): string => (value ?? "
 const add = (map: Map<string, Set<string>>, key: string, code: string) => map.set(key, (map.get(key) ?? new Set()).add(code));
 const onlyOne = (set: Set<string> | undefined): string | null => (set && set.size === 1 ? [...set][0] : null);
 
-/**
- * SAP sales rows that carry no employee code (the sync matches a SAP salesperson name only against the one SAP name on the employee record, so a name given on a principal
- * assignment, such as a van name, comes through unmatched) belong to the employee the roster names it for, exactly as Rep Performance attributes them by name. The principal
- * narrows it when the row has one; a name that two employees share is never guessed. Rows are added up per employee code and day.
- */
-export function foldSapRowsByName(rows: SapRowByName[], roster: RosterNames[]): RepSapDayFact[] {
+/** Which employee a SAP salesperson name belongs to: by the name the roster gives them for that principal, else by the name alone. A name two
+ *  employees share is never guessed. */
+export function sapNameResolver(roster: RosterNames[]): (sapName: string, principal?: string | null) => string | null {
   const byName = new Map<string, Set<string>>();
   const byPrincipalName = new Map<string, Set<string>>();
   for (const e of roster) {
@@ -57,14 +54,22 @@ export function foldSapRowsByName(rows: SapRowByName[], roster: RosterNames[]): 
       if (e.principal) add(byPrincipalName, `${nameKey(e.principal)}|${key}`, e.employeeCode);
     }
   }
+  return (sapName, principal) => {
+    const key = nameKey(sapName);
+    return (principal ? onlyOne(byPrincipalName.get(`${nameKey(principal)}|${key}`)) : null) ?? onlyOne(byName.get(key));
+  };
+}
 
+/**
+ * SAP sales rows that carry no employee code (the sync matches a SAP salesperson name only against the one SAP name on the employee record, so a name given on a principal
+ * assignment, such as a van name, comes through unmatched) belong to the employee the roster names it for, exactly as Rep Performance attributes them by name. The principal
+ * narrows it when the row has one; a name that two employees share is never guessed. Rows are added up per employee code and day.
+ */
+export function foldSapRowsByName(rows: SapRowByName[], roster: RosterNames[]): RepSapDayFact[] {
+  const employeeFor = sapNameResolver(roster);
   const folded = new Map<string, RepSapDayFact>();
   for (const row of rows) {
-    const key = nameKey(row.sapName);
-    const code =
-      row.employeeCode ??
-      (row.principal ? onlyOne(byPrincipalName.get(`${nameKey(row.principal)}|${key}`)) : null) ??
-      onlyOne(byName.get(key));
+    const code = row.employeeCode ?? employeeFor(row.sapName, row.principal);
     if (!code) continue;
     const id = `${code}|${row.date}`;
     const have = folded.get(id);
