@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import {
-  orderRepMatcher, repPrincipals, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock, type RepCreditLine, type UniverseRep,
+  eablSalesmanCode, orderRepMatcher, repPrincipals, sapInvoicing, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock, type RepCreditLine, type UniverseRep,
 } from "@/lib/coachingRepReports";
 import { reportMonth } from "@/lib/coachingRepReportsQuery";
 import type { OrderRow } from "@/lib/orderDelivery/analysis";
@@ -41,6 +41,27 @@ describe("whose order it is", () => {
     expect(orderRepMatcher(universe, roster, ["700"])("EABL", "")).toBeNull();
   });
 
+  it("reads an EABL salesman from the document number", () => {
+    expect(eablSalesmanCode("CSPFL038000118")).toBe("PFL038");
+    expect(eablSalesmanCode("cspfl0034000007")).toBe("PFL0034");
+    expect(eablSalesmanCode("CSPFL009003300")).toBe("PFL009");
+    expect(eablSalesmanCode("12345")).toBeNull();
+    expect(eablSalesmanCode(null)).toBeNull();
+  });
+
+  it("gives an EABL order to the salesman in its number, whatever the name says", () => {
+    const eabl: UniverseRep[] = [
+      { source: "EABL", repName: "ISAAC NJOROGE-NDARAGWA", repCode: "PFL031", principal: "EABL-Nyahururu" },
+      { source: "EABL", repName: "David Theuri", repCode: "PFL007", principal: "EABL-Nyeri" },
+    ];
+    const match = orderRepMatcher(eabl, [], ["PFL031"]);
+    expect(match("EABL", "I. Njoroge", "CSPFL031000118")).toBe("PFL031");
+    expect(match("EABL", "ISAAC NJOROGE-NDARAGWA", "CSPFL007000002")).toBeNull();
+    // A number holding no code anyone has falls back to the name.
+    expect(match("EABL", "ISAAC NJOROGE-NDARAGWA", "CSPFL999000002")).toBe("PFL031");
+    expect(match("PINE_ORDER", "someone", "CSPFL031000118")).toBeNull();
+  });
+
   it("keeps a system to its own names", () => {
     expect(orderRepMatcher(universe, [], ["UPF01"])("PINE_ORDER", "Peter Kamau")).toBeNull();
   });
@@ -62,6 +83,27 @@ describe("rep orders", () => {
     expect(report.summary).toMatchObject({ placed: 2, placedValue: 350, invoiced: 1, invoicedValue: 250, delivered: 1, notInvoiced: 1, notInvoicedValue: 100 });
     expect(report.orders[1]).toMatchObject({ invoiceNo: "9001", invoiceAmount: 240, principal: "Mars-Nairobi", invoicedTwice: true, status: "Delivered" });
     expect(report.orders[1].items.map((i) => i.name)).toEqual(["B", "Bar"]);
+  });
+});
+
+describe("reps whose sales SAP does not invoice", () => {
+  const van = order({ source: "PINE_SALE", sourceLabel: "Pine van sale", delivered: true, deliveredVia: "Van sale", deliveryDate: "2026-11-27", status: "Delivered, not invoiced" });
+  const invoice = { docNum: "5", docDate: "2026-11-27", netSales: 100, sfaCustomer: "Shop", accountName: "Shop", repName: "X", principal: "Mars-Nairobi", nameScore: 1 };
+  const byAmount: OrderRow = { ...van, id: "3", status: "Delivered", invoiceCount: 1, invoice: { ...invoice, matchedBy: "Customer & amount" } };
+
+  it("is only the van seller with nothing tying them to SAP", () => {
+    expect(sapInvoicing([van, byAmount], false)).toBe(false);
+    expect(sapInvoicing([van], true)).toBe(true);
+    expect(sapInvoicing([van, { ...byAmount, invoice: { ...invoice, matchedBy: "Reference" } }], false)).toBe(true);
+    expect(sapInvoicing([van, order({})], false)).toBe(true);
+    expect(sapInvoicing([], false)).toBe(true);
+  });
+
+  it("shows orders and deliveries and no invoice figures", () => {
+    const report = shapeRepOrders([van, byAmount], new Map(), false);
+    expect(report.sapInvoiced).toBe(false);
+    expect(report.summary).toMatchObject({ placed: 2, delivered: 2, invoiced: 0, notInvoiced: 0, notInvoicedValue: 0 });
+    expect(report.orders.map((o) => [o.status, o.invoiceNo])).toEqual([["Delivered", null], ["Delivered", null]]);
   });
 });
 
