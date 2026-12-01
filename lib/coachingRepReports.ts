@@ -9,7 +9,7 @@
 // Pure, so it is tested without a database; lib/coachingRepReportsQuery.ts reads the rows.
 
 import { isEmptiesItem } from "@/lib/brandMapping";
-import { nameKey, type RosterNames } from "@/lib/coachingRepActivity";
+import { nameKey, sapNameResolver, type RosterNames } from "@/lib/coachingRepActivity";
 import { classifyReason, reasonLabel } from "@/lib/creditNotes/reasons";
 import { funnel, type OrderRow, type OrderStatus } from "@/lib/orderDelivery/analysis";
 import type { SfaItem, SfaSource } from "@/lib/orderDelivery/sources";
@@ -127,6 +127,13 @@ export interface RepOrdersReport {
  */
 export function sapInvoicing(rows: OrderRow[], hasSapSales: boolean): boolean {
   return hasSapSales || rows.length === 0 || rows.some((r) => r.source !== "PINE_SALE" || r.invoice?.matchedBy === "Reference");
+}
+
+/** Whether any of these SAP sales rows, none carrying an employee code, is under a name that points to one of the asked-for codes and nobody
+ *  else. A name several people share (a placeholder such as "Admin Nairobi", a van two reps are listed on) says nothing about who sold. */
+export function soldUnderOwnName(rows: { sapName: string; principal: string }[], roster: RosterNames[], codes: string[]): boolean {
+  const employeeFor = sapNameResolver(roster);
+  return rows.some((r) => codes.includes(employeeFor(r.sapName, r.principal) ?? ""));
 }
 
 /** `rows` are already the rep's own, newest first (the analysis sorts them); `items` holds each listed order's lines. */

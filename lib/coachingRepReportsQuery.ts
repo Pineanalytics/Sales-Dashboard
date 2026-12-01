@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { sapNameResolver, type RosterNames } from "@/lib/coachingRepActivity";
 import { loadRosterNames } from "@/lib/coachingRepActivityQuery";
 import {
-  MAX_REP_ORDERS, orderRepMatcher, principalId, repPrincipals, sapInvoicing, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock,
+  MAX_REP_ORDERS, orderRepMatcher, principalId, repPrincipals, sapInvoicing, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock, soldUnderOwnName,
   type UniverseRep,
 } from "@/lib/coachingRepReports";
 import { loadOrderDelivery } from "@/lib/orderDelivery/load";
@@ -55,17 +55,17 @@ export async function loadRepOrders(codes: string[], window: NonNullable<ReturnT
   return { month: window.month, lastSync, ...shapeRepOrders(mine, items, sapInvoiced) };
 }
 
-/** Whether SAP holds sales under the rep's codes or roster names in the report's month or the two before it. */
+/** Whether SAP holds sales under the rep's codes, or under a name that is theirs alone, in the report's month or the two before it. */
 async function hasSapSales(codes: string[], roster: RosterNames[], monthStart: Date): Promise<boolean> {
+  const date = { gte: new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() - 2, 1)) };
+  if (await prisma.dailySalesRepActual.findFirst({ where: { date, employeeCode: { in: codes } }, select: { id: true } })) return true;
   const names = [...new Set(roster.filter((e) => codes.includes(e.employeeCode)).flatMap((e) => [e.pineName, e.sapName]).map((n) => n?.trim() ?? "").filter(Boolean))];
-  const found = await prisma.dailySalesRepActual.findFirst({
-    where: {
-      date: { gte: new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() - 2, 1)) },
-      OR: [{ employeeCode: { in: codes } }, ...names.map((name) => ({ employeeCode: null, sapName: { equals: name, mode: "insensitive" as const } }))],
-    },
-    select: { id: true },
+  if (!names.length) return false;
+  const rows = await prisma.dailySalesRepActual.groupBy({
+    by: ["sapName", "principal"],
+    where: { date, employeeCode: null, OR: names.map((name) => ({ sapName: { equals: name, mode: "insensitive" as const } })) },
   });
-  return found !== null;
+  return soldUnderOwnName(rows, roster, codes);
 }
 
 export async function loadRepStock(codes: string[]) {

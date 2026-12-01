@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import {
-  eablSalesmanCode, orderRepMatcher, repPrincipals, sapInvoicing, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock, type RepCreditLine, type UniverseRep,
+  eablSalesmanCode, orderRepMatcher, repPrincipals, sapInvoicing, shapeDistributorReturns, soldUnderOwnName, shapeRepCreditNotes, shapeRepOrders, shapeRepStock, type RepCreditLine, type UniverseRep,
 } from "@/lib/coachingRepReports";
 import { reportMonth } from "@/lib/coachingRepReportsQuery";
 import type { OrderRow } from "@/lib/orderDelivery/analysis";
@@ -97,6 +97,16 @@ describe("reps whose sales SAP does not invoice", () => {
     expect(sapInvoicing([van, { ...byAmount, invoice: { ...invoice, matchedBy: "Reference" } }], false)).toBe(true);
     expect(sapInvoicing([van, order({})], false)).toBe(true);
     expect(sapInvoicing([], false)).toBe(true);
+  });
+
+  it("does not take sales under a shared name as the rep's", () => {
+    const roster = [
+      { employeeCode: "1172", pineName: "Hilda Mieni", sapName: "Admin Nairobi" },
+      { employeeCode: "1199", pineName: "Zipporah Wandii", sapName: "Admin Nairobi" },
+    ];
+    expect(soldUnderOwnName([{ sapName: "Admin Nairobi", principal: "Mars-Nairobi" }], roster, ["1172"])).toBe(false);
+    expect(soldUnderOwnName([{ sapName: "HILDA MIENI", principal: "Mars-Nairobi" }], roster, ["1172"])).toBe(true);
+    expect(soldUnderOwnName([{ sapName: "Hilda Mieni", principal: "Mars-Nairobi" }], roster, ["1199"])).toBe(false);
   });
 
   it("shows orders and deliveries and no invoice figures", () => {
