@@ -49,7 +49,7 @@ export function TotalOutstandingTab({ receivables, debtAttribution }: { receivab
     <div id="total-outstanding" className="@container flex flex-col gap-4">
       <SectionCard title="Debtors & Total Outstanding" accent="red">
         <div className="grid grid-cols-1 gap-3 @sm:grid-cols-3">
-          <KpiCard accent="mission" label="Overall debt" value={money(receivables.ledgerBalance)} sublabel={`${receivables.customerCount} customers`} />
+          <KpiCard accent="mission" label="Overall debt" value={money(receivables.ledgerBalance)} sublabel={`${receivables.customersWithBalance.toLocaleString()} customers with a balance`} />
           <KpiCard accent="growth" label="Current debt" value={money(buckets.current)} sublabel="Within 30 days" />
           <KpiCard accent="quarter" label="Overdue debt" value={money(overdue)} sublabel="Over 30 days past due" />
         </div>

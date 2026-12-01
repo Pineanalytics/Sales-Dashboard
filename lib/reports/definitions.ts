@@ -941,7 +941,7 @@ const receivablesReport: ReportDefinition = {
       generatedAt: new Date(),
       summary: [
         { label: "Outstanding", value: d.masterBalance.toLocaleString() },
-        { label: "Customers", value: d.customerCount.toLocaleString() },
+        { label: "Customers With a Balance", value: d.customersWithBalance.toLocaleString() },
         { label: "Credit Limit Breaches", value: d.creditLimitBreaches.toLocaleString() },
         { label: "Open Items", value: d.openItemCount.toLocaleString() },
       ],

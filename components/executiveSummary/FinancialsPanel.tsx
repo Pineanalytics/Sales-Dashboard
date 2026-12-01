@@ -63,7 +63,7 @@ export function FinancialsPanel({
             <p className="text-xs text-muted">Receivables have not synced yet.</p>
           ) : (
             <div className="grid grid-cols-1 gap-3 @sm:grid-cols-3">
-              <KpiCard accent="mission" label="Outstanding" value={formatCompact(receivables.masterBalance)} sublabel={`${receivables.customerCount} customers`} />
+              <KpiCard accent="mission" label="Outstanding" value={formatCompact(receivables.masterBalance)} sublabel={`${receivables.customersWithBalance.toLocaleString()} customers with a balance`} />
               <KpiCard accent="growth" label="61+ Days Overdue" value={formatCompact(atRiskBalance)} />
               <KpiCard
                 accent="quarter"

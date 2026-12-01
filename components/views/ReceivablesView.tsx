@@ -46,7 +46,7 @@ export function ReceivablesSummary({ data }: { data: ReceivablesDashboard }) {
         <Badge tier={Math.abs(data.variance) <= 5 ? "good" : "bad"}>Ledger variance {money(data.variance)}</Badge>
       </div>
       <KpiGrid>
-        <ReceivablesKpi label="Open receivables" value={money(data.ledgerBalance)} sublabel={`${formatNumber(data.customerCount)} customers`} />
+        <ReceivablesKpi label="Open receivables" value={money(data.ledgerBalance)} sublabel={`${formatNumber(data.customersWithBalance)} customers with a balance`} />
         <ReceivablesKpi label="Overdue" value={money(overdue)} sublabel="Past contractual due date" />
         <ReceivablesKpi label="Over 90 days" value={money(data.buckets["Over 90 days"])} sublabel="Requires collection action" />
         <ReceivablesKpi label="Credit-limit breaches" value={formatNumber(data.creditLimitBreaches)} sublabel="Across all synced customers" />

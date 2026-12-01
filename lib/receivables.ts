@@ -16,9 +16,31 @@ export function ageBucket(dueDate: Date, asOf: Date): AgeingBucket {
   return "Over 90 days";
 }
 
+/** Open items that net to nothing leave floating-point dust, which is not a balance. */
+const ZERO_BALANCE = 0.005;
+
+/** The headline debtor figures every Finance screen shares, on the same rule as Global Ageing (lib/globalAgeing.ts):
+ *  a customer counts when its open items or its post-dated cheques do not net to nothing. The sync run's
+ *  customerCount is every customer record in SAP, most of whom owe nothing, so it is not shown as "customers". */
+export function summarizeDebtors(
+  openByCustomer: { customerCode: string; total: number }[],
+  cheques: { customerCode: string; amount: number }[]
+): { customersWithBalance: number; pdqCheques: number; pdqChequeCount: number } {
+  const pdqByCustomer = new Map<string, number>();
+  for (const cheque of cheques) pdqByCustomer.set(cheque.customerCode, (pdqByCustomer.get(cheque.customerCode) ?? 0) + cheque.amount);
+  const withBalance = new Set<string>();
+  for (const row of openByCustomer) if (Math.abs(row.total) > ZERO_BALANCE) withBalance.add(row.customerCode);
+  for (const [customerCode, total] of pdqByCustomer) if (Math.abs(total) > ZERO_BALANCE) withBalance.add(customerCode);
+  return { customersWithBalance: withBalance.size, pdqCheques: cheques.reduce((sum, c) => sum + c.amount, 0), pdqChequeCount: cheques.length };
+}
+
 export interface ReceivablesDashboard {
   asOf: string;
-  customerCount: number;
+  /** Customers with an open balance or a post-dated cheque held. */
+  customersWithBalance: number;
+  /** Post-dated cheques held. Total debts = ledgerBalance + pdqCheques. */
+  pdqCheques: number;
+  pdqChequeCount: number;
   openItemCount: number;
   masterBalance: number;
   ledgerBalance: number;
@@ -32,7 +54,7 @@ export interface ReceivablesDashboard {
 
 /** The totals-only part of the receivables dashboard: what the Executive Summary and the Finance
  *  Presentation actually show. */
-export type ReceivablesSummary = Pick<ReceivablesDashboard, "asOf" | "customerCount" | "openItemCount" | "masterBalance" | "ledgerBalance" | "variance" | "creditLimitBreaches" | "buckets">;
+export type ReceivablesSummary = Pick<ReceivablesDashboard, "asOf" | "customersWithBalance" | "pdqCheques" | "pdqChequeCount" | "openItemCount" | "masterBalance" | "ledgerBalance" | "variance" | "creditLimitBreaches" | "buckets">;
 
 /** The same totals as getReceivablesDashboard(), worked out in the database. The full dashboard reads
  *  every customer and every open item and ships both lists to the browser (about 2 MB); the two screens
@@ -44,7 +66,9 @@ export async function getReceivablesSummary(): Promise<ReceivablesSummary | null
   if (!latest) return null;
 
   const asOfDate = latest.sourceDate.toISOString().slice(0, 10);
-  const [bucketRows, breachRows] = await Promise.all([
+  const [owedRows, cheques, bucketRows, breachRows] = await Promise.all([
+    prisma.receivableOpenItem.groupBy({ by: ["customerCode"], _sum: { openBalance: true } }),
+    prisma.receivablesPostDatedCheque.findMany({ select: { customerCode: true, amount: true } }),
     prisma.$queryRaw<{ bucket: string; total: number }[]>(Prisma.sql`
       SELECT CASE
                WHEN (${asOfDate}::date - "dueDate") <= 0 THEN ${BUCKETS[0]}::text
@@ -69,7 +93,7 @@ export async function getReceivablesSummary(): Promise<ReceivablesSummary | null
 
   return {
     asOf: latest.sourceDate.toISOString(),
-    customerCount: latest.customerCount,
+    ...summarizeDebtors(owedRows.map((row) => ({ customerCode: row.customerCode, total: row._sum.openBalance ?? 0 })), cheques),
     openItemCount: latest.openItemCount,
     masterBalance: latest.masterBalance,
     ledgerBalance: latest.ledgerBalance,
@@ -83,9 +107,10 @@ export async function getReceivablesDashboard(): Promise<ReceivablesDashboard | 
   const latest = await prisma.receivablesSyncRun.findFirst({ orderBy: { completedAt: "desc" } });
   if (!latest) return null;
 
-  const [customers, openItems] = await Promise.all([
+  const [customers, openItems, cheques] = await Promise.all([
     prisma.customerCreditProfile.findMany({ include: { creditTerm: true }, orderBy: { masterBalance: "desc" } }),
     prisma.receivableOpenItem.findMany({ select: { customerCode: true, documentRef: true, dueDate: true, openBalance: true }, orderBy: { openBalance: "desc" } }),
+    prisma.receivablesPostDatedCheque.findMany({ select: { customerCode: true, amount: true } }),
   ]);
   const buckets = Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<AgeingBucket, number>;
   const byCustomer = new Map<string, Record<AgeingBucket, number>>();
@@ -137,7 +162,7 @@ export async function getReceivablesDashboard(): Promise<ReceivablesDashboard | 
 
   return {
     asOf: latest.sourceDate.toISOString(),
-    customerCount: latest.customerCount,
+    ...summarizeDebtors(Array.from(byCustomer, ([customerCode, row]) => ({ customerCode, total: BUCKETS.reduce((sum, bucket) => sum + row[bucket], 0) })), cheques),
     openItemCount: latest.openItemCount,
     masterBalance: latest.masterBalance,
     ledgerBalance: latest.ledgerBalance,
