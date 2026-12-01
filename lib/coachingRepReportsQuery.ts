@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { sapNameResolver, type RosterNames } from "@/lib/coachingRepActivity";
 import { loadRosterNames } from "@/lib/coachingRepActivityQuery";
 import {
-  MAX_REP_ORDERS, orderRepMatcher, principalId, repPrincipals, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock,
+  MAX_REP_ORDERS, orderRepMatcher, principalId, repPrincipals, sapInvoicing, shapeDistributorReturns, shapeRepCreditNotes, shapeRepOrders, shapeRepStock,
   type UniverseRep,
 } from "@/lib/coachingRepReports";
 import { loadOrderDelivery } from "@/lib/orderDelivery/load";
@@ -46,11 +46,26 @@ export function reportMonth(value: string | null, now = new Date()): { month: st
 export async function loadRepOrders(codes: string[], window: NonNullable<ReturnType<typeof reportMonth>>) {
   const [{ analysis, lastSync }, universe, roster] = await Promise.all([loadOrderDelivery(window.start, window.lastDay), universeReps(), loadRosterNames()]);
   const match = orderRepMatcher(universe, roster, codes);
-  const mine = analysis.orders.filter((o) => match(o.source, o.repName) !== null);
+  const mine = analysis.orders.filter((o) => match(o.source, o.repName, o.ref) !== null);
+  // SAP's sales are only looked up when the orders themselves show no tie to SAP.
+  const sapInvoiced = sapInvoicing(mine, false) || (await hasSapSales(codes, roster, window.start));
   const ids = mine.slice(0, MAX_REP_ORDERS).map((o) => o.id);
   const stored = ids.length ? await prisma.sfaOrder.findMany({ where: { id: { in: ids } }, select: { id: true, items: true } }) : [];
   const items = new Map(stored.map((o) => [o.id, Array.isArray(o.items) ? (o.items as unknown as SfaItem[]) : []]));
-  return { month: window.month, lastSync, ...shapeRepOrders(mine, items) };
+  return { month: window.month, lastSync, ...shapeRepOrders(mine, items, sapInvoiced) };
+}
+
+/** Whether SAP holds sales under the rep's codes or roster names in the report's month or the two before it. */
+async function hasSapSales(codes: string[], roster: RosterNames[], monthStart: Date): Promise<boolean> {
+  const names = [...new Set(roster.filter((e) => codes.includes(e.employeeCode)).flatMap((e) => [e.pineName, e.sapName]).map((n) => n?.trim() ?? "").filter(Boolean))];
+  const found = await prisma.dailySalesRepActual.findFirst({
+    where: {
+      date: { gte: new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() - 2, 1)) },
+      OR: [{ employeeCode: { in: codes } }, ...names.map((name) => ({ employeeCode: null, sapName: { equals: name, mode: "insensitive" as const } }))],
+    },
+    select: { id: true },
+  });
+  return found !== null;
 }
 
 export async function loadRepStock(codes: string[]) {

@@ -39,12 +39,19 @@ const collect = (map: Map<string, Set<string>>, key: string, code: string) => {
   if (key) map.set(key, (map.get(key) ?? new Set()).add(code));
 };
 
+/** The salesman code an EABL DMS document number carries: a two-letter document kind, the code, then a six-digit number ("CSPFL038000118" is
+ *  salesman PFL038's). Null for a number that is not built that way. */
+export function eablSalesmanCode(ref: string | null | undefined): string | null {
+  return /^C[A-Z](PFL\d+?)\d{6}(?!\d)/i.exec(ref?.trim() ?? "")?.[1].toUpperCase() ?? null;
+}
+
 /**
- * Which of the asked-for codes recorded an order. The field systems give a rep's name, not the code, so the name is looked up the way the
- * outlet universe does it: the codes that system's outlets carry for the name, else the roster's. A name that also belongs to a code that was
- * not asked for (two people sharing it) matches nobody, so a rep is never shown another's orders.
+ * Which of the asked-for codes recorded an order. An EABL DMS document says so in its number. Otherwise the field systems give a rep's name,
+ * not the code, so the name is looked up the way the outlet universe does it: the codes that system's outlets carry for the name, else the
+ * roster's. A name that also belongs to a code that was not asked for (two people sharing it) matches nobody, so a rep is never shown
+ * another's orders.
  */
-export function orderRepMatcher(universe: UniverseRep[], roster: RosterNames[], codes: string[]): (source: SfaSource, repName: string) => string | null {
+export function orderRepMatcher(universe: UniverseRep[], roster: RosterNames[], codes: string[]): (source: SfaSource, repName: string, ref?: string | null) => string | null {
   const asked = new Set(codes);
   const bySystem = new Map<string, Set<string>>();
   for (const r of universe) {
@@ -54,8 +61,13 @@ export function orderRepMatcher(universe: UniverseRep[], roster: RosterNames[], 
   const byRoster = new Map<string, Set<string>>();
   for (const e of roster) for (const name of [e.pineName, e.sapName]) collect(byRoster, nameKey(name), e.employeeCode);
 
+  const known = new Set([...universe.map((r) => r.repCode?.trim().toUpperCase()), ...roster.map((e) => e.employeeCode.toUpperCase())]);
+  const askedUpper = new Map(codes.map((code) => [code.toUpperCase(), code]));
   const mine = (set: Set<string> | undefined) => (set && [...set].every((code) => asked.has(code)) ? [...set][0] : null);
-  return (source, repName) => {
+  return (source, repName, ref) => {
+    // The number settles it, as long as the code in it is one somebody holds.
+    const numbered = source === "EABL" ? eablSalesmanCode(ref) : null;
+    if (numbered && known.has(numbered)) return askedUpper.get(numbered) ?? null;
     const name = repKey(repName);
     if (!name) return null;
     const system = bySystem.get(`${ORDER_SYSTEM[source]}|${name}`);
@@ -92,6 +104,8 @@ export interface RepOrder {
 }
 
 export interface RepOrdersReport {
+  /** False for a rep whose sales are not invoiced through SAP: the invoice figures mean nothing and are left empty. */
+  sapInvoiced: boolean;
   summary: {
     placed: number;
     placedValue: number;
@@ -106,13 +120,24 @@ export interface RepOrdersReport {
   orders: RepOrder[];
 }
 
+/**
+ * Whether the rep's orders can be followed to SAP invoices. Not so for a rep who sells from stock SAP does not invoice under them (the Mars
+ * indirect sellers): only van sales, none carried into SAP under its own number, and no SAP sales under the rep's codes or names. A match by
+ * customer and amount alone does not count: among many small sales a few happen to look like some invoice.
+ */
+export function sapInvoicing(rows: OrderRow[], hasSapSales: boolean): boolean {
+  return hasSapSales || rows.length === 0 || rows.some((r) => r.source !== "PINE_SALE" || r.invoice?.matchedBy === "Reference");
+}
+
 /** `rows` are already the rep's own, newest first (the analysis sorts them); `items` holds each listed order's lines. */
-export function shapeRepOrders(rows: OrderRow[], items: Map<string, SfaItem[]>): RepOrdersReport {
+export function shapeRepOrders(rows: OrderRow[], items: Map<string, SfaItem[]>, sapInvoiced = true): RepOrdersReport {
   const f = funnel("rep", "Rep", rows);
   return {
+    sapInvoiced,
     summary: {
-      placed: f.placed, placedValue: f.placedValue, invoiced: f.invoiced, invoicedValue: f.invoicedValue,
-      delivered: f.delivered, deliveredValue: f.deliveredValue, notInvoiced: f.notInvoiced, notInvoicedValue: f.notInvoicedValue,
+      placed: f.placed, placedValue: f.placedValue, delivered: f.delivered, deliveredValue: f.deliveredValue,
+      invoiced: sapInvoiced ? f.invoiced : 0, invoicedValue: sapInvoiced ? f.invoicedValue : 0,
+      notInvoiced: sapInvoiced ? f.notInvoiced : 0, notInvoicedValue: sapInvoiced ? f.notInvoicedValue : 0,
     },
     orders: rows.slice(0, MAX_REP_ORDERS).map((r) => ({
       id: r.id,
@@ -122,15 +147,15 @@ export function shapeRepOrders(rows: OrderRow[], items: Map<string, SfaItem[]>):
       customerName: r.customerName,
       repName: r.repName,
       amount: r.amount,
-      status: r.status,
-      invoiceNo: r.invoice?.docNum ?? null,
-      invoiceDate: r.invoice?.docDate ?? null,
-      invoiceAmount: r.invoice?.netSales ?? null,
-      principal: r.invoice?.principal ?? null,
+      status: sapInvoiced || !r.delivered ? r.status : "Delivered",
+      invoiceNo: (sapInvoiced ? r.invoice?.docNum : null) ?? null,
+      invoiceDate: (sapInvoiced ? r.invoice?.docDate : null) ?? null,
+      invoiceAmount: (sapInvoiced ? r.invoice?.netSales : null) ?? null,
+      principal: (sapInvoiced ? r.invoice?.principal : null) ?? null,
       deliveryDate: r.deliveryDate,
       deliveredVia: r.deliveredVia,
       stage: r.order360?.stage ?? null,
-      invoicedTwice: r.invoiceCount > 1,
+      invoicedTwice: sapInvoiced && r.invoiceCount > 1,
       possibleDuplicate: r.duplicateGroup !== null,
       items: [...(items.get(r.id) ?? [])]
         .sort((a, b) => b.amount - a.amount)
