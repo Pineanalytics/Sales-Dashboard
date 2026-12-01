@@ -130,7 +130,7 @@ Added 30 November 2026 for the Coaching app. One request answers for one rep (al
   up to 1,500 orders, newest first, each with status, SAP invoice, delivery, flags and its lines. An EABL DMS document carries the salesman's code in its number
   (`CSPFL038000118` is PFL038's). The other systems give a name, not a code, so the name is looked up as the outlet universe does it, then in the roster. A name
   shared with a code that was not asked for matches nobody. A rep with no field orders gets an empty list. `sapInvoiced` is false for a rep whose sales are not
-  invoiced through SAP (only Pine van sales, none matched by reference, and no `DailySalesRepActual` rows in the month or the two before): invoice figures are
+  invoiced through SAP (only Pine van sales, none matched by reference, and no `DailySalesRepActual` rows under the rep's codes, or under a name only they hold, in the month or the two before): invoice figures are
   then empty and delivered sales read "Delivered".
 - **`rep-stock`**: the opening quantities (cases and pieces) of Operations > Stock Balance (`StockActual`) for every principal the rep sells (their outlets'
   principals and their roster assignments), items with pieces in stock only, returnable empties left out. No values, run rates or cover. Cut by principal, not by
