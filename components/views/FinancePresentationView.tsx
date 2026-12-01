@@ -13,6 +13,7 @@ import {
   buildGpTargetSummary,
   splitGpTargetRows,
   daysCoverAtCost,
+  daysSalesOutstanding,
   describeGpMarginTargets,
   describePeriod,
   isSameMonth,
@@ -93,7 +94,10 @@ interface DebtBalances {
   current: number;
   overdue: number;
   over90: number;
+  /** Customers with a balance, and the post-dated cheques held: known only for the live ledger. */
   customers: number | null;
+  pdqCheques: number | null;
+  pdqChequeCount: number | null;
 }
 
 /** A condensed, presentation-ready two-slide summary of the Finance module —
@@ -176,7 +180,9 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
           current: bucket.Current + bucket["1–30 days"],
           overdue: bucket["31–60 days"] + bucket["61–90 days"] + bucket["Over 90 days"],
           over90: bucket["Over 90 days"],
-          customers: receivables.customerCount,
+          customers: receivables.customersWithBalance,
+          pdqCheques: receivables.pdqCheques,
+          pdqChequeCount: receivables.pdqChequeCount,
         }
       : null;
   const closing = ageing.data?.monthEnd?.buckets ?? null;
@@ -187,6 +193,8 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
         overdue: closing.days60 + closing.days90 + closing.daysOver90,
         over90: closing.daysOver90,
         customers: null,
+        pdqCheques: null,
+        pdqChequeCount: null,
       }
     : null;
   const balances = isLiveMonth ? liveBalances : closingBalances;
@@ -199,11 +207,6 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
   // payables have no history, so for a closed month they are the latest balances.
   const workingCapital = balances ? dataset.stockTotal.value + balances.total - (payables ? payablesOutstanding : 0) : null;
 
-  // DSO = closing AR balance ÷ period sales × days elapsed in that period —
-  // elapsed (not the full month) so a partial MTD period doesn't get
-  // overstated by a full 30-day multiplier against only a few days of sales.
-  const dso = balances && periodSummary.revenue > 0 && elapsedDays > 0 ? round1((balances.total / periodSummary.revenue) * elapsedDays) : null;
-
   const stockRollups = aggregateStockByPrincipal(dataset);
   const debtByKey = new Map(debtAttribution.byPrincipal.map((d) => [normalizePrincipalKey(d.principal), d.debt]));
   // Weekly run rate and days cover are measured at COST: stock is valued at cost, so it is
@@ -213,6 +216,11 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
     return best === null || candidate.year * 12 + candidate.monthIndex < best.year * 12 + best.monthIndex ? candidate : best;
   }, null) ?? endMonth;
   const runWindow = runRateWindow(elapsedDays, firstMonth);
+  const priorPeriod: PeriodSelection = { kind: "MONTH", year: String(runWindow.prior.year), month: CANONICAL_MONTHS[runWindow.prior.monthIndex] };
+  // DSO = debtor balance ÷ net sales × days, over the same window as the run rate: early in a period the prior
+  // month is included, otherwise a day or two of sales would stand in for the whole pace.
+  const dsoSales = periodSummary.revenue + (runWindow.usePrior ? summarizeSalesForPeriod(dataset, priorPeriod, null).revenue : 0);
+  const dso = balances && elapsedDays > 0 ? daysSalesOutstanding(balances.total, dsoSales, runWindow.windowDays) : null;
   const cogsByKey = new Map<string, number>();
   for (const p of byPrincipal) {
     const key = normalizePrincipalKey(p.principal);
@@ -220,7 +228,6 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
   }
   if (runWindow.usePrior) {
     // Early in the period: add the month before it so the pace is not set by a few days of postings.
-    const priorPeriod: PeriodSelection = { kind: "MONTH", year: String(runWindow.prior.year), month: CANONICAL_MONTHS[runWindow.prior.monthIndex] };
     for (const p of summarizeSalesByPrincipal(dataset, priorPeriod).values()) {
       const key = normalizePrincipalKey(p.principal);
       cogsByKey.set(key, (cogsByKey.get(key) ?? 0) + p.cogs);
@@ -253,7 +260,7 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
   // right now, or a customer can fall into debtAttribution's "Unattributed"
   // bucket (no BrandCustomerActual match), and neither shows up in
   // stockRollups at all. Deriving "Other" as the remainder keeps this
-  // table's Total reconciled to the page's own Overall Debt KPI exactly,
+  // table's Total reconciled to the page's own Balance Due KPI exactly,
   // the same convention already used for the Payable column below.
   const top5Debt = stockTop5.reduce((s, r) => s + r.debt, 0);
   const othersDebt = debtAttribution.totalDebt - top5Debt;
@@ -275,9 +282,11 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
   // closing balance (the opening position), then every week of the selected
   // month distinctly (not condensed down to a single "latest week" row).
   const ageingRows: AgeingSnapshotPoint[] = ageing.data ? [ageing.data.selected.lastMonth, ...ageing.data.selected.weeks] : [];
-  const balanceNote = isLiveMonth
-    ? "Debtors as at today (live ledger)."
-    : `Debtors as at the end of ${monthName(endMonth)} ${endMonth.year} (ageing snapshot); payables and stock are the latest balances.`;
+  const balanceNote = `${
+    isLiveMonth
+      ? "Debtors as at today (live ledger)."
+      : `Debtors as at the end of ${monthName(endMonth)} ${endMonth.year} (ageing snapshot); payables and stock are the latest balances.`
+  } Total Debts = Balance Due + PDQ cheques held. Current, overdue and over 90 days split the Balance Due by days past the due date; Global Ageing splits it by invoice month, so the two can differ.`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -412,12 +421,19 @@ export function FinancePresentationView({ receivables, payables, payablesByPrinc
           <div className="flex flex-col gap-4">
             {receivables ? (
               <>
+                {/* The same three figures, by the same names, as the Global Ageing tab. */}
+                <div className="grid grid-cols-1 gap-3 @sm:grid-cols-3">
+                  <KpiCard size="fit" accent="mission" label="Total Debts" value={balances && balances.pdqCheques !== null ? kes(balances.total + balances.pdqCheques) : "—"} sublabel={balances?.customers != null ? `${balances.customers.toLocaleString()} customers with a balance` : "Known only for today"} />
+                  <KpiCard size="fit" accent="quarter" label="PDQ Cheques Held" value={balances && balances.pdqCheques !== null ? kes(balances.pdqCheques) : "—"} sublabel={balances?.pdqChequeCount != null ? `${balances.pdqChequeCount.toLocaleString()} post-dated cheques` : "Known only for today"} />
+                  <KpiCard size="fit" accent="growth" label="Balance Due" value={balances ? kes(balances.total) : "—"} sublabel={isLiveMonth ? "SAP open receivables ledger" : `At ${monthName(endMonth)} end`} />
+                </div>
+                <div className="grid grid-cols-1 gap-3 @sm:grid-cols-3">
+                  <KpiCard size="fit" accent="growth" label="Current Debt" value={balances ? kes(balances.current) : "—"} sublabel="Not due, or up to 30 days past due" />
+                  <KpiCard size="fit" accent="quarter" label="Overdue Debt" value={balances ? kes(balances.overdue) : "—"} sublabel="Over 30 days past due" />
+                  <KpiCard size="fit" accent="coverage" label="Over 90 Days" value={balances ? kes(balances.over90) : "—"} sublabel="Past due · collection risk" />
+                </div>
                 <div className="grid grid-cols-2 gap-3 @lg:grid-cols-4">
-                  <KpiCard size="fit" accent="mission" label="Overall Debt" value={balances ? kes(balances.total) : "—"} sublabel={balances?.customers != null ? `${balances.customers} customers` : isLiveMonth ? "" : `At ${monthName(endMonth)} end`} />
-                  <KpiCard size="fit" accent="growth" label="Current Debt" value={balances ? kes(balances.current) : "—"} sublabel="Within 30 days" />
-                  <KpiCard size="fit" accent="quarter" label="Overdue Debt" value={balances ? kes(balances.overdue) : "—"} sublabel="Over 30 days" />
-                  <KpiCard size="fit" accent="coverage" label="Over 90 Days" value={balances ? kes(balances.over90) : "—"} sublabel="Collection risk" />
-                  <KpiCard size="fit" accent="mission" label="DSO" value={dso !== null ? `${dso.toFixed(1)}d` : "—"} sublabel="Days Sales Outstanding" />
+                  <KpiCard size="fit" accent="mission" label="DSO" value={dso !== null ? `${dso.toFixed(1)}d` : "—"} sublabel={runWindow.usePrior ? `Balance Due vs sales incl. ${monthName(runWindow.prior)}` : "Balance Due vs period sales"} />
                   <KpiCard size="fit" accent="quarter" label="Accounts Payable" value={payables ? kes(payables.ledgerBalance) : "N/A"} sublabel={payables ? `${payables.vendorCount} vendors${isLiveMonth ? "" : " · latest"}` : "Not yet synced"} />
                   <KpiCard size="fit" accent="revenue" label="Stock Opening Value" value={kes(dataset.stockTotal.value)} sublabel={isLiveMonth ? "Company-wide" : "Company-wide · latest"} />
                   <KpiCard size="fit" accent="mission" label="Net Working Capital" value={workingCapital !== null ? kes(workingCapital) : "—"} sublabel={payables ? "Stock + Receivables − Payables" : "Stock + Receivables (Payables not synced)"} />

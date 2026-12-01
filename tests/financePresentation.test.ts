@@ -8,6 +8,7 @@ import {
   mergeGpMarginTargets,
   splitGpTargetRows,
   daysCoverAtCost,
+  daysSalesOutstanding,
   describePeriod,
   gpMarginTargetPct,
   marginAchievementPct,
@@ -267,5 +268,19 @@ describe("cost-level run rate and days cover", () => {
   it("gives longer cover than selling-price run rate would for the same stock", () => {
     // Stock 1,000 at cost; weekly sales 500 at selling price = 450 at cost (10% margin).
     expect(daysCoverAtCost(1000, 450)).toBeGreaterThan(daysCoverAtCost(1000, 500) as number);
+  });
+});
+
+describe("days sales outstanding", () => {
+  it("uses the month before on the first day of a month, not one day of sales", () => {
+    const window = runRateWindow(1, { year: 2026, monthIndex: 11 });
+    expect(window).toMatchObject({ usePrior: true, windowDays: 31 });
+    // 200 owed, 300 sold in November plus 10 on 1 December, over 31 days.
+    expect(daysSalesOutstanding(200, 310, window.windowDays)).toBe(20);
+  });
+
+  it("is blank without sales or days", () => {
+    expect(daysSalesOutstanding(200, 0, 31)).toBeNull();
+    expect(daysSalesOutstanding(200, 310, 0)).toBeNull();
   });
 });

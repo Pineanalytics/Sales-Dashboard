@@ -312,6 +312,13 @@ export function weeklyRunRateAtCost(cogs: number, elapsedDays: number): number |
   return cogs / (elapsedDays / 7);
 }
 
+/** Days Sales Outstanding: the debtor balance over the net sales of a window, times the days in that window. The window
+ *  is runRateWindow's, so one day of a new month is never the whole denominator. Null without sales to divide by. */
+export function daysSalesOutstanding(balance: number, sales: number, windowDays: number): number | null {
+  if (!Number.isFinite(sales) || sales <= 0 || windowDays <= 0) return null;
+  return round1((balance / sales) * windowDays);
+}
+
 /** Days of cover: stock (valued at cost) over the weekly cost run rate, in days. Null when there is no cost run rate to divide by. */
 export function daysCoverAtCost(stockValue: number, weeklyCostRunRate: number | null): number | null {
   if (weeklyCostRunRate === null || weeklyCostRunRate <= 0) return null;
