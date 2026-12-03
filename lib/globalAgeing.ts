@@ -18,9 +18,14 @@
 //
 // Filters (principal, and a period) narrow the report. A period filters the open items by
 // their tax (document) date and the cheques by their due date; the month buckets stay
-// relative to the sync date.
+// relative to the sync date. Because the mirror only holds what is open TODAY, a period
+// answers "which invoices dated then are still unpaid", not "what was owed then". For the
+// latter, `asAt` reads a month-end snapshot rebuilt from SAP's reconciliation history
+// (lib/globalAgeingAsAt.ts): the same buckets, relative to that date; post-dated cheques
+// held then were not recorded, so an as-at report has none.
 import { prisma } from "@/lib/db";
 import { inferPrincipals, type CustomerSales, type PrincipalSource } from "@/lib/ageingPrincipalFallback";
+import { AS_AT_FUTURE, AS_AT_MONTHS_BACK, AS_AT_OVER_12, asAtDay } from "@/lib/globalAgeingAsAt";
 
 /** The customer's assigned sales employee, read straight from SAP: OCRD.SlpCode joined to OSLP (SAP has no separate employee record to
  *  link: OSLP.EmpID is empty and the HR employee master holds one row, so the Sales Employee is the employee). */
@@ -94,6 +99,8 @@ export interface GlobalAgeingFilters {
   principals: string[];
   from: Date | null;
   to: Date | null;
+  /** A stored month end to show the debt as at; when set, from/to do not apply. */
+  asAt?: Date | null;
 }
 
 export const NO_FILTERS: GlobalAgeingFilters = { principals: [], from: null, to: null };
@@ -109,7 +116,9 @@ export interface GlobalAgeingReport {
   grandTotal: GlobalAgeingRow;
   /** Every principal that has a balance or a cheque, whatever the filters, for the filter's options. */
   availablePrincipals: string[];
-  filters: { principals: string[]; from: string | null; to: string | null };
+  /** Month ends (yyyy-MM-dd) that have an as-at snapshot, oldest first. */
+  asAtDates: string[];
+  filters: { principals: string[]; from: string | null; to: string | null; asAt?: string };
 }
 
 /** What the screen needs: the pivot and totals, without the thousands of customer and cheque rows (those go in the Excel report). */
@@ -120,6 +129,7 @@ export interface GlobalAgeingSummary {
   byPrincipal: GlobalAgeingPrincipalRow[];
   grandTotal: GlobalAgeingRow;
   availablePrincipals: string[];
+  asAtDates: string[];
   filters: GlobalAgeingReport["filters"];
   customerCount: number;
   chequeCount: number;
@@ -217,14 +227,8 @@ export function buildGlobalAgeingReport(
   filters: GlobalAgeingFilters = NO_FILTERS,
   repOf: (slpCode: number | null | undefined) => CustomerRep = () => NO_REP
 ): GlobalAgeingReport {
-  const customerByCode = new Map(customers.map((c) => [c.customerCode, c]));
-  const principalOf = (code: string) => customerByCode.get(code)?.principal?.trim() || UNCLASSIFIED_PRINCIPAL;
-  const wanted = new Set(filters.principals.map((p) => p.trim().toLowerCase()).filter(Boolean));
-  const principalAllowed = (code: string) => wanted.size === 0 || wanted.has(principalOf(code).toLowerCase());
-
-  // Every principal that has anything, before any filter, so the filter always offers the full list.
+  const { principalAllowed } = principalTools(customers, filters);
   const withActivity = new Set<string>([...openItems.map((i) => i.customerCode), ...cheques.map((c) => c.customerCode)]);
-  const availablePrincipals = Array.from(new Set(Array.from(withActivity).map(principalOf))).sort((a, b) => a.localeCompare(b));
 
   const bucketsByCustomer = new Map<string, GlobalAgeingBuckets>();
   for (const item of openItems) {
@@ -239,6 +243,61 @@ export function buildGlobalAgeingReport(
     }
     assignToBucket(buckets, asOf, date, item.openBalance);
   }
+
+  return assembleReport(asOf, bucketsByCustomer, withActivity, customers, cheques, filters, repOf);
+}
+
+/** One customer's as-at buckets from the stored rows (bucket numbers as in lib/globalAgeingAsAt.ts). */
+export function bucketsFromAsAtRows(rows: { customerCode: string; bucket: number; amount: number }[]): Map<string, GlobalAgeingBuckets> {
+  const byCustomer = new Map<string, GlobalAgeingBuckets>();
+  for (const row of rows) {
+    const buckets = byCustomer.get(row.customerCode) ?? emptyBuckets();
+    if (row.bucket === AS_AT_FUTURE) buckets.future += row.amount;
+    else if (row.bucket === 0) buckets.currentMonth += row.amount;
+    else if (row.bucket >= 1 && row.bucket <= AS_AT_MONTHS_BACK) buckets.monthsAgo[row.bucket - 1] += row.amount;
+    else if (row.bucket === AS_AT_OVER_12) buckets.over12 += row.amount;
+    else continue;
+    byCustomer.set(row.customerCode, buckets);
+  }
+  return byCustomer;
+}
+
+/** The report as at a stored month end: what customers owed then, in the same buckets, relative to that date. There are no
+ *  post-dated cheques (those held then were not recorded) and a period does not apply, so only the principal filter does. */
+export function buildAsAtReport(
+  asOf: Date,
+  rows: { customerCode: string; bucket: number; amount: number }[],
+  customers: GlobalAgeingCustomerInput[],
+  filters: GlobalAgeingFilters = NO_FILTERS,
+  repOf: (slpCode: number | null | undefined) => CustomerRep = () => NO_REP
+): GlobalAgeingReport {
+  const { principalAllowed } = principalTools(customers, filters);
+  const all = bucketsFromAsAtRows(rows);
+  const wanted = new Map(Array.from(all).filter(([code]) => principalAllowed(code)));
+  return assembleReport(asOf, wanted, new Set(all.keys()), customers, [], { ...filters, from: null, to: null, asAt: asOf }, repOf);
+}
+
+function principalTools(customers: GlobalAgeingCustomerInput[], filters: GlobalAgeingFilters) {
+  const customerByCode = new Map(customers.map((c) => [c.customerCode, c]));
+  const principalOf = (code: string) => customerByCode.get(code)?.principal?.trim() || UNCLASSIFIED_PRINCIPAL;
+  const wanted = new Set(filters.principals.map((p) => p.trim().toLowerCase()).filter(Boolean));
+  return { principalOf, principalAllowed: (code: string) => wanted.size === 0 || wanted.has(principalOf(code).toLowerCase()) };
+}
+
+/** The shared tail of both builders: cheques, per-customer rows, the per-principal pivot and the grand total. */
+function assembleReport(
+  asOf: Date,
+  bucketsByCustomer: Map<string, GlobalAgeingBuckets>,
+  withActivity: Set<string>,
+  customers: GlobalAgeingCustomerInput[],
+  cheques: GlobalAgeingChequeInput[],
+  filters: GlobalAgeingFilters,
+  repOf: (slpCode: number | null | undefined) => CustomerRep
+): GlobalAgeingReport {
+  const customerByCode = new Map(customers.map((c) => [c.customerCode, c]));
+  const { principalOf, principalAllowed } = principalTools(customers, filters);
+  // Every principal that has anything, before any filter, so the filter always offers the full list.
+  const availablePrincipals = Array.from(new Set(Array.from(withActivity).map(principalOf))).sort((a, b) => a.localeCompare(b));
 
   const chequeRows: GlobalAgeingChequeRow[] = [];
   const pdqByCode = new Map<string, number>();
@@ -312,7 +371,13 @@ export function buildGlobalAgeingReport(
     cheques: chequeRows,
     grandTotal,
     availablePrincipals,
-    filters: { principals: [...filters.principals], from: filters.from ? isoDay(filters.from) : null, to: filters.to ? isoDay(filters.to) : null },
+    asAtDates: [],
+    filters: {
+      principals: [...filters.principals],
+      from: filters.from ? isoDay(filters.from) : null,
+      to: filters.to ? isoDay(filters.to) : null,
+      ...(filters.asAt ? { asAt: isoDay(filters.asAt) } : {}),
+    },
   };
 }
 
@@ -325,6 +390,7 @@ export function toSummary(report: GlobalAgeingReport): GlobalAgeingSummary {
     byPrincipal: report.byPrincipal,
     grandTotal: report.grandTotal,
     availablePrincipals: report.availablePrincipals,
+    asAtDates: report.asAtDates,
     filters: report.filters,
     customerCount: report.byCustomer.length,
     chequeCount: report.cheques.length,
@@ -353,8 +419,15 @@ export function parseGlobalAgeingFilters(params: URLSearchParams): { filters: Gl
   const month = (params.get("month") ?? "").trim();
   const fromText = (params.get("from") ?? "").trim();
   const toText = (params.get("to") ?? "").trim();
+  const asAtText = (params.get("asAt") ?? "").trim();
   let from: Date | null = null;
   let to: Date | null = null;
+  if (asAtText) {
+    // The debt as at a stored month end; a period does not apply to it.
+    const asAt = parseDay(asAtText);
+    if (!asAt) return { filters: NO_FILTERS, error: "The as-at date must look like 2026-10-31." };
+    return { filters: { principals, from: null, to: null, asAt }, error: null };
+  }
   if (month) {
     if (!MONTH_ONLY.test(month)) return { filters: NO_FILTERS, error: "The month must look like 2026-09." };
     const [year, monthNumber] = month.split("-").map(Number);
@@ -377,30 +450,41 @@ export function parseGlobalAgeingFilters(params: URLSearchParams): { filters: Gl
 /** The filters in words, for the Excel report's cover sheet and the file name. */
 export function describeFilters(filters: GlobalAgeingFilters): { principals: string; period: string; slug: string } {
   const principals = filters.principals.length === 0 ? "All principals" : filters.principals.join(", ");
-  const period = filters.from && filters.to ? `${isoDay(filters.from)} to ${isoDay(filters.to)}` : filters.from ? `From ${isoDay(filters.from)}` : filters.to ? `Up to ${isoDay(filters.to)}` : "All dates";
+  const period = filters.asAt ? `As at ${isoDay(filters.asAt)}` : filters.from && filters.to ? `${isoDay(filters.from)} to ${isoDay(filters.to)}` : filters.from ? `From ${isoDay(filters.from)}` : filters.to ? `Up to ${isoDay(filters.to)}` : "All dates";
   const parts: string[] = [];
   if (filters.principals.length > 0) parts.push(filters.principals.length === 1 ? filters.principals[0].toLowerCase().replace(/[^a-z0-9]+/g, "-") : `${filters.principals.length}-principals`);
-  if (filters.from || filters.to) parts.push(`${filters.from ? isoDay(filters.from) : "start"}_${filters.to ? isoDay(filters.to) : "end"}`);
+  if (filters.asAt) parts.push(`as-at-${isoDay(filters.asAt)}`);
+  else if (filters.from || filters.to) parts.push(`${filters.from ? isoDay(filters.from) : "start"}_${filters.to ? isoDay(filters.to) : "end"}`);
   return { principals, period, slug: parts.join("-") };
 }
 
-/** The live report is always "as of" the latest receivables sync - there is
- *  no historical per-customer open-item history to query a past date from
- *  (ReceivableOpenItem is a full-replace mirror of SAP's current state; only
- *  company-wide totals are kept historically, in ReceivablesAgeingSnapshot). */
+/** Whether the as-at month end that was asked for has no stored snapshot (the report would be empty, not zero). */
+export function asAtSnapshotMissing(report: GlobalAgeingReport, filters: GlobalAgeingFilters): boolean {
+  return !!filters.asAt && !report.asAtDates.includes(isoDay(filters.asAt));
+}
+
+export const AS_AT_MISSING_MESSAGE = "No month-end snapshot is stored for that date yet. Pick one of the listed month ends.";
+
+/** The live report is "as of" the latest receivables sync: ReceivableOpenItem is a full-replace mirror of SAP's current
+ *  state, so it cannot say what was owed on a past date. That is what `filters.asAt` is for: it reads the stored
+ *  month-end snapshot (ReceivableAgeingAsAt), with customers placed under their principal as of today. */
 export async function getGlobalAgeingReport(filters: GlobalAgeingFilters = NO_FILTERS): Promise<GlobalAgeingReport | null> {
   const latestRun = await prisma.receivablesSyncRun.findFirst({ orderBy: { completedAt: "desc" } });
   if (!latestRun) return null;
 
   const salesSince = new Date(latestRun.sourceDate.getTime() - 548 * 86_400_000);
-  const [openItems, profiles, cheques, salesRows, sapReps] = await Promise.all([
-    prisma.receivableOpenItem.findMany({ select: { customerCode: true, taxDate: true, postingDate: true, openBalance: true } }),
+  const asAt = filters.asAt ?? null;
+  const [openItems, profiles, cheques, salesRows, sapReps, asAtDateRows, asAtRows] = await Promise.all([
+    asAt ? Promise.resolve([]) : prisma.receivableOpenItem.findMany({ select: { customerCode: true, taxDate: true, postingDate: true, openBalance: true } }),
     prisma.customerCreditProfile.findMany({ select: { customerCode: true, customerName: true, principal: true, slpCode: true } }),
-    prisma.receivablesPostDatedCheque.findMany({ select: { customerCode: true, paymentNo: true, chequeNumber: true, bankCode: true, dueDate: true, amount: true } }),
+    asAt ? Promise.resolve([]) : prisma.receivablesPostDatedCheque.findMany({ select: { customerCode: true, paymentNo: true, chequeNumber: true, bankCode: true, dueDate: true, amount: true } }),
     // What each customer buys, to place the ones SAP has no Property for (see lib/ageingPrincipalFallback.ts).
     prisma.salesDocument.groupBy({ by: ["cardCode", "principal"], where: { docDate: { gte: salesSince } }, _sum: { netSales: true } }),
     // OSLP, the SAP salesperson list, as the rep directory's SAP sync keeps it (every 30 minutes).
     prisma.repDirectoryEntry.findMany({ where: { source: "SAP" }, select: { sourceKey: true, displayName: true, isActive: true } }),
+    // The month ends that have a snapshot (for the "As at" choices), and the chosen one's rows.
+    prisma.receivableAgeingAsAt.findMany({ distinct: ["snapshotDate"], select: { snapshotDate: true }, orderBy: { snapshotDate: "asc" } }),
+    asAt ? prisma.receivableAgeingAsAt.findMany({ where: { snapshotDate: asAt }, select: { customerCode: true, bucket: true, amount: true } }) : Promise.resolve([]),
   ]);
   const repOf = buildCustomerRepResolver(sapReps.map((r) => ({ slpCode: Number(r.sourceKey), name: r.displayName, active: r.isActive })).filter((r) => Number.isInteger(r.slpCode)));
   const sales: CustomerSales[] = salesRows.map((r) => ({ cardCode: r.cardCode, principal: r.principal, netSales: r._sum.netSales ?? 0 }));
@@ -410,5 +494,7 @@ export async function getGlobalAgeingReport(filters: GlobalAgeingFilters = NO_FI
     return guess ? { ...p, principal: guess.principal, principalSource: guess.source } : p;
   });
 
-  return buildGlobalAgeingReport(latestRun.sourceDate, openItems, customers, cheques, filters, repOf);
+  const asAtDates = asAtDateRows.map((row) => asAtDay(row.snapshotDate));
+  const report = asAt ? buildAsAtReport(asAt, asAtRows, customers, filters, repOf) : buildGlobalAgeingReport(latestRun.sourceDate, openItems, customers, cheques, filters, repOf);
+  return { ...report, asAtDates };
 }
