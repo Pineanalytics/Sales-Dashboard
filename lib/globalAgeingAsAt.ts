@@ -7,10 +7,12 @@
 
 /** Bucket numbers as stored: -1 = dated after the snapshot date, 0 = the snapshot's own month, 1..12 = that many
  *  months before, 13 = more than 12 months before. They mirror Global Ageing's Future / Current month / 1-12 months
- *  ago / Over 12 columns. */
+ *  ago / Over 12 columns. Bucket 14 is not an ageing bucket: it holds the customer's post-dated cheques held at the
+ *  snapshot date (received by then, due after it, not yet deposited), which add to Total Debts but not to Balance Due. */
 export const AS_AT_FUTURE = -1;
 export const AS_AT_MONTHS_BACK = 12;
 export const AS_AT_OVER_12 = AS_AT_MONTHS_BACK + 1;
+export const AS_AT_CHEQUES = AS_AT_OVER_12 + 1;
 
 /** The stored bucket for a month difference (snapshot month minus document month), by the same rule as
  *  Global Ageing's assignToBucket. */
@@ -21,7 +23,7 @@ export function asAtBucketIndex(monthsBetween: number): number {
 }
 
 export function isAsAtBucket(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= AS_AT_FUTURE && value <= AS_AT_OVER_12;
+  return typeof value === "number" && Number.isInteger(value) && value >= AS_AT_FUTURE && value <= AS_AT_CHEQUES;
 }
 
 /** The last day of each of the `count` months before the month `now` falls in, oldest first

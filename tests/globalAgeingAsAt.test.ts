@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assignToBucket, buildAsAtReport, buildGlobalAgeingReport, bucketsFromAsAtRows, describeFilters, monthsBetween, parseGlobalAgeingFilters, toSummary } from "../lib/globalAgeing";
-import { AS_AT_FUTURE, AS_AT_OVER_12, asAtBucketIndex, isAsAtBucket, lastDaysOfPreviousMonths } from "../lib/globalAgeingAsAt";
+import { AS_AT_CHEQUES, AS_AT_FUTURE, AS_AT_OVER_12, asAtBucketIndex, isAsAtBucket, lastDaysOfPreviousMonths } from "../lib/globalAgeingAsAt";
 
 const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d));
 const customers = [
@@ -23,8 +23,9 @@ describe("as-at buckets", () => {
   });
 
   it("accepts only the stored bucket numbers", () => {
-    expect([-1, 0, 7, 13].every(isAsAtBucket)).toBe(true);
-    expect([-2, 14, 1.5, "3", null].some(isAsAtBucket)).toBe(false);
+    expect([-1, 0, 7, 13, AS_AT_CHEQUES].every(isAsAtBucket)).toBe(true);
+    expect(AS_AT_CHEQUES).toBe(14);
+    expect([-2, 15, 1.5, "3", null].some(isAsAtBucket)).toBe(false);
   });
 
   it("lists the last days of the months before this one, oldest first", () => {
@@ -46,12 +47,13 @@ describe("buildAsAtReport", () => {
   ];
   const asAt = day(2026, 10, 31);
 
-  it("builds the pivot from the stored buckets, relative to that month end, with no cheques", () => {
+  it("builds the pivot from the stored buckets, relative to that month end, noting that no cheques were stored", () => {
     const report = buildAsAtReport(asAt, rows, customers);
     expect(report.asOf).toBe(asAt.toISOString());
     expect(report.currentMonthLabel).toBe("Oct 2026");
     expect(report.monthLabels[0]).toBe("Sep 2026");
     expect(report.cheques).toEqual([]);
+    expect(report.asAtChequesStored).toBe(false);
     expect(report.grandTotal).toMatchObject({ balanceDue: 215, pdqCheques: 0, totalDebts: 215 });
     const mars = report.byPrincipal.find((p) => p.principal === "Mars");
     expect(mars?.buckets).toMatchObject({ currentMonth: 100, over12: 10 });
@@ -75,6 +77,44 @@ describe("buildAsAtReport", () => {
     const stored = items.map((item) => ({ customerCode: item.customerCode, bucket: asAtBucketIndex(monthsBetween(asAt, item.taxDate)), amount: item.openBalance }));
     const asAtReport = buildAsAtReport(asAt, stored, customers);
     expect(asAtReport.byPrincipal.map((p) => [p.principal, p.balanceDue, p.buckets])).toEqual(live.byPrincipal.map((p) => [p.principal, p.balanceDue, p.buckets]));
+  });
+
+  describe("with the post-dated cheques held then", () => {
+    const withCheques = [
+      ...rows,
+      { customerCode: "C1", bucket: AS_AT_CHEQUES, amount: 30 },
+      { customerCode: "C2", bucket: AS_AT_CHEQUES, amount: 20 },
+      { customerCode: "C3", bucket: AS_AT_CHEQUES, amount: 7 }, // holds only a cheque, no ledger balance
+    ];
+    const all = [...customers, { customerCode: "C3", customerName: "Cheque only", principal: "Mars", slpCode: null }];
+
+    it("adds them to Total Debts and PDQ Cheques but not to Balance Due or the month buckets", () => {
+      const report = buildAsAtReport(asAt, withCheques, all);
+      expect(report.asAtChequesStored).toBe(true);
+      expect(report.grandTotal).toMatchObject({ balanceDue: 215, pdqCheques: 57, totalDebts: 272 });
+      const mars = report.byPrincipal.find((p) => p.principal === "Mars");
+      expect(mars).toMatchObject({ balanceDue: 150, pdqCheques: 37, totalDebts: 187 });
+      expect(mars?.buckets).toMatchObject({ currentMonth: 100, over12: 10 });
+      const chequeOnly = report.byCustomer.find((c) => c.customerCode === "C3");
+      expect(chequeOnly).toMatchObject({ balanceDue: 0, pdqCheques: 7, totalDebts: 7 });
+      expect(report.cheques).toEqual([]);
+    });
+
+    it("narrows the cheques by principal too", () => {
+      const report = buildAsAtReport(asAt, withCheques, all, { principals: ["EABL"], from: null, to: null });
+      expect(report.grandTotal).toMatchObject({ balanceDue: 65, pdqCheques: 20, totalDebts: 85 });
+    });
+
+    it("counts a customer that holds only a cheque in the principal list and the customer count", () => {
+      const onlyCheque = buildAsAtReport(asAt, [{ customerCode: "C3", bucket: AS_AT_CHEQUES, amount: 7 }], all);
+      expect(onlyCheque.availablePrincipals).toEqual(["Mars"]);
+      expect(toSummary(onlyCheque).customerCount).toBe(1);
+      expect(onlyCheque.grandTotal.totalDebts).toBe(7);
+    });
+
+    it("keeps the live report's cheque flag on", () => {
+      expect(buildGlobalAgeingReport(asAt, [], customers, []).asAtChequesStored).toBe(true);
+    });
   });
 
   it("summarises the available month ends", () => {
