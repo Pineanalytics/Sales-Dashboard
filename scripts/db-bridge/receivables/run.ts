@@ -5,7 +5,7 @@ process.loadEnvFile();
 import { loadConfigFromEnv, withConnection } from "../sql";
 import { fetchReceivables } from "./query";
 import { backfillMissingAgeingSnapshots } from "./backfill-ageing";
-import { backfillMissingAsAtAgeing } from "./asAtAgeing";
+import { backfillMissingAsAtAgeing, backfillMissingAsAtCheques } from "./asAtAgeing";
 
 const DEFAULT_APP_URL = "https://pinefrostdb.com";
 
@@ -53,6 +53,8 @@ async function main() {
   // must not fail the receivables refresh that has already been saved.
   try {
     await backfillMissingAsAtAgeing({ maxDates: 2 });
+    // Month ends saved before cheques were stored get them here (cheap, and a no-op once they all have them).
+    await backfillMissingAsAtCheques();
   } catch (error) {
     console.error("[receivables-sync] As-at ageing snapshots failed (the refresh above is saved):", error);
   }

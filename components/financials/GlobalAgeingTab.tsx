@@ -128,6 +128,8 @@ export function GlobalAgeingTab() {
   const monthCols = [summary.currentMonthLabel, ...summary.monthLabels];
   const filtered = principals.length > 0 || mode !== "all";
   const isAsAt = Boolean(summary.filters.asAt);
+  // A month end saved before cheques were stored has none: show a dash rather than a Total Debts that reads as "no cheques held".
+  const noCheques = isAsAt && !summary.asAtChequesStored;
   const principalLabel = principals.length === 0 ? "All principals" : principals.length === 1 ? principals[0] : `${principals.length} principals`;
 
   return (
@@ -197,7 +199,7 @@ export function GlobalAgeingTab() {
         </div>
         {mode === "asat" ? (
           <p className="-mt-2 text-[11px] text-muted">
-            What customers owed at the end of that month, rebuilt from SAP&apos;s payment history. The month columns are relative to that date. Post-dated cheques held then were not recorded, and customers sit under their principal as of today.
+            What customers owed at the end of that month, rebuilt from SAP&apos;s payment history, with the post-dated cheques held then (received by that date, due after it, not yet deposited). The month columns are relative to that date, and customers sit under their principal as of today.{noCheques ? " The cheques for this month end are still being added, so Total Debts and PDQ Cheques show a dash for now." : ""}
           </p>
         ) : mode !== "all" ? (
           <p className="-mt-2 text-[11px] text-muted">
@@ -208,9 +210,9 @@ export function GlobalAgeingTab() {
 
         {/* Summary strip: one horizontal row. */}
         <div className="grid grid-cols-3 gap-3">
-          <KpiCard accent="mission" label="Total debts" value={isAsAt ? "—" : kes(summary.grandTotal.totalDebts)} sublabel={isAsAt ? "Needs the cheques held then, which were not recorded" : `${formatNumber(summary.customerCount)} customer(s) with a balance`} />
-          <KpiCard accent="quarter" label="PDQ cheques held" value={isAsAt ? "—" : kes(summary.grandTotal.pdqCheques)} sublabel={isAsAt ? "Not recorded for past dates" : `${formatNumber(summary.chequeCount)} post-dated cheque(s), from SAP`} />
-          <KpiCard accent="growth" label="Balance due" value={kes(summary.grandTotal.balanceDue)} sublabel={isAsAt ? `${formatNumber(summary.customerCount)} customer(s) with a balance` : "SAP open receivables ledger"} />
+          <KpiCard accent="mission" label="Total debts" value={noCheques ? "—" : kes(summary.grandTotal.totalDebts)} sublabel={noCheques ? "Cheques for this month end not added yet" : `${formatNumber(summary.customerCount)} customer(s) with a balance`} />
+          <KpiCard accent="quarter" label="PDQ cheques held" value={noCheques ? "—" : kes(summary.grandTotal.pdqCheques)} sublabel={noCheques ? "Not added yet" : isAsAt ? "Held at that date, from SAP history" : `${formatNumber(summary.chequeCount)} post-dated cheque(s), from SAP`} />
+          <KpiCard accent="growth" label="Balance due" value={kes(summary.grandTotal.balanceDue)} sublabel={isAsAt ? "Ledger at that date, from SAP history" : "SAP open receivables ledger"} />
         </div>
 
         {/* Ageing by principal, in the same module. */}
@@ -244,8 +246,8 @@ export function GlobalAgeingTab() {
               {summary.byPrincipal.map((row) => (
                 <tr key={row.principal}>
                   <Td><span className="font-medium">{row.principal}</span></Td>
-                  <Td align="right">{isAsAt ? "—" : kes(row.totalDebts)}</Td>
-                  <Td align="right">{isAsAt ? "—" : kes(row.pdqCheques)}</Td>
+                  <Td align="right">{noCheques ? "—" : kes(row.totalDebts)}</Td>
+                  <Td align="right">{noCheques ? "—" : kes(row.pdqCheques)}</Td>
                   <Td align="right">{kes(row.balanceDue)}</Td>
                   <Td align="right">{kes(row.buckets.future)}</Td>
                   <Td align="right">{kes(row.buckets.currentMonth)}</Td>
@@ -261,8 +263,8 @@ export function GlobalAgeingTab() {
               <tfoot>
                 <TotalRow>
                   <Td><span className="font-semibold">Grand Total</span></Td>
-                  <Td align="right">{isAsAt ? "—" : kes(summary.grandTotal.totalDebts)}</Td>
-                  <Td align="right">{isAsAt ? "—" : kes(summary.grandTotal.pdqCheques)}</Td>
+                  <Td align="right">{noCheques ? "—" : kes(summary.grandTotal.totalDebts)}</Td>
+                  <Td align="right">{noCheques ? "—" : kes(summary.grandTotal.pdqCheques)}</Td>
                   <Td align="right">{kes(summary.grandTotal.balanceDue)}</Td>
                   <Td align="right">{kes(summary.grandTotal.buckets.future)}</Td>
                   <Td align="right">{kes(summary.grandTotal.buckets.currentMonth)}</Td>

@@ -21,11 +21,11 @@
 // relative to the sync date. Because the mirror only holds what is open TODAY, a period
 // answers "which invoices dated then are still unpaid", not "what was owed then". For the
 // latter, `asAt` reads a month-end snapshot rebuilt from SAP's reconciliation history
-// (lib/globalAgeingAsAt.ts): the same buckets, relative to that date; post-dated cheques
-// held then were not recorded, so an as-at report has none.
+// (lib/globalAgeingAsAt.ts): the same buckets, relative to that date, and the post-dated
+// cheques held then (stored per customer, not per cheque, so an as-at report has no cheque list).
 import { prisma } from "@/lib/db";
 import { inferPrincipals, type CustomerSales, type PrincipalSource } from "@/lib/ageingPrincipalFallback";
-import { AS_AT_FUTURE, AS_AT_MONTHS_BACK, AS_AT_OVER_12, asAtDay } from "@/lib/globalAgeingAsAt";
+import { AS_AT_CHEQUES, AS_AT_FUTURE, AS_AT_MONTHS_BACK, AS_AT_OVER_12, asAtDay } from "@/lib/globalAgeingAsAt";
 
 /** The customer's assigned sales employee, read straight from SAP: OCRD.SlpCode joined to OSLP (SAP has no separate employee record to
  *  link: OSLP.EmpID is empty and the HR employee master holds one row, so the Sales Employee is the employee). */
@@ -118,6 +118,9 @@ export interface GlobalAgeingReport {
   availablePrincipals: string[];
   /** Month ends (yyyy-MM-dd) that have an as-at snapshot, oldest first. */
   asAtDates: string[];
+  /** For an as-at report: whether the chosen snapshot has its post-dated cheques stored. Without them Total Debts and PDQ Cheques
+   *  would read as if no cheque was held, so the screen and the export leave them out. Always true for a live report. */
+  asAtChequesStored: boolean;
   filters: { principals: string[]; from: string | null; to: string | null; asAt?: string };
 }
 
@@ -130,6 +133,7 @@ export interface GlobalAgeingSummary {
   grandTotal: GlobalAgeingRow;
   availablePrincipals: string[];
   asAtDates: string[];
+  asAtChequesStored: boolean;
   filters: GlobalAgeingReport["filters"];
   customerCount: number;
   chequeCount: number;
@@ -262,8 +266,18 @@ export function bucketsFromAsAtRows(rows: { customerCode: string; bucket: number
   return byCustomer;
 }
 
-/** The report as at a stored month end: what customers owed then, in the same buckets, relative to that date. There are no
- *  post-dated cheques (those held then were not recorded) and a period does not apply, so only the principal filter does. */
+/** Each customer's post-dated cheques held at the snapshot date, from the stored rows (bucket AS_AT_CHEQUES). */
+export function chequesFromAsAtRows(rows: { customerCode: string; bucket: number; amount: number }[]): Map<string, number> {
+  const byCustomer = new Map<string, number>();
+  for (const row of rows) {
+    if (row.bucket === AS_AT_CHEQUES) byCustomer.set(row.customerCode, (byCustomer.get(row.customerCode) ?? 0) + row.amount);
+  }
+  return byCustomer;
+}
+
+/** The report as at a stored month end: what customers owed then, in the same buckets, relative to that date, plus the
+ *  post-dated cheques held then (per customer; there is no cheque list). A period does not apply, so only the principal
+ *  filter does. A snapshot saved before cheques were stored has none, which `asAtChequesStored` reports. */
 export function buildAsAtReport(
   asOf: Date,
   rows: { customerCode: string; bucket: number; amount: number }[],
@@ -273,8 +287,12 @@ export function buildAsAtReport(
 ): GlobalAgeingReport {
   const { principalAllowed } = principalTools(customers, filters);
   const all = bucketsFromAsAtRows(rows);
+  const cheques = chequesFromAsAtRows(rows);
   const wanted = new Map(Array.from(all).filter(([code]) => principalAllowed(code)));
-  return assembleReport(asOf, wanted, new Set(all.keys()), customers, [], { ...filters, from: null, to: null, asAt: asOf }, repOf);
+  const wantedCheques = new Map(Array.from(cheques).filter(([code]) => principalAllowed(code)));
+  const withActivity = new Set<string>([...all.keys(), ...cheques.keys()]);
+  const report = assembleReport(asOf, wanted, withActivity, customers, [], { ...filters, from: null, to: null, asAt: asOf }, repOf, wantedCheques);
+  return { ...report, asAtChequesStored: rows.some((row) => row.bucket === AS_AT_CHEQUES) };
 }
 
 function principalTools(customers: GlobalAgeingCustomerInput[], filters: GlobalAgeingFilters) {
@@ -292,7 +310,9 @@ function assembleReport(
   customers: GlobalAgeingCustomerInput[],
   cheques: GlobalAgeingChequeInput[],
   filters: GlobalAgeingFilters,
-  repOf: (slpCode: number | null | undefined) => CustomerRep
+  repOf: (slpCode: number | null | undefined) => CustomerRep,
+  /** An as-at report's cheques, already per customer and principal-filtered (it has no individual cheques). */
+  storedPdqByCode: Map<string, number> | null = null
 ): GlobalAgeingReport {
   const customerByCode = new Map(customers.map((c) => [c.customerCode, c]));
   const { principalOf, principalAllowed } = principalTools(customers, filters);
@@ -300,7 +320,7 @@ function assembleReport(
   const availablePrincipals = Array.from(new Set(Array.from(withActivity).map(principalOf))).sort((a, b) => a.localeCompare(b));
 
   const chequeRows: GlobalAgeingChequeRow[] = [];
-  const pdqByCode = new Map<string, number>();
+  const pdqByCode = new Map<string, number>(storedPdqByCode ?? []);
   for (const cheque of cheques) {
     if (!principalAllowed(cheque.customerCode) || !withinPeriod(cheque.dueDate, filters.from, filters.to)) continue;
     pdqByCode.set(cheque.customerCode, (pdqByCode.get(cheque.customerCode) ?? 0) + cheque.amount);
@@ -372,6 +392,7 @@ function assembleReport(
     grandTotal,
     availablePrincipals,
     asAtDates: [],
+    asAtChequesStored: true,
     filters: {
       principals: [...filters.principals],
       from: filters.from ? isoDay(filters.from) : null,
@@ -391,6 +412,7 @@ export function toSummary(report: GlobalAgeingReport): GlobalAgeingSummary {
     grandTotal: report.grandTotal,
     availablePrincipals: report.availablePrincipals,
     asAtDates: report.asAtDates,
+    asAtChequesStored: report.asAtChequesStored,
     filters: report.filters,
     customerCount: report.byCustomer.length,
     chequeCount: report.cheques.length,
