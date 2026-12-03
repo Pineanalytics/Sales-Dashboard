@@ -5,6 +5,7 @@ process.loadEnvFile();
 import { loadConfigFromEnv, withConnection } from "../sql";
 import { fetchReceivables } from "./query";
 import { backfillMissingAgeingSnapshots } from "./backfill-ageing";
+import { backfillMissingAsAtAgeing } from "./asAtAgeing";
 
 const DEFAULT_APP_URL = "https://pinefrostdb.com";
 
@@ -47,6 +48,14 @@ async function main() {
   // "Approximate") without a separate scheduled job — cheap once caught up,
   // since it skips any date that already has a real snapshot.
   await backfillMissingAgeingSnapshots();
+
+  // Month-end debt for Global Ageing's "As at" view. Two missing month ends per run at most, and a failure here
+  // must not fail the receivables refresh that has already been saved.
+  try {
+    await backfillMissingAsAtAgeing({ maxDates: 2 });
+  } catch (error) {
+    console.error("[receivables-sync] As-at ageing snapshots failed (the refresh above is saved):", error);
+  }
 }
 
 main().catch((error) => {

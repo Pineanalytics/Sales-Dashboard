@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { describeFilters, getGlobalAgeingReport, parseGlobalAgeingFilters, type GlobalAgeingBuckets, type GlobalAgeingRow } from "@/lib/globalAgeing";
+import { AS_AT_MISSING_MESSAGE, asAtSnapshotMissing, describeFilters, getGlobalAgeingReport, parseGlobalAgeingFilters, type GlobalAgeingBuckets, type GlobalAgeingRow } from "@/lib/globalAgeing";
 import { extractToXlsxBuffer } from "@/lib/extractWorkbook";
 import type { ExtractSheet } from "@/lib/brandCustomerExtract";
 
@@ -32,8 +32,10 @@ export async function GET(request: NextRequest) {
 
   const report = await getGlobalAgeingReport(filters);
   if (!report) return NextResponse.json({ error: "Receivables have not synced yet." }, { status: 404 });
+  if (asAtSnapshotMissing(report, filters)) return NextResponse.json({ error: AS_AT_MISSING_MESSAGE }, { status: 404 });
 
   const described = describeFilters(filters);
+  const asAt = !!filters.asAt;
   const monthCols = monthColumns(report.currentMonthLabel, report.monthLabels);
   const baseColumns = ["Total Debts", "PDQ Cheques", "Balance Due", ...monthCols];
 
@@ -42,16 +44,25 @@ export async function GET(request: NextRequest) {
     columns: ["Item", "Value"],
     rows: [
       ["Report", "Global Ageing"],
-      ["As of (latest SAP receivables sync)", report.asOf.slice(0, 10)],
+      [asAt ? "As at (month end)" : "As of (latest SAP receivables sync)", report.asOf.slice(0, 10)],
       ["Principals", described.principals],
       ["Period", described.period],
-      ["Period applies to", "Open items by tax (document) date; post-dated cheques by cheque due date. Month columns stay relative to the as-of date."],
+      [
+        asAt ? "Basis" : "Period applies to",
+        asAt
+          ? "The debt as it stood at that month end, rebuilt from SAP's payment reconciliation history, in invoice-month buckets relative to that date. Customers sit under their principal as of today. Post-dated cheques held then were not recorded."
+          : "Open items by tax (document) date, still open today; post-dated cheques by cheque due date. Month columns stay relative to the as-of date.",
+      ],
       ["Customers with a balance or cheque", report.byCustomer.length],
-      ["Post-dated cheques held", report.cheques.length],
-      ["Total Debts", report.grandTotal.totalDebts],
-      ["PDQ Cheques", report.grandTotal.pdqCheques],
-      ["Balance Due", report.grandTotal.balanceDue],
-      ["Total Debts is", "Balance Due (SAP open receivables ledger) plus PDQ Cheques (post-dated cheques held, not yet deposited)."],
+      ...(asAt ? [] : [["Post-dated cheques held", report.cheques.length]]),
+      ...(asAt
+        ? [["Balance Due", report.grandTotal.balanceDue]]
+        : [
+            ["Total Debts", report.grandTotal.totalDebts],
+            ["PDQ Cheques", report.grandTotal.pdqCheques],
+            ["Balance Due", report.grandTotal.balanceDue],
+            ["Total Debts is", "Balance Due (SAP open receivables ledger) plus PDQ Cheques (post-dated cheques held, not yet deposited)."],
+          ]),
     ],
   };
 
@@ -73,7 +84,8 @@ export async function GET(request: NextRequest) {
     rows: report.cheques.map((row) => [row.customerCode, row.principal, row.customerName, row.rep.employeeCode, row.rep.employeeName, row.rep.sapStatus, row.paymentNo, row.chequeNumber ?? "", row.bankCode ?? "", row.dueDate, row.amount]),
   };
 
-  const buffer = extractToXlsxBuffer([coverSheet, principalSheet, customerSheet, chequeSheet]);
+  // An as-at report has no cheques (those held then were not recorded), so it has no cheque sheet.
+  const buffer = extractToXlsxBuffer(asAt ? [coverSheet, principalSheet, customerSheet] : [coverSheet, principalSheet, customerSheet, chequeSheet]);
   const asOfSlug = report.asOf.slice(0, 10);
   const filename = `global-ageing-${asOfSlug}${described.slug ? `-${described.slug}` : ""}.xlsx`;
   return new NextResponse(new Uint8Array(buffer), {

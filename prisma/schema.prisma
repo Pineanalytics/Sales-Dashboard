@@ -1199,6 +1199,22 @@ model ReceivablesAgeingSnapshot {
   @@unique([snapshotDate])
 }
 
+// Debtors as they stood at a past month end, per customer and invoice-month bucket: Global Ageing's "As at" view.
+// ReceivableOpenItem only knows today, so these are rebuilt from SAP's payment reconciliation history
+// (scripts/db-bridge/receivables/asAtAgeing.ts). bucket: -1 dated after the snapshot date, 0 its own month,
+// 1..12 that many months before, 13 more than 12 months before (see lib/globalAgeingAsAt.ts). Derived and disposable.
+model ReceivableAgeingAsAt {
+  id           String   @id @default(cuid())
+  snapshotDate DateTime @db.Date
+  customerCode String
+  bucket       Int
+  amount       Float
+  createdAt    DateTime @default(now())
+
+  @@unique([snapshotDate, customerCode, bucket])
+  @@index([snapshotDate])
+}
+
 // Canonical Calls & Productivity rows sourced directly from Pine.  The bridge
 // uses the same cost-centre attribution rules as the former workbook query,
 // but stores one immutable business grain (month/principal/role/rep) instead

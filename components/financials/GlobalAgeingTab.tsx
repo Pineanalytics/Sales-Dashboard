@@ -7,10 +7,15 @@ import { TableWrap, Thead, Th, Td, TotalRow } from "@/components/ui/Table";
 import { formatNumber } from "@/lib/format";
 import type { GlobalAgeingSummary } from "@/lib/globalAgeing";
 
-type PeriodMode = "all" | "month" | "range";
+type PeriodMode = "all" | "month" | "range" | "asat";
 
 function kes(value: number): string {
   return `KES ${formatNumber(value)}`;
+}
+
+/** "2026-10-31" -> "31 Oct 2026" */
+function dayLabel(day: string): string {
+  return new Date(`${day}T00:00:00.000Z`).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 const controlClass = "rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-foreground outline-none focus:border-secondary-blue";
@@ -30,19 +35,21 @@ export function GlobalAgeingTab() {
   const [month, setMonth] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [asAt, setAsAt] = useState("");
   const principalMenu = useRef<HTMLDetailsElement>(null);
 
   // The filters as a query string: the screen and the Excel report read the same one.
   const query = useMemo(() => {
     const params = new URLSearchParams();
     for (const name of principals) params.append("principal", name);
+    if (mode === "asat" && asAt) params.set("asAt", asAt);
     if (mode === "month" && month) params.set("month", month);
     if (mode === "range") {
       if (from) params.set("from", from);
       if (to) params.set("to", to);
     }
     return params.toString();
-  }, [principals, mode, month, from, to]);
+  }, [principals, mode, month, from, to, asAt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +98,13 @@ export function GlobalAgeingTab() {
     setMonth("");
     setFrom("");
     setTo("");
+    setAsAt("");
+  }
+
+  function changeMode(next: PeriodMode) {
+    setMode(next);
+    // Start the as-at view on the latest month end that has a snapshot.
+    if (next === "asat" && !asAt && summary && summary.asAtDates.length > 0) setAsAt(summary.asAtDates[summary.asAtDates.length - 1]);
   }
 
   if (loading) {
@@ -113,6 +127,7 @@ export function GlobalAgeingTab() {
 
   const monthCols = [summary.currentMonthLabel, ...summary.monthLabels];
   const filtered = principals.length > 0 || mode !== "all";
+  const isAsAt = Boolean(summary.filters.asAt);
   const principalLabel = principals.length === 0 ? "All principals" : principals.length === 1 ? principals[0] : `${principals.length} principals`;
 
   return (
@@ -121,7 +136,7 @@ export function GlobalAgeingTab() {
       accent="navy"
       action={
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-xs text-muted">As of {new Date(summary.asOf).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</span>
+          <span className="text-xs text-muted">{isAsAt && summary.filters.asAt ? `As at ${dayLabel(summary.filters.asAt)}` : `As of ${new Date(summary.asOf).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}`}</span>
           <a
             href={`/api/receivables/global-ageing/export${query ? `?${query}` : ""}`}
             className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-4 py-2 text-xs font-semibold text-white transition-all duration-300 hover:shadow-cyan-glow"
@@ -150,11 +165,21 @@ export function GlobalAgeingTab() {
             </div>
           </details>
 
-          <select value={mode} onChange={(e) => setMode(e.target.value as PeriodMode)} className={controlClass} aria-label="Period">
-            <option value="all">All dates</option>
-            <option value="month">Month</option>
-            <option value="range">From - to date</option>
+          <select value={mode} onChange={(e) => changeMode(e.target.value as PeriodMode)} className={controlClass} aria-label="Period">
+            <option value="all">Debt today (all dates)</option>
+            <option value="asat">Debt as at a month end</option>
+            <option value="month">Invoice month, still open today</option>
+            <option value="range">Invoice dates, still open today</option>
           </select>
+          {mode === "asat" ? (
+            summary.asAtDates.length > 0 ? (
+              <select value={asAt} onChange={(e) => setAsAt(e.target.value)} className={controlClass} aria-label="Month end">
+                {summary.asAtDates.map((day) => <option key={day} value={day}>{dayLabel(day)}</option>)}
+              </select>
+            ) : (
+              <span className="text-xs text-muted">No month-end snapshots are stored yet.</span>
+            )
+          ) : null}
           {mode === "month" ? <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={controlClass} aria-label="Month" /> : null}
           {mode === "range" ? (
             <>
@@ -170,16 +195,22 @@ export function GlobalAgeingTab() {
           ) : null}
           {updating ? <span className="text-xs text-muted">Updating…</span> : null}
         </div>
-        {mode !== "all" ? (
-          <p className="-mt-2 text-[11px] text-muted">The period filters invoices and credits by their document date and post-dated cheques by their due date; the month columns stay relative to the as-of date.</p>
+        {mode === "asat" ? (
+          <p className="-mt-2 text-[11px] text-muted">
+            What customers owed at the end of that month, rebuilt from SAP&apos;s payment history. The month columns are relative to that date. Post-dated cheques held then were not recorded, and customers sit under their principal as of today.
+          </p>
+        ) : mode !== "all" ? (
+          <p className="-mt-2 text-[11px] text-muted">
+            This keeps only invoices and credits dated in the period that are still open today, so it is not what was owed then (paid invoices have left the ledger); use &quot;Debt as at a month end&quot; for that. Post-dated cheques are filtered by their due date, and the month columns stay relative to the as-of date.
+          </p>
         ) : null}
         {error ? <p className="text-xs text-accent-red">{error}</p> : null}
 
         {/* Summary strip: one horizontal row. */}
         <div className="grid grid-cols-3 gap-3">
-          <KpiCard accent="mission" label="Total debts" value={kes(summary.grandTotal.totalDebts)} sublabel={`${formatNumber(summary.customerCount)} customer(s) with a balance`} />
-          <KpiCard accent="quarter" label="PDQ cheques held" value={kes(summary.grandTotal.pdqCheques)} sublabel={`${formatNumber(summary.chequeCount)} post-dated cheque(s), from SAP`} />
-          <KpiCard accent="growth" label="Balance due" value={kes(summary.grandTotal.balanceDue)} sublabel="SAP open receivables ledger" />
+          <KpiCard accent="mission" label="Total debts" value={isAsAt ? "—" : kes(summary.grandTotal.totalDebts)} sublabel={isAsAt ? "Needs the cheques held then, which were not recorded" : `${formatNumber(summary.customerCount)} customer(s) with a balance`} />
+          <KpiCard accent="quarter" label="PDQ cheques held" value={isAsAt ? "—" : kes(summary.grandTotal.pdqCheques)} sublabel={isAsAt ? "Not recorded for past dates" : `${formatNumber(summary.chequeCount)} post-dated cheque(s), from SAP`} />
+          <KpiCard accent="growth" label="Balance due" value={kes(summary.grandTotal.balanceDue)} sublabel={isAsAt ? `${formatNumber(summary.customerCount)} customer(s) with a balance` : "SAP open receivables ledger"} />
         </div>
 
         {/* Ageing by principal, in the same module. */}
@@ -213,8 +244,8 @@ export function GlobalAgeingTab() {
               {summary.byPrincipal.map((row) => (
                 <tr key={row.principal}>
                   <Td><span className="font-medium">{row.principal}</span></Td>
-                  <Td align="right">{kes(row.totalDebts)}</Td>
-                  <Td align="right">{kes(row.pdqCheques)}</Td>
+                  <Td align="right">{isAsAt ? "—" : kes(row.totalDebts)}</Td>
+                  <Td align="right">{isAsAt ? "—" : kes(row.pdqCheques)}</Td>
                   <Td align="right">{kes(row.balanceDue)}</Td>
                   <Td align="right">{kes(row.buckets.future)}</Td>
                   <Td align="right">{kes(row.buckets.currentMonth)}</Td>
@@ -230,8 +261,8 @@ export function GlobalAgeingTab() {
               <tfoot>
                 <TotalRow>
                   <Td><span className="font-semibold">Grand Total</span></Td>
-                  <Td align="right">{kes(summary.grandTotal.totalDebts)}</Td>
-                  <Td align="right">{kes(summary.grandTotal.pdqCheques)}</Td>
+                  <Td align="right">{isAsAt ? "—" : kes(summary.grandTotal.totalDebts)}</Td>
+                  <Td align="right">{isAsAt ? "—" : kes(summary.grandTotal.pdqCheques)}</Td>
                   <Td align="right">{kes(summary.grandTotal.balanceDue)}</Td>
                   <Td align="right">{kes(summary.grandTotal.buckets.future)}</Td>
                   <Td align="right">{kes(summary.grandTotal.buckets.currentMonth)}</Td>
