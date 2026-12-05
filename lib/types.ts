@@ -92,12 +92,19 @@ export type PLLineType = "REVENUE" | "COGS" | "EXPENSE" | "OTHER_INCOME";
 // by scripts/pl-bridge (SAP OJDT/JDT1) via /api/pl/upload, never from the Excel
 // upload path. Overlaid onto Dataset.monthlyPL at read time by
 // lib/datasetStore.ts — always [] coming out of lib/parseWorkbook.ts.
+//
+// SAP posts the ledger by Profit Centre, which is the brand (Mars, EABL, Santury...), not by the location-suffixed
+// principal ("Mars-Nairobi") that sales use. lib/plAllocation.ts turns the stored profit-centre rows into one row set
+// per dashboard brand: what SAP booked straight to the brand ("DIRECT") plus the brand's share of the costs SAP books
+// to no brand ("ALLOCATED", see that file), so every brand has a complete P&L and the principal filter always matches.
 export interface MonthlyPLRow {
   year: string;
   month: string;
   monthIndex: number;
-  principal: string; // Cost Centre — same raw Principal-Location string as MonthlySalesRow.principal
-  principalKey: string;
+  principal: string; // the brand as the dashboard names it ("Mars", "Suntory", "Upfield")
+  principalKey: string; // normalizePrincipalKey(brand) — what the principal filter selects by
+  /** DIRECT = booked to the brand's own profit centre; ALLOCATED = a share of the costs booked to no brand. Absent on rows built elsewhere (treated as DIRECT). */
+  basis?: "DIRECT" | "ALLOCATED";
   accountCode: string;
   accountName: string;
   lineType: PLLineType;

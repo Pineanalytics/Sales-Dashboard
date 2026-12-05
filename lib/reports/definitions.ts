@@ -13,7 +13,7 @@ import {
   summarizeCoverageForPeriod,
   summarizeCoverageByRep,
   summarizePLForPeriod,
-  summarizePLByPrincipal,
+  summarizePLPrincipalTable,
   summarizePLByAccount,
   summarizeBrandCustomerByRep,
   resolvePeriodMonths,
@@ -180,7 +180,7 @@ const profitabilityReport: ReportDefinition = {
   async build({ dataset, period, principalKey, periodLabel }) {
     if (!dataset) return emptyReport("Profitability");
     const current = summarizePLForPeriod(dataset, period, principalKey);
-    const byPrincipal = Array.from(summarizePLByPrincipal(dataset, period).values()).sort((a, b) => b.revenue - a.revenue);
+    const byPrincipal = summarizePLPrincipalTable(dataset, period);
     const byAccount = summarizePLByAccount(dataset, period, principalKey).sort((a, b) => b.amount - a.amount);
 
     return {
@@ -197,21 +197,23 @@ const profitabilityReport: ReportDefinition = {
       ],
       sections: [
         {
-          title: "By Principal",
-          columns: ["Principal", "Revenue", "COGS", "Gross Profit", "Net Profit", "Net Margin %"],
+          title: "By Principal (shared costs allocated by revenue share)",
+          columns: ["Principal", "Revenue", "COGS", "Gross Profit", "Direct Expenses", "Allocated Shared Costs", "Net Profit", "Net Margin %"],
           rows: byPrincipal.map((p) => [
             p.principal,
             round2(p.revenue),
             round2(p.cogs),
             round2(p.grossProfit),
+            round2(p.directExpenses),
+            round2(p.allocatedExpenses),
             round2(p.netProfit),
             p.netMarginPct !== null ? p.netMarginPct : "N/A",
           ]),
         },
         {
           title: "By Account",
-          columns: ["Account Code", "Account Name", "Line Type", "Amount"],
-          rows: byAccount.map((a) => [a.accountCode, a.accountName, a.lineType, round2(a.amount)]),
+          columns: ["Account Code", "Account Name", "Line Type", "Basis", "Amount"],
+          rows: byAccount.map((a) => [a.accountCode, a.accountName, a.lineType, a.basis === "ALLOCATED" ? "Allocated" : "Direct", round2(a.amount)]),
         },
       ],
     };

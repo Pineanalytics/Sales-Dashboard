@@ -154,7 +154,8 @@ function makePLSummaryTool(scope: TeamLeaderScope | null) {
 
       // Scoped, no single principal given: sum the P&L across only this TL's principals.
       let revenue = 0, cogs = 0, grossProfit = 0;
-      for (const p of scope.principals) {
+      // The P&L is by brand, so a Team Leader's "Mars-Nairobi" and "Mars-Mombasa" are one brand: count it once.
+      for (const p of new Set(scope.principals.map(normalizePrincipalKey))) {
         const row = summarizePLForPeriod(dataset, selection, p);
         revenue += row.revenue;
         cogs += row.cogs;
