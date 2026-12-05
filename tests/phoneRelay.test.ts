@@ -1,7 +1,7 @@
 import { constants, createHash, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  AGENT_ONLINE_MS, CLAIMED_TTL_MS, COMMAND_TTL_MS, checkKey, enqueueCommand, getPhoneView, getRelayState, resetRelayStateForTests, syncAgent,
+  AGENT_ONLINE_MS, CLAIMED_TTL_MS, COMMAND_TTL_MS, LONG_CLAIMED_TTL_MS, checkKey, enqueueCommand, getPhoneView, getRelayState, resetRelayStateForTests, syncAgent,
 } from "@/lib/phoneRelay";
 import { PHONE_MANIFEST, PHONE_PAGE, PHONE_SW } from "@/lib/phoneRelayPage";
 
@@ -167,6 +167,70 @@ describe("server agent (PINEFROSTSERVER)", () => {
   });
   it("the phone page offers the four server actions", () => {
     for (const a of ["server-pull", "server-halt", "server-resume", "server-backfill"]) expect(PHONE_PAGE).toContain(a);
+  });
+});
+
+describe("recovery: backfill inside the automation, cancel via the panel", () => {
+  it("routes backfill to the automation agent (not the panel) and cancel to the panel", () => {
+    enqueueCommand({ type: "backfill", date: "2026-12-03" }, "c", T0);
+    enqueueCommand({ type: "cancel" }, "c2", T0);
+    const panel = syncAgent("panel", {}, T0 + 100);
+    expect(panel.ok && panel.commands.map((c) => c.type)).toEqual(["cancel"]);
+    const automation = syncAgent("automation", {}, T0 + 100);
+    expect(automation.ok && automation.commands.map((c) => [c.type, c.date])).toEqual([["backfill", "2026-12-03"]]);
+  });
+  it("keeps a long-running claim alive past the short window so its result still reaches the phone", () => {
+    const sent = enqueueCommand({ type: "backfill", date: "2026-12-03" }, "c", T0);
+    const quick = enqueueCommand({ type: "start" }, "c2", T0);
+    if (!sent.ok || !quick.ok) throw new Error("setup");
+    syncAgent("automation", {}, T0 + 100);
+    syncAgent("panel", {}, T0 + 100);
+    // Ten minutes later: the quick command's claim is long gone, the backfill's is not.
+    syncAgent("automation", { results: [{ id: sent.id, ok: true, message: "Backfilled 2026-12-03" }] }, T0 + 10 * 60_000);
+    expect(getPhoneView(T0 + 10 * 60_000).results.map((r) => r.type)).toEqual(["backfill"]);
+    syncAgent("panel", { results: [{ id: quick.id, ok: true, message: "late" }] }, T0 + 10 * 60_000);
+    expect(getPhoneView(T0 + 10 * 60_000).results.map((r) => r.type)).toEqual(["backfill"]); // start was forgotten after ~2 min
+  });
+  it("still gives up on a long-running claim eventually", () => {
+    enqueueCommand({ type: "backfill", date: "2026-12-03" }, "c", T0);
+    syncAgent("automation", {}, T0 + 100);
+    syncAgent("automation", {}, T0 + 100 + LONG_CLAIMED_TTL_MS + 1);
+    expect(getRelayState().commands).toEqual([]);
+  });
+});
+
+describe("phone page: pairing and recovery", () => {
+  // Pull the page's own pairing function out and run it against a fake localStorage.
+  const pairFrom = (() => {
+    const src = PHONE_PAGE.match(/function pairFrom\(text\)\{[^\n]*\}/)?.[0];
+    if (!src) throw new Error("pairFrom not found in the page");
+    return new Function("LS", "KEY", "FP", `${src}; return pairFrom;`) as (ls: Storage, k: string, f: string) => (t: string) => boolean;
+  })();
+  const makeStorage = () => { const m = new Map<string, string>(); return { m, ls: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } as unknown as Storage }; };
+  const KEY = "a".repeat(48), FP = "B".repeat(64);
+
+  it("pairs from a pasted setup link, a bare fragment, or text around the link", () => {
+    for (const text of [`https://pinefrostdb.com/phone#k=${KEY}&f=${FP}`, `#k=${KEY}&f=${FP}`, `  here you go: https://pinefrostdb.com/phone#k=${KEY}&f=${FP}\n`]) {
+      const { m, ls } = makeStorage();
+      expect(pairFrom(ls, "pr.k", "pr.f")(text)).toBe(true);
+      expect(m.get("pr.k")).toBe(KEY);
+      expect(m.get("pr.f")).toBe(FP.toLowerCase()); // fingerprint stored lower-case to match the page's hex digest
+    }
+  });
+  it("rejects anything that is not a setup link without storing a thing", () => {
+    for (const text of ["", "hello", "https://pinefrostdb.com/phone", `#k=${KEY}`, `#f=${FP}`, `k=!!!&f=zz`]) {
+      const { m, ls } = makeStorage();
+      expect(pairFrom(ls, "pr.k", "pr.f")(text)).toBe(false);
+      expect(m.size).toBe(0);
+    }
+  });
+  it("has an in-app pairing box, a way to forget the phone, and recovery buttons for Start and Cancel", () => {
+    for (const marker of ['id="pairIn"', 'id="pairGo"', 'id="forget"', 'data-a="start"', 'data-a="cancel"', 'id="recWhy"']) expect(PHONE_PAGE).toContain(marker);
+  });
+  it("sign-in is only offered through the automation agent, with a stated reason when it is not running", () => {
+    expect(PHONE_PAGE).toContain("Automation is not running");
+    expect(PHONE_PAGE).toContain("stopped the automation");   // the wedged-backfill explanation
+    expect(PHONE_PAGE).toContain("stopped on purpose");       // the deliberate-stop explanation
   });
 });
 
