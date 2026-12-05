@@ -567,8 +567,8 @@ describe("P&L summaries", () => {
       plRow({ principal: "EABL-Nyeri", year: "2026", month: "June", monthIndex: 5, accountCode: "4110", accountName: "Interest Income", lineType: "OTHER_INCOME", amount: 5000 }),
       // A second account under the same principal/month/lineType — must sum, not overwrite.
       plRow({ principal: "EABL-Nyeri", year: "2026", month: "June", monthIndex: 5, accountCode: "4011", accountName: "Other Sales", lineType: "REVENUE", amount: 10000 }),
-      plRow({ principal: "Upfield-Nairobi", year: "2026", month: "June", monthIndex: 5, accountCode: "4010", accountName: "Sales Revenue", lineType: "REVENUE", amount: 200000 }),
-      plRow({ principal: "Upfield-Nairobi", year: "2026", month: "June", monthIndex: 5, accountCode: "5010", accountName: "Cost of Sales", lineType: "COGS", amount: 150000 }),
+      plRow({ principal: "Upfield-Nairobi", principalKey: "upfield", year: "2026", month: "June", monthIndex: 5, accountCode: "4010", accountName: "Sales Revenue", lineType: "REVENUE", amount: 200000 }),
+      plRow({ principal: "Upfield-Nairobi", principalKey: "upfield", year: "2026", month: "June", monthIndex: 5, accountCode: "5010", accountName: "Cost of Sales", lineType: "COGS", amount: 150000 }),
     ],
   });
 

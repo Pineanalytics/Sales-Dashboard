@@ -854,16 +854,93 @@ function summarizePLRows(rows: MonthlyPLRow[], months: MonthRef[]): PeriodPLSumm
   return { revenue, cogs, grossProfit, otherIncome, totalIncome, expenses, netProfit, netMarginPct, monthsIncluded: monthsWithData.size };
 }
 
-/** `principalKey` here is the raw Principal string (Cost Centre), matched exactly —
- *  same location-granular convention as sales, not rolled up by brand. */
+/** Whether a P&L row belongs to the selected principal. The ledger is by brand (lib/plAllocation.ts), so the selection is
+ *  read as a brand: the filter's normalized key ("mars"), a brand name ("Mars") or a location-suffixed principal
+ *  ("Mars-Nairobi") all select the same rows. (This used to compare the raw ledger string with the key, so "Mars" never
+ *  matched "mars" and a filtered P&L came out blank.) */
+export function plRowMatchesPrincipal(row: MonthlyPLRow, principalKey: string | null): boolean {
+  if (!principalKey) return true;
+  return row.principal === principalKey || row.principalKey === normalizePrincipalKey(principalKey);
+}
+
+/** `principalKey` is the selected brand (see plRowMatchesPrincipal); null means every principal. */
 export function summarizePLForPeriod(
   dataset: Dataset,
   selection: PeriodSelection,
   principalKey: string | null
 ): PeriodPLSummary {
   const months = resolvePeriodMonths(selection);
-  const rows = principalKey ? dataset.monthlyPL.filter((r) => r.principal === principalKey) : dataset.monthlyPL;
+  const rows = principalKey ? dataset.monthlyPL.filter((r) => plRowMatchesPrincipal(r, principalKey)) : dataset.monthlyPL;
   return summarizePLRows(rows, months);
+}
+
+/** A period's P&L with the expenses split into what SAP booked to the brand itself and its share of the costs booked to no
+ *  brand (see lib/plAllocation.ts), and the revenue share that share was worked out from. */
+export interface PLWithAllocation extends PeriodPLSummary {
+  directExpenses: number;
+  allocatedExpenses: number;
+  /** Allocated amounts of every kind, net (income less costs): what the sharing out added to this selection's profit. */
+  allocatedNet: number;
+  /** The selection's share of all revenue in the period, in percent; null when there is none. */
+  revenueSharePct: number | null;
+}
+
+function splitByBasis(rows: MonthlyPLRow[], months: MonthRef[]): { directExpenses: number; allocatedExpenses: number; allocatedNet: number } {
+  const keys = periodKeySet(months);
+  let directExpenses = 0, allocatedExpenses = 0, allocatedNet = 0;
+  for (const r of rows) {
+    if (!keys.has(rowKey(r.year, r.monthIndex))) continue;
+    if (r.basis === "ALLOCATED") {
+      const income = r.lineType === "REVENUE" || r.lineType === "OTHER_INCOME";
+      const cogs = r.lineType === "COGS";
+      allocatedNet += income ? r.amount : -r.amount;
+      if (!income && !cogs) allocatedExpenses += r.amount;
+    } else if (r.lineType === "EXPENSE") {
+      directExpenses += r.amount;
+    }
+  }
+  return { directExpenses, allocatedExpenses, allocatedNet };
+}
+
+export function summarizePLWithAllocation(dataset: Dataset, selection: PeriodSelection, principalKey: string | null): PLWithAllocation {
+  const months = resolvePeriodMonths(selection);
+  const rows = principalKey ? dataset.monthlyPL.filter((r) => plRowMatchesPrincipal(r, principalKey)) : dataset.monthlyPL;
+  const summary = summarizePLRows(rows, months);
+  const all = principalKey ? summarizePLRows(dataset.monthlyPL, months) : summary;
+  return {
+    ...summary,
+    ...splitByBasis(rows, months),
+    revenueSharePct: all.revenue > 0 ? round1((summary.revenue / all.revenue) * 100) : null,
+  };
+}
+
+export interface PLPrincipalRow extends PLWithAllocation {
+  principal: string;
+  principalKey: string;
+}
+
+/** One P&L per principal (brand) for the period, largest revenue first: direct and shared-out costs side by side. */
+export function summarizePLPrincipalTable(dataset: Dataset, selection: PeriodSelection): PLPrincipalRow[] {
+  const months = resolvePeriodMonths(selection);
+  const keys = periodKeySet(months);
+  const total = summarizePLRows(dataset.monthlyPL, months);
+  const byBrand = new Map<string, { principal: string; rows: MonthlyPLRow[] }>();
+  for (const r of dataset.monthlyPL) {
+    if (!keys.has(rowKey(r.year, r.monthIndex))) continue;
+    const entry = byBrand.get(r.principalKey) ?? { principal: r.principal, rows: [] };
+    entry.rows.push(r);
+    byBrand.set(r.principalKey, entry);
+  }
+  return Array.from(byBrand, ([principalKey, { principal, rows }]) => {
+    const summary = summarizePLRows(rows, months);
+    return {
+      ...summary,
+      ...splitByBasis(rows, months),
+      revenueSharePct: total.revenue > 0 ? round1((summary.revenue / total.revenue) * 100) : null,
+      principal,
+      principalKey,
+    };
+  }).sort((a, b) => b.revenue - a.revenue || a.principal.localeCompare(b.principal));
 }
 
 /** Groups by the raw Principal string (Cost Centre) so same-brand different-location
@@ -893,11 +970,13 @@ export interface AccountPLSummary {
   accountCode: string;
   accountName: string;
   lineType: MonthlyPLRow["lineType"];
+  /** Whether SAP booked it to the brand itself or it is the brand's share of a cost booked to no brand. */
+  basis: "DIRECT" | "ALLOCATED";
   amount: number;
 }
 
 /** Account-level breakdown for the selected period/principal — one row per
- *  distinct Account+LineType, summed across the matched months. */
+ *  distinct Account+LineType+basis (direct or allocated), summed across the matched months. */
 export function summarizePLByAccount(
   dataset: Dataset,
   selection: PeriodSelection,
@@ -905,17 +984,18 @@ export function summarizePLByAccount(
 ): AccountPLSummary[] {
   const keys = periodKeySet(resolvePeriodMonths(selection));
   const rows = dataset.monthlyPL.filter(
-    (r) => keys.has(rowKey(r.year, r.monthIndex)) && (!principalKey || r.principal === principalKey)
+    (r) => keys.has(rowKey(r.year, r.monthIndex)) && plRowMatchesPrincipal(r, principalKey)
   );
 
   const byAccount = new Map<string, AccountPLSummary>();
   for (const r of rows) {
-    const key = `${r.accountCode}|${r.lineType}`;
+    const basis = r.basis === "ALLOCATED" ? "ALLOCATED" : "DIRECT";
+    const key = `${r.accountCode}|${r.lineType}|${basis}`;
     const existing = byAccount.get(key);
     if (existing) {
       existing.amount += r.amount;
     } else {
-      byAccount.set(key, { accountCode: r.accountCode, accountName: r.accountName, lineType: r.lineType, amount: r.amount });
+      byAccount.set(key, { accountCode: r.accountCode, accountName: r.accountName, lineType: r.lineType, basis, amount: r.amount });
     }
   }
   return Array.from(byAccount.values());

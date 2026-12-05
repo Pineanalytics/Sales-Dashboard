@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { normalizePrincipalKey } from "./normalize";
+import { allocatePL } from "./plAllocation";
 import { encodeDataset, decodeDataset } from "./snapshotCodec";
 import { CANONICAL_MONTHS } from "./timeIntelligence";
 import { weightedCoverDays, stockStatus, stockStatusFromCounts } from "./parseWorkbook";
@@ -530,20 +531,23 @@ async function overlayTargets(dataset: Dataset): Promise<Dataset> {
 
 /** Attaches admin/pl-bridge-sourced P&L rows as dataset.monthlyPL. Unlike targets,
  *  there's nothing to fall back to — the Excel upload path never produces P&L data,
- *  so this always fully replaces whatever monthlyPL the Snapshot happened to have. */
+ *  so this always fully replaces whatever monthlyPL the Snapshot happened to have.
+ *  The stored rows are by SAP profit centre; allocatePL (lib/plAllocation.ts) turns them into one P&L per
+ *  dashboard brand, with the costs SAP books to no brand shared out, before the principal filter sees them. */
 async function overlayPL(dataset: Dataset): Promise<Dataset> {
   const rows = await prisma.pLEntry.findMany();
-  const monthlyPL: MonthlyPLRow[] = rows.map((r) => ({
-    year: r.year,
-    month: r.month,
-    monthIndex: r.monthIndex,
-    principal: r.principal,
-    principalKey: normalizePrincipalKey(r.principal),
-    accountCode: r.accountCode,
-    accountName: r.accountName,
-    lineType: r.lineType as PLLineType,
-    amount: r.amount,
-  }));
+  const monthlyPL: MonthlyPLRow[] = allocatePL(
+    rows.map((r) => ({
+      year: r.year,
+      month: r.month,
+      monthIndex: r.monthIndex,
+      principal: r.principal,
+      accountCode: r.accountCode,
+      accountName: r.accountName,
+      lineType: r.lineType as PLLineType,
+      amount: r.amount,
+    }))
+  );
   return { ...dataset, monthlyPL };
 }
 
