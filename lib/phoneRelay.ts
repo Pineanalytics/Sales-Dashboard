@@ -19,14 +19,21 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
 export type RelayTarget = "automation" | "panel" | "server";
-export type CommandType = "login" | "mfa" | "start" | "stop" | "backfill" | "push-uploads" | "server-pull" | "server-backfill" | "server-halt" | "server-resume";
+export type CommandType = "login" | "mfa" | "start" | "stop" | "cancel" | "backfill" | "push-uploads" | "server-pull" | "server-backfill" | "server-halt" | "server-resume";
 
 export const COMMAND_TARGET: Record<CommandType, RelayTarget> = {
   login: "automation",
   mfa: "automation",
   start: "panel",
   stop: "panel",
-  backfill: "panel",
+  // Recovery: kills a backfill/login script that is stuck waiting. The panel is a separate,
+  // always-on process, so this works even when the automation itself is down.
+  cancel: "panel",
+  // Runs INSIDE the automation process, in its own logged-in session. It used to go to the
+  // panel, which stopped the automation to run a one-shot script - and deadlocked whenever the
+  // session was logged out (the script waited for a login that could only arrive through the
+  // process it had just stopped; confirmed live 2026-12-05, ~13 h).
+  backfill: "automation",
   "push-uploads": "panel",
   // PINEFROSTSERVER (EABL Sales Export pipeline) - its own agent, a different machine.
   "server-pull": "server",
@@ -38,7 +45,11 @@ const ENCRYPTED_TYPES: CommandType[] = ["login", "mfa"];
 
 export const COMMAND_TTL_MS = 5 * 60_000; // an unclaimed command is dropped after this
 export const CLAIMED_TTL_MS = 2 * 60_000; // a claimed command with no result reported is dropped after this
-export const AGENT_ONLINE_MS = 45_000;
+// Commands that legitimately run for minutes keep their claim alive far longer, otherwise the
+// relay forgets them before the agent reports the result and the phone never sees it.
+export const LONG_CLAIMED_TTL_MS = 30 * 60_000;
+const LONG_RUNNING: CommandType[] = ["backfill", "server-backfill", "server-pull"];
+export const AGENT_ONLINE_MS = 60_000; // agents poll every 3 s; a slow reply or two must not read as offline
 const MAX_PENDING = 20;
 const MAX_RESULTS = 10;
 const MAX_CIPHER_CHARS = 1024; // RSA-2048 ciphertext is 344 base64 chars; allow headroom for a bigger key
@@ -109,7 +120,7 @@ export interface EnqueueInput { type?: unknown; cipher?: unknown; date?: unknown
 export type EnqueueResult = { ok: true; id: string } | { ok: false; error: string; status: number };
 
 function pruneCommands(state: RelayState, now: number) {
-  state.commands = state.commands.filter((c) => (c.claimedAt ? now - c.claimedAt < CLAIMED_TTL_MS : now - c.createdAt < COMMAND_TTL_MS));
+  state.commands = state.commands.filter((c) => (c.claimedAt ? now - c.claimedAt < (LONG_RUNNING.includes(c.type) ? LONG_CLAIMED_TTL_MS : CLAIMED_TTL_MS) : now - c.createdAt < COMMAND_TTL_MS));
 }
 
 export function enqueueCommand(input: EnqueueInput, client: string, now: number): EnqueueResult {
