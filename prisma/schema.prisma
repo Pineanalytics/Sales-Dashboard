@@ -154,6 +154,21 @@ model Target {
   @@index([year, month])
 }
 
+// A principal's day-by-day sales plan for a month, as given by the business (lib/guidedTargets.ts). Where a principal has
+// rows for a month, they replace the even Monday-to-Friday phasing in the dashboard's daily and weekly pacing and in the
+// rep-level DailyTarget projection. Loaded by scripts/import-guided-targets.ts.
+model PrincipalDailyTarget {
+  id          String   @id @default(cuid())
+  principal   String
+  date        DateTime
+  targetValue Float
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([principal, date])
+  @@index([date])
+}
+
 // One row per edit made through the Monthly Targets entry form (app/(protected)/
 // admin/targets), mirroring the source Target_Per_Principal_System.xlsm workbook's
 // AuditTrail sheet. `changes` holds { field: { old, new } } for whichever of the

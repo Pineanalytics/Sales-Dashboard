@@ -8,8 +8,7 @@
 // just to ship it straight back in again.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-
-const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri"] as const;
+import { guidedDaysForWeek } from "@/lib/guidedTargets";
 
 export interface RepContributionResult {
   principalCount: number;
@@ -356,12 +355,20 @@ export function normalizeRepShares(shares: number[]): number[] {
  *  team-leader/principal pairs), and correctness matters more than incremental
  *  update complexity here. */
 export async function recomputeDailyTargets(): Promise<DailyTargetResult> {
-  const [weeklyTargets, rawAssignments, contributions] = await Promise.all([
+  const [weeklyTargets, rawAssignments, contributions, guidedRows] = await Promise.all([
     prisma.weeklyTarget.findMany(),
     // PRIMARY only — see recomputeRepContribution's matching comment.
     prisma.teamLeaderAssignment.findMany({ where: { active: true, salesRole: "PRIMARY" } }),
     prisma.repContribution.findMany(),
+    prisma.principalDailyTarget.findMany({ select: { principal: true, date: true, targetValue: true } }),
   ]);
+  // A principal's day-by-day plan, where the business has given one (lib/guidedTargets.ts).
+  const guidedByPrincipal = new Map<string, Map<string, number>>();
+  for (const row of guidedRows) {
+    const days = guidedByPrincipal.get(row.principal) ?? new Map<string, number>();
+    days.set(row.date.toISOString().slice(0, 10), row.targetValue);
+    guidedByPrincipal.set(row.principal, days);
+  }
   const { known: assignments, skipped: skippedUnknownEmployeeCodes } = await filterToKnownEmployees(rawAssignments);
   if (skippedUnknownEmployeeCodes > 0) {
     console.warn(`recomputeDailyTargets: skipped ${skippedUnknownEmployeeCodes} active TeamLeaderAssignment row(s) with an employeeCode not in EmployeeMaster.`);
@@ -412,24 +419,26 @@ export async function recomputeDailyTargets(): Promise<DailyTargetResult> {
       )
     );
     const dates = weekdayDatesForWeek(wt.weekStartDate);
+    const guidedDays = guidedDaysForWeek(wt.weekStartDate, guidedByPrincipal.get(wt.principal) ?? new Map());
 
     for (const [repIndex, rep] of reps.entries()) {
       const sharePct = shares[repIndex];
       const repWeeklyTarget = wt.targetValue * sharePct;
+      // The principal's own day pattern (which may include Saturday) wins over the rep's Monday-to-Friday visit pattern.
       const weights = await getWeights(rep.employeeCode);
+      const days = guidedDays ?? dates.map((date, i) => ({ date, weight: weights[i] }));
 
-      for (let i = 0; i < WEEKDAY_LABELS.length; i++) {
-        const date = dates[i];
+      for (const { date, weight } of days) {
         toCreate.push({
           employeeCode: rep.employeeCode,
           employeeName: rep.employeeName,
           principal: wt.principal,
           teamLeaderId: wt.teamLeaderId,
           date,
-          targetValue: repWeeklyTarget * weights[i],
+          targetValue: repWeeklyTarget * weight,
           weeklyTargetId: wt.id,
           sharePctUsed: sharePct,
-          weekdayWeightUsed: weights[i],
+          weekdayWeightUsed: weight,
         });
       }
     }
