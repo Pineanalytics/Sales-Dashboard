@@ -47,7 +47,7 @@ export function teamLeaderByName(rows: { names: (string | null)[]; teamLeader: s
   return new Map([...found].filter(([, leaders]) => leaders.size === 1).map(([name, leaders]) => [name, [...leaders][0]]));
 }
 
-async function loadTeamLeaderNames(): Promise<Map<string, string>> {
+export async function loadTeamLeaderNames(): Promise<Map<string, string>> {
   const [employees, assignments, leaders] = await Promise.all([
     prisma.employeeMaster.findMany({ where: { active: true }, select: { pineName: true, sapName: true, teamLeader: true } }),
     prisma.teamLeaderAssignment.findMany({ where: { active: true }, select: { employeeName: true, sapName: true, teamLeaderId: true } }),
