@@ -303,7 +303,203 @@ export const UNILEVER_PRODUCTS_FEED: DataFeedDefinition = {
   noPeriodNote: "No period: always the whole list, as of the last Sales & Returns (Centegy) sync; the sales columns cover the last 90 days.",
 };
 
-export const DATA_FEEDS: DataFeedDefinition[] = [OUTLET_MASTER_FEED, PRODUCT_MASTER_FEED, EABL_TIMESTAMPS_FEED, UNILEVER_PRODUCTS_FEED];
+// ---- The rep feeds: a rep's outlet universe, the calls measured against it, and each rep's day (lib/repUniverse). Rep Key and Universe Key
+// join the three in a workbook.
+
+export const REP_UNIVERSE_PERIODS = [
+  { value: "last3m", label: "Last 3 full months" },
+  { value: "last90", label: "Last 90 days (rolling)" },
+];
+
+export const REP_ACTIVITY_PERIODS = [
+  { value: "month", label: "This month" },
+  { value: "week", label: "This week (from Monday)" },
+  { value: "lastmonth", label: "Last month" },
+  { value: "last30", label: "Last 30 days" },
+  { value: "last90", label: "Last 90 days" },
+];
+
+export const REP_UNIVERSE_COLUMNS = [
+  "System",
+  "Principal",
+  "Universe Key",
+  "Outlet ID",
+  "Outlet",
+  "Shop ID",
+  "Channel",
+  "Segment",
+  "Region",
+  "Territory",
+  "Route",
+  "Latitude",
+  "Longitude",
+  "Rep Key",
+  "Rep Code",
+  "Rep",
+  "Team Leader",
+  "Sales Role",
+  "Rep Active",
+  "Rep Last Active",
+  "Allocated",
+  "Universe Type",
+  "Allocated Rep Key",
+  "Allocated Rep",
+  "Allocated Team Leader",
+  "Reps Serving",
+  "Visits",
+  "Productive Visits",
+  "Strike Rate %",
+  "Weeks Visited",
+  "Weeks In Window",
+  "Visits Per Week",
+  "Usual Visit Day",
+  "First Visit",
+  "Last Visit",
+  "Sales Value",
+  "Lines",
+  "Last Purchase",
+  "Days Since Last Purchase",
+  "Outlet Status",
+  "Window Start",
+  "Window End",
+];
+
+/** Each rep's outlet universe from the last three months of calls, one row per rep and outlet, every outlet allocated to one rep per
+ *  system, principal and sales profile (Primary or Secondary Sales). */
+export const REP_UNIVERSE_FEED: DataFeedDefinition = {
+  id: "rep-universe",
+  label: "Rep Outlet Universe",
+  description:
+    "Every outlet each rep worked in the window (called on in Pine and EABL DMS; sold to in Upfield DataEdge and Unilever Leverage, which record only sales), one row per rep and outlet. Primary Sales (direct) and Secondary Sales (distributor) are separate profiles with separate universes: each outlet is allocated once per system, principal and sales profile, to the active rep who served it most (Allocated = Yes), so outlets add up across reps and Team Leaders; outlets that bought in the three months before the window but were not worked in it are the win-back pool, allocated to the rep of the last sale. With visits, strike rate, weeks visited, usual visit day, sales, last purchase and the outlet's status today (Active: bought in 30 days; Dormant: 31-90; Lapsed: 91-180).",
+  defaultColumns: REP_UNIVERSE_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Latitude", "Longitude", "Reps Serving", "Visits", "Productive Visits", "Strike Rate %", "Weeks Visited", "Weeks In Window", "Visits Per Week", "Sales Value", "Lines", "Days Since Last Purchase"],
+  dateColumns: ["Rep Last Active", "First Visit", "Last Visit", "Last Purchase", "Window Start", "Window End"],
+  defaultPeriod: "last3m",
+  periods: REP_UNIVERSE_PERIODS,
+  servedColumns: REP_UNIVERSE_COLUMNS,
+};
+
+export const REP_CALL_COLUMNS = [
+  "Date",
+  "Week Start",
+  "Weekday",
+  "System",
+  "Principal",
+  "Universe Key",
+  "Rep Key",
+  "Rep Code",
+  "Rep",
+  "Team Leader",
+  "Sales Role",
+  "Outlet ID",
+  "Outlet",
+  "Channel",
+  "Segment",
+  "Territory",
+  "Time In",
+  "Time Out",
+  "Productive",
+  "Sales Value",
+  "Lines",
+  "Previous Purchase",
+  "Days Since Previous Purchase",
+  "Win-back",
+  "In Universe",
+  "Universe Type",
+  "Allocated Rep Key",
+  "Allocated Rep",
+  "Own Universe",
+];
+
+/** Every call in the period, one row per rep, outlet and day, measured against the universe (last three full months). */
+export const REP_CALLS_FEED: DataFeedDefinition = {
+  id: "rep-calls",
+  label: "Rep Call Activity",
+  description:
+    "Every call in the period, one row per rep, outlet and day, from all four systems: time in and out, productive or not, sales value and lines; the outlet's previous purchase of the principal and the days since, with Win-back = Yes for a sale to an outlet that had not bought in over 30 days; and whether the outlet is in the universe (last 3 full months), whose it is, and whether it is the calling rep's own. Primary and Secondary Sales are measured separately: the previous purchase, the win-back and the universe are those of the rep's own sales profile.",
+  defaultColumns: REP_CALL_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Sales Value", "Lines", "Days Since Previous Purchase"],
+  dateColumns: ["Date", "Week Start", "Previous Purchase"],
+  timeColumns: ["Time In", "Time Out"],
+  defaultPeriod: "month",
+  periods: REP_ACTIVITY_PERIODS,
+  servedColumns: REP_CALL_COLUMNS,
+};
+
+export const REP_DAY_COLUMNS = [
+  "Date",
+  "Week Start",
+  "Weekday",
+  "System",
+  "Principal",
+  "Rep Key",
+  "Rep Code",
+  "Rep",
+  "Team Leader",
+  "Sales Role",
+  "First Call",
+  "Last Call",
+  "Hours Worked",
+  "Start Band",
+  "Close Band",
+  "Calls",
+  "Productive Calls",
+  "Strike Rate %",
+  "Outlets Visited",
+  "Productive Outlets",
+  "Sales Value",
+  "Lines",
+  "LPPC",
+  "Avg Minutes Between Calls",
+  "Universe Size",
+  "Win-back Pool Size",
+  "Universe Outlets Visited",
+  "Universe Outlets Productive",
+  "Universe Window",
+];
+
+/** One row per rep per working day: start and close, calls, strike rate, sales, and the rep's universe covered that day. */
+export const REP_DAYS_FEED: DataFeedDefinition = {
+  id: "rep-days",
+  label: "Rep Daily Activity",
+  description:
+    "One row per rep per working day, as the dashboard's Coverage & Productivity counts it: first and last call, hours worked, start and close band, calls, productive calls, strike rate, outlets visited, sales, lines per productive call and minutes between calls (Pine), with the rep's universe size (last 3 full months) and how many of their own universe outlets they visited and sold to that day.",
+  defaultColumns: REP_DAY_COLUMNS,
+  defaultRenames: {},
+  numberColumns: [
+    "Hours Worked",
+    "Calls",
+    "Productive Calls",
+    "Strike Rate %",
+    "Outlets Visited",
+    "Productive Outlets",
+    "Sales Value",
+    "Lines",
+    "LPPC",
+    "Avg Minutes Between Calls",
+    "Universe Size",
+    "Win-back Pool Size",
+    "Universe Outlets Visited",
+    "Universe Outlets Productive",
+  ],
+  dateColumns: ["Date", "Week Start"],
+  timeColumns: ["First Call", "Last Call"],
+  defaultPeriod: "month",
+  periods: REP_ACTIVITY_PERIODS,
+  servedColumns: REP_DAY_COLUMNS,
+};
+
+export const DATA_FEEDS: DataFeedDefinition[] = [
+  OUTLET_MASTER_FEED,
+  PRODUCT_MASTER_FEED,
+  EABL_TIMESTAMPS_FEED,
+  UNILEVER_PRODUCTS_FEED,
+  REP_UNIVERSE_FEED,
+  REP_CALLS_FEED,
+  REP_DAYS_FEED,
+];
 
 export function dataFeedById(id: string): DataFeedDefinition | null {
   return DATA_FEEDS.find((feed) => feed.id === id) ?? null;

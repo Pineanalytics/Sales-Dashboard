@@ -8,6 +8,12 @@ import {
   PRODUCT_FEED_COLUMNS,
   PRODUCT_MASTER_FEED,
   PRODUCT_SUPPLIER_COLUMNS,
+  REP_CALL_COLUMNS,
+  REP_CALLS_FEED,
+  REP_DAY_COLUMNS,
+  REP_DAYS_FEED,
+  REP_UNIVERSE_COLUMNS,
+  REP_UNIVERSE_FEED,
   UNILEVER_PRODUCT_COLUMNS,
   UNILEVER_PRODUCTS_FEED,
 } from "@/lib/dataFeedScript";
@@ -19,6 +25,20 @@ import { frequencyCsvColumns, OUTLET_COLUMNS } from "@/lib/outletUniverse/freque
 import { parseOutletFilters } from "@/lib/outletUniverse/query";
 import { loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
+import { callBuilders, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
+import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
+
+function csvResponse(csv: string, period: string, generatedAt: string, rows: number): NextResponse {
+  return new NextResponse(csv, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Feed-Period": period,
+      "X-Feed-Generated-At": generatedAt,
+      "X-Feed-Rows": String(rows),
+    },
+  });
+}
 
 export const runtime = "nodejs";
 
@@ -85,7 +105,9 @@ async function productMasterData(): Promise<ProductMasterData> {
  *  - product-master: SAP's item master (SapItem, refreshed by the sap-items job every 30 minutes), one row per item, no period.
  *  - eabl-timestamps: every EABL DMS call (EablCall) in ?period=last30 (default), month, last90 or ytd, one row per customer visit with check-in/out.
  *  - unilever-products: Unilever's own SKU list from Centegy as the Sales & Returns sync stores it (lib/unileverProductList.ts), one row per SKU,
- *    no period; its sales columns cover the last 90 days. */
+ *    no period; its sales columns cover the last 90 days.
+ *  - rep-universe, rep-calls, rep-days: each rep's outlet universe (?period=last3m, the default, or last90), every call in ?period=month
+ *    (default), week, lastmonth, last30 or last90 measured against it, and each rep's working day (lib/repUniverse). */
 export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[feed]">) {
   const { feed: feedId } = await context.params;
   const feed = dataFeedById(feedId);
@@ -157,6 +179,23 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
           "X-Feed-Rows": String(data.rows.length),
         },
       });
+    }
+    if (feed.id === REP_UNIVERSE_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), REP_UNIVERSE_COLUMNS, feed.defaultColumns);
+      const data = await loadUniverse(period);
+      return csvResponse(toCsv(data.rows, columns, universeBuilders(data.period)), data.period.label, data.generatedAt, data.rows.length);
+    }
+    if (feed.id === REP_CALLS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), REP_CALL_COLUMNS, feed.defaultColumns);
+      const data = await loadCalls(period);
+      const csv = toCsv(data.calls, columns, callBuilders(data.universe.index, data.universe.outlets));
+      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), data.calls.length);
+    }
+    if (feed.id === REP_DAYS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), REP_DAY_COLUMNS, feed.defaultColumns);
+      const data = await loadRepDays(period);
+      const csv = toCsv(data.rows, columns, repDayBuilders(data.universe.index));
+      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), data.rows.length);
     }
     return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
   } catch (error) {
