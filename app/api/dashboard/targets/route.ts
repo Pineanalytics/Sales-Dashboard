@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { CANONICAL_MONTHS } from "@/lib/timeIntelligence";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
 import { buildTargetPacingPlan } from "@/lib/targetPacing";
+import { applyGuidedDays } from "@/lib/guidedTargets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +47,7 @@ export async function GET(req: NextRequest) {
   // their own group — a TEAM_LEADER session's teamLeaderIds is always just [their own id].
   const teamLeaderWhere = scope && scope.teamLeaderIds.length > 0 ? { teamLeaderId: { in: scope.teamLeaderIds } } : {};
 
-  const [monthlyTargets, actuals, manualWeeklyTargets, manualDailyTargets] = await Promise.all([
+  const [monthlyTargets, actuals, manualWeeklyTargets, manualDailyTargets, guidedRows] = await Promise.all([
     prisma.target.findMany({
       where: { year, month: monthLabel, ...principalWhere, valueTarget: { not: null } },
       select: { principal: true, valueTarget: true },
@@ -68,6 +69,10 @@ export async function GET(req: NextRequest) {
       },
       select: { date: true, principal: true, targetValue: true },
     }),
+    prisma.principalDailyTarget.findMany({
+      where: { date: { gte: monthStart, lt: monthEnd }, ...principalWhere },
+      select: { date: true, principal: true, targetValue: true },
+    }),
   ]);
 
   const plannedPrincipals = new Set(monthlyTargets.map((target) => target.principal));
@@ -78,15 +83,23 @@ export async function GET(req: NextRequest) {
     actualsByPrincipal.set(actual.principal, rows);
   }
 
-  const plans = monthlyTargets.map((target) => ({
-    principal: target.principal,
-    ...buildTargetPacingPlan({
+  // Principals with a day-by-day plan from the business show it; the rest keep the even working-day phasing.
+  const guidedByPrincipal = new Map<string, { date: string; value: number }[]>();
+  for (const row of guidedRows) {
+    const rows = guidedByPrincipal.get(row.principal) ?? [];
+    rows.push({ date: row.date.toISOString().slice(0, 10), value: row.targetValue });
+    guidedByPrincipal.set(row.principal, rows);
+  }
+
+  const plans = monthlyTargets.map((target) => {
+    const plan = buildTargetPacingPlan({
       year: Number(year),
       monthIndex,
       monthlyTarget: target.valueTarget ?? 0,
       actuals: actualsByPrincipal.get(target.principal) ?? [],
-    }),
-  }));
+    });
+    return { principal: target.principal, ...applyGuidedDays(plan, Number(year), monthIndex, guidedByPrincipal.get(target.principal) ?? []) };
+  });
   const asOfDate = plans[0]?.asOfDate;
   const isRebalanced = plans.some((plan) => plan.isRebalanced);
 

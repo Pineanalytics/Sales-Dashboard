@@ -47,7 +47,7 @@ export default async function DailyProjectionPage() {
         </Link>
         <h1 className="mt-3 text-[26px] md:text-[34px] font-bold text-white leading-tight">Daily Projection</h1>
         <p className="mt-1 text-sm text-white/70">
-          Each Weekly Target, split down to Rep × Day using Contribution-by-Rep and each rep&apos;s own preceding-week visit pattern.
+          Each Weekly Target, split down to Rep × Day using Contribution-by-Rep and each rep&apos;s own preceding-week visit pattern, or the principal&apos;s daily plan where one is loaded.
           Recomputed automatically every JP Adherence sync.
         </p>
       </div>
