@@ -4,8 +4,8 @@
 //
 // A rep's universe is the outlets they worked in the universe window (by default the three full months before this one): every outlet
 // a rep called on (Pine, EABL DMS) or sold to (Upfield DataEdge, Unilever Leverage, which record only sales). An outlet is allocated once
-// per system and principal, to the rep who served it most, so outlets add up across reps and Team Leaders without double counting;
-// an outlet two principals sell is in both principals' universes. Outlets that bought in the three months before the window and were
+// per system, principal and sales profile (Primary or Secondary Sales), to the rep who served it most, so outlets add up across reps and
+// Team Leaders without double counting; an outlet two principals, or both profiles of one principal, sell is in each of their universes. Outlets that bought in the three months before the window and were
 // not worked in it form the win-back pool, allocated to the rep of the last sale.
 import { csvCell } from "@/lib/outletUniverse/frequencyExport";
 import type { CallSource } from "@/lib/callAnalysis/types";
@@ -167,7 +167,17 @@ export interface UniverseRow {
   repActive: boolean;
 }
 
-export const universeKey = (source: string, principal: string, outletId: string) => `${source}|${principal.toLowerCase()}|${outletId}`;
+export type SalesRole = "Primary Sales" | "Secondary Sales";
+
+/** Primary Sales (Pinefrost's own direct reps) or Secondary Sales (distributor reps), whatever spelling a system or the roster uses. The
+ *  two are separate sales profiles: each has its own universe, allocation and win-backs. */
+export function salesRole(value: string | null | undefined): SalesRole {
+  return /secondary/i.test(value ?? "") ? "Secondary Sales" : "Primary Sales";
+}
+
+/** An outlet in one system, for one principal and one sales profile: the unit the universe allocates ("pine|mars|secondary|O1"). */
+export const universeKey = (source: string, principal: string, role: string, outletId: string) =>
+  `${source}|${principal.toLowerCase()}|${salesRole(role) === "Secondary Sales" ? "secondary" : "primary"}|${outletId}`;
 
 const ISO_DAYS = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -200,7 +210,7 @@ export function buildUniverse(pairs: RepOutletPair[], outlets: Map<string, Outle
 
   const groups = new Map<string, RepOutletPair[]>();
   for (const p of pairs) {
-    const key = universeKey(p.source, p.principal, p.outletId);
+    const key = universeKey(p.source, p.principal, p.role, p.outletId);
     const list = groups.get(key);
     if (list) list.push(p);
     else groups.set(key, [p]);
@@ -307,7 +317,7 @@ export function universeBuilders(window: FeedPeriod): Record<string, (r: Univers
     "Rep Code": (r) => r.pair.repCode,
     Rep: (r) => r.pair.repName,
     "Team Leader": (r) => r.pair.teamLeader,
-    "Sales Role": (r) => r.pair.role,
+    "Sales Role": (r) => salesRole(r.pair.role),
     "Rep Active": (r) => yesNo(r.repActive),
     "Rep Last Active": (r) => r.repLastActive,
     Allocated: (r) => yesNo(r.allocated),
@@ -358,7 +368,7 @@ export interface OutletCall {
 
 export function callBuilders(universe: UniverseIndex, outlets: Map<string, OutletInfo>): Record<string, (c: OutletCall) => Cell> {
   const info = (c: OutletCall) => outlets.get(`${c.source}|${c.outletId}`);
-  const allocated = (c: OutletCall) => universe.allocatedRep.get(universeKey(c.source, c.principal, c.outletId));
+  const allocated = (c: OutletCall) => universe.allocatedRep.get(universeKey(c.source, c.principal, c.role, c.outletId));
   const gap = (c: OutletCall) => (c.previousPurchase ? daysBetween(c.previousPurchase, c.date) : null);
   return {
     Date: (c) => c.date,
@@ -366,12 +376,12 @@ export function callBuilders(universe: UniverseIndex, outlets: Map<string, Outle
     Weekday: (c) => weekdayOf(c.date),
     System: (c) => REP_SYSTEM_LABELS[c.source],
     Principal: (c) => c.principal,
-    "Universe Key": (c) => universeKey(c.source, c.principal, c.outletId),
+    "Universe Key": (c) => universeKey(c.source, c.principal, c.role, c.outletId),
     "Rep Key": (c) => c.repKey,
     "Rep Code": (c) => c.repCode,
     Rep: (c) => c.repName,
     "Team Leader": (c) => c.teamLeader,
-    "Sales Role": (c) => c.role,
+    "Sales Role": (c) => salesRole(c.role),
     "Outlet ID": (c) => c.outletId,
     Outlet: (c) => info(c)?.outletName ?? c.outletName ?? c.outletId,
     Channel: (c) => info(c)?.channel ?? null,
@@ -426,7 +436,7 @@ const clock = (minutes: number | null) => (minutes === null ? null : `${String(M
 
 export function repDayBuilders(universe: UniverseIndex): Record<string, (r: RepDayRow) => Cell> {
   const own = (r: RepDayRow, ids: string[]) =>
-    new Set(ids.filter((id) => universe.allocatedRep.get(universeKey(r.source, r.principal, id))?.repKey === r.repKey)).size;
+    new Set(ids.filter((id) => universe.allocatedRep.get(universeKey(r.source, r.principal, r.role, id))?.repKey === r.repKey)).size;
   const timed = (r: RepDayRow) => r.firstMinutes !== null && r.lastMinutes !== null;
   return {
     Date: (r) => r.date,
@@ -438,7 +448,7 @@ export function repDayBuilders(universe: UniverseIndex): Record<string, (r: RepD
     "Rep Code": (r) => r.repKey.slice(r.repKey.indexOf(":") + 1),
     Rep: (r) => r.repName,
     "Team Leader": (r) => r.teamLeader,
-    "Sales Role": (r) => r.role,
+    "Sales Role": (r) => salesRole(r.role),
     "First Call": (r) => clock(r.firstMinutes),
     "Last Call": (r) => clock(r.lastMinutes),
     "Hours Worked": (r) => (timed(r) ? round((r.lastMinutes! - r.firstMinutes!) / 60) : null),

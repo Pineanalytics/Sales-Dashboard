@@ -365,12 +365,12 @@ export const REP_UNIVERSE_COLUMNS = [
 ];
 
 /** Each rep's outlet universe from the last three months of calls, one row per rep and outlet, every outlet allocated to one rep per
- *  system and principal. */
+ *  system, principal and sales profile (Primary or Secondary Sales). */
 export const REP_UNIVERSE_FEED: DataFeedDefinition = {
   id: "rep-universe",
   label: "Rep Outlet Universe",
   description:
-    "Every outlet each rep worked in the window (called on in Pine and EABL DMS; sold to in Upfield DataEdge and Unilever Leverage, which record only sales), one row per rep and outlet. Each outlet is allocated once per system and principal, to the active rep who served it most (Allocated = Yes), so outlets add up across reps and Team Leaders; outlets that bought in the three months before the window but were not worked in it are the win-back pool, allocated to the rep of the last sale. With visits, strike rate, weeks visited, usual visit day, sales, last purchase and the outlet's status today (Active: bought in 30 days; Dormant: 31-90; Lapsed: 91-180).",
+    "Every outlet each rep worked in the window (called on in Pine and EABL DMS; sold to in Upfield DataEdge and Unilever Leverage, which record only sales), one row per rep and outlet. Primary Sales (direct) and Secondary Sales (distributor) are separate profiles with separate universes: each outlet is allocated once per system, principal and sales profile, to the active rep who served it most (Allocated = Yes), so outlets add up across reps and Team Leaders; outlets that bought in the three months before the window but were not worked in it are the win-back pool, allocated to the rep of the last sale. With visits, strike rate, weeks visited, usual visit day, sales, last purchase and the outlet's status today (Active: bought in 30 days; Dormant: 31-90; Lapsed: 91-180).",
   defaultColumns: REP_UNIVERSE_COLUMNS,
   defaultRenames: {},
   numberColumns: ["Latitude", "Longitude", "Reps Serving", "Visits", "Productive Visits", "Strike Rate %", "Weeks Visited", "Weeks In Window", "Visits Per Week", "Sales Value", "Lines", "Days Since Last Purchase"],
@@ -417,7 +417,7 @@ export const REP_CALLS_FEED: DataFeedDefinition = {
   id: "rep-calls",
   label: "Rep Call Activity",
   description:
-    "Every call in the period, one row per rep, outlet and day, from all four systems: time in and out, productive or not, sales value and lines; the outlet's previous purchase of the principal and the days since, with Win-back = Yes for a sale to an outlet that had not bought in over 30 days; and whether the outlet is in the universe (last 3 full months), whose it is, and whether it is the calling rep's own.",
+    "Every call in the period, one row per rep, outlet and day, from all four systems: time in and out, productive or not, sales value and lines; the outlet's previous purchase of the principal and the days since, with Win-back = Yes for a sale to an outlet that had not bought in over 30 days; and whether the outlet is in the universe (last 3 full months), whose it is, and whether it is the calling rep's own. Primary and Secondary Sales are measured separately: the previous purchase, the win-back and the universe are those of the rep's own sales profile.",
   defaultColumns: REP_CALL_COLUMNS,
   defaultRenames: {},
   numberColumns: ["Sales Value", "Lines", "Days Since Previous Purchase"],

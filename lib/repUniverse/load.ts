@@ -20,6 +20,7 @@ import {
   PURCHASE_LOOKBACK_DAYS,
   resolveActivityPeriod,
   resolveUniversePeriod,
+  salesRole,
   type FeedPeriod,
   type OutletCall,
   type OutletInfo,
@@ -46,7 +47,7 @@ function callsCte(start: Date, end: Date): Prisma.Sql {
       SELECT 'pine'::text AS source, r.date::date AS day, 'pine:' || r."employeeCode" AS rep_key, r."employeeCode" AS rep_code, r."salesRep" AS rep_name,
         NULL::text AS branch,
         ${brandSql(Prisma.sql`COALESCE(NULLIF(BTRIM(em."absolutePrincipal"), ''), inferred.principal, 'Unmapped')`)} AS principal,
-        COALESCE(NULLIF(BTRIM(em."salesRole"), ''), r."salesRole") AS role,
+        CASE WHEN COALESCE(NULLIF(BTRIM(em."salesRole"), ''), r."salesRole") ILIKE '%secondary%' THEN 'Secondary Sales' ELSE 'Primary Sales' END AS role,
         COALESCE(tl.name, NULLIF(BTRIM(em."teamLeader"), '')) AS team_leader,
         COALESCE(em.active, true) AS roster_active,
         r."outletId" AS outlet_id, r."outletName" AS outlet_name,
@@ -150,7 +151,7 @@ async function buildUniverseData(period: FeedPeriod, now: Date): Promise<Univers
     prisma.$queryRaw<PairRow[]>(Prisma.sql`
       ${callsCte(historyStart, tomorrow)}
       SELECT source, rep_key AS "repKey", MAX(rep_code) AS "repCode", MAX(rep_name) AS "repName", MAX(branch) AS branch,
-        MAX(principal) AS principal, MAX(role) AS role, MAX(team_leader) AS "teamLeader", BOOL_AND(roster_active) AS "rosterActive",
+        MAX(principal) AS principal, role, MAX(team_leader) AS "teamLeader", BOOL_AND(roster_active) AS "rosterActive",
         outlet_id AS "outletId", MAX(outlet_name) AS "outletName",
         COUNT(*) FILTER (WHERE ${inWindow})::int AS visits,
         COUNT(*) FILTER (WHERE ${inWindow} AND productive)::int AS "productiveVisits",
@@ -164,7 +165,7 @@ async function buildUniverseData(period: FeedPeriod, now: Date): Promise<Univers
         to_char(MAX(day) FILTER (WHERE productive), 'YYYY-MM-DD') AS "lastPurchase",
         to_char(MAX(day) FILTER (WHERE productive AND day < ${period.start}::date), 'YYYY-MM-DD') AS "lastPurchaseBeforeWindow"
       FROM calls
-      GROUP BY source, rep_key, outlet_id
+      GROUP BY source, rep_key, role, outlet_id
     `),
     loadOutletInfo(),
     loadTeamLeaderNames(),
@@ -204,7 +205,8 @@ export interface CallData {
 
 const callCache = new Map<string, { at: number; day: string; data: CallData }>();
 
-/** Every call in the period, each with the outlet's previous purchase of the principal (any rep, within the look-back) for the win-back flag,
+/** Every call in the period, each with the outlet's previous purchase of the principal in the rep's sales profile (any rep of that profile,
+ *  within the look-back) for the win-back flag,
  *  and the default universe (last three full months) it is measured against. */
 export async function loadCalls(periodValue: string | null, now: Date = new Date()): Promise<CallData> {
   const period = resolveActivityPeriod(periodValue, now);
@@ -219,7 +221,7 @@ export async function loadCalls(periodValue: string | null, now: Date = new Date
         ${callsCte(lookbackStart, period.end)},
         dated AS (
           SELECT calls.*, MAX(CASE WHEN productive THEN day END) OVER (
-            PARTITION BY source, lower(principal), outlet_id ORDER BY day RANGE BETWEEN UNBOUNDED PRECEDING AND INTERVAL '1 day' PRECEDING
+            PARTITION BY source, lower(principal), role, outlet_id ORDER BY day RANGE BETWEEN UNBOUNDED PRECEDING AND INTERVAL '1 day' PRECEDING
           ) AS previous_purchase
           FROM calls
         )
@@ -265,7 +267,7 @@ export async function loadRepDays(periodValue: string | null, now: Date = new Da
     ]);
     const home = new Map(roster.filter((r) => r.teamLeader).map((r) => [`pine:${r.employeeCode}`, r.teamLeader!]));
     const rows: RepDayRow[] = facts
-      .map((f) => ({ ...f, teamLeader: (f.source === "pine" ? home.get(f.repKey) : null) ?? f.teamLeader }))
+      .map((f) => ({ ...f, role: salesRole(f.role), teamLeader: (f.source === "pine" ? home.get(f.repKey) : null) ?? f.teamLeader }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.teamLeader.localeCompare(b.teamLeader) || a.repName.localeCompare(b.repName));
     return { period, rows, universe };
   });

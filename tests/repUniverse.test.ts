@@ -9,7 +9,9 @@ import {
   repDayBuilders,
   resolveActivityPeriod,
   resolveUniversePeriod,
+  salesRole,
   toCsv,
+  universeKey,
   universeBuilders,
   weekStart,
   type OutletCall,
@@ -84,6 +86,20 @@ describe("universe allocation", () => {
     ]);
     expect(rows.find((r) => r.pair.principal === "Nestle")).toMatchObject({ allocated: true, type: "Core" });
     expect(rows.find((r) => r.pair.repName === "Dan")?.repActive).toBe(false);
+  });
+
+  it("keeps Primary and Secondary Sales apart: each profile has its own universe of the same outlet", () => {
+    const rows = buildUniverse(
+      [pair({}), pair({ repKey: "pine:P9", repName: "Pia", role: "Primary Sales", visits: 2, productiveVisits: 2 })],
+      new Map(),
+      today
+    );
+    expect(rows.map((r) => [r.pair.repName, r.pair.role, r.allocated, r.repsServing]).sort()).toEqual([
+      ["Ann", "Secondary Sales", true, 1],
+      ["Pia", "Primary Sales", true, 1],
+    ]);
+    expect(universeKey("pine", "Mars", "Secondary Sales", "O1")).toBe("pine|mars|secondary|O1");
+    expect([salesRole("SECONDARY"), salesRole("Primary Sales"), salesRole(null)]).toEqual(["Secondary Sales", "Primary Sales", "Primary Sales"]);
   });
 
   it("puts outlets that bought before the window but were not worked in it into the win-back pool", () => {
