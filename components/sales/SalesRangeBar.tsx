@@ -2,13 +2,15 @@
 
 import { useDashboardStore } from "@/lib/store";
 import { daysInRange, MAX_RANGE_DAYS, nairobiToday, rangePresets, type RangeGroupBy } from "@/lib/salesRange";
+import { SalesExportButton } from "@/components/sales/SalesExportButton";
+import type { SalesSection } from "@/components/dashboard/SalesSectionNav";
 
 const GROUP_LABELS: Record<RangeGroupBy, string> = { day: "Day", week: "Week", month: "Month" };
 
 /** Switches Sales Performance between the reporting-period view (the global
  *  period filter, monthly figures) and a date range on the SAP daily feed,
  *  with quick ranges, exact From/To dates and Day / Week / Month grouping. */
-export function SalesRangeBar() {
+export function SalesRangeBar({ section }: { section: SalesSection }) {
   const range = useDashboardStore((s) => s.salesRange);
   const setRange = useDashboardStore((s) => s.setSalesRange);
   const today = nairobiToday();
@@ -101,6 +103,7 @@ export function SalesRangeBar() {
       ) : (
         <p className="mb-1.5 text-[11px] text-muted">Monthly figures for the reporting period above. Switch to Date range to pick exact dates and group by day, week or month.</p>
       )}
+      <SalesExportButton section={section} />
     </section>
   );
 }

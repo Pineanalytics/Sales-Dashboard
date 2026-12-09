@@ -36,7 +36,7 @@ export default function SalesPage() {
   return (
     <div className="flex flex-col gap-3 md:gap-4">
       <SalesSectionNav active={current} onSelect={setActive} />
-      <SalesRangeBar />
+      <SalesRangeBar section={current} />
       {/* A date range (SAP daily feed) replaces every section's reporting-period view. */}
       {salesRange ? <SalesRangeView section={current} range={salesRange} /> : null}
       {salesRange ? null : <>
