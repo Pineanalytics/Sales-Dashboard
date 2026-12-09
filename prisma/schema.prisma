@@ -214,6 +214,12 @@ model TeamLeader {
   // as Team Leaders in the admin dropdowns.
   kind           String   @default("TEAM_LEADER")
   supervisorId   String?
+  // "Direct assignment" — a Team Leader who reports straight to a Head of Sales (Hod), with no Sales Supervisor in
+  // between; the same bypass Supervisor.directHodId gives a Supervisor. At most one of supervisorId/directHodId is set
+  // (the admin actions clear the other); supervisorId wins if both ever are.
+  directHodId    String?
+  // The Team Leader's own Employee Roster profile (EmployeeMaster.employeeCode), when they are on the roster.
+  employeeCode   String?
   createdAt      DateTime @default(now())
   // Admin-set override of which report pages this Team Leader's logged-in User
   // sees, replacing that User's own allowedPages while non-empty. Empty (the

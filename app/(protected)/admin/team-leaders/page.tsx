@@ -107,6 +107,19 @@ export default async function AdminTeamLeadersPage({
 
   const contributionWarnings = validateContributionTotals(assignments);
 
+  // What a Team Leader entry links to (admin only): Employee Roster profiles and dashboard logins.
+  const [rosterProfiles, logins] = isAdmin
+    ? await Promise.all([
+        prisma.employeeMaster.findMany({ select: { employeeCode: true, pineName: true, sapName: true, active: true }, orderBy: { pineName: "asc" } }),
+        prisma.user.findMany({ where: { status: "APPROVED" }, select: { id: true, name: true, email: true, role: true, teamLeaderId: true }, orderBy: { email: "asc" } }),
+      ])
+    : [[], []];
+  const loginByTeamLeader = new Map(logins.filter((u) => u.teamLeaderId).map((u) => [u.teamLeaderId!, u.id]));
+  const entryOptions = {
+    employees: rosterProfiles.map((e) => ({ employeeCode: e.employeeCode, name: e.pineName || e.sapName, active: e.active })),
+    logins: logins.map((u) => ({ id: u.id, label: `${u.name ? `${u.name} · ` : ""}${u.email} (${u.role.replace("_", " ").toLowerCase()})`, teamLeaderId: u.teamLeaderId })),
+  };
+
   // A real person can hold two tiers at once (a self-represented Supervisor
   // who's also their own Team Leader — see lib/salesLeadershipImport.ts),
   // sharing one name across two distinct rows. Tag only the names that
@@ -396,6 +409,9 @@ export default async function AdminTeamLeadersPage({
               name: tl.name,
               email: tl.email,
               supervisorId: tl.supervisorId,
+              directHodId: tl.directHodId,
+              employeeCode: tl.employeeCode,
+              loginUserId: loginByTeamLeader.get(tl.id) ?? null,
               assignmentCount: (assignmentsByTeamLeader.get(tl.id) ?? []).length,
               activeAssignmentCount: (assignmentsByTeamLeader.get(tl.id) ?? []).filter((assignment) => assignment.active).length,
               inactiveAssignmentCount: (assignmentsByTeamLeader.get(tl.id) ?? []).filter((assignment) => !assignment.active).length,
@@ -414,6 +430,7 @@ export default async function AdminTeamLeadersPage({
             managers={managers.map((m) => ({ id: m.id, name: m.name, hodId: m.hodId }))}
             hods={hods.map((h) => ({ id: h.id, name: h.name, directorId: h.directorId }))}
             directors={directors.map((d) => ({ id: d.id, name: d.name }))}
+            entryOptions={entryOptions}
             renamingTeamLeaderId={rename}
             expandTeamLeaderId={expand}
             renamingSupervisorId={renameSupervisor}

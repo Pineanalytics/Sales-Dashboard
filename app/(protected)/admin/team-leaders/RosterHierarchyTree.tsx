@@ -21,7 +21,15 @@ import {
   renameDirectorAction,
   deleteDirectorAction,
 } from "./actions";
-import { TeamLeaderRosterPanel, type TeamLeaderRow, type SupervisorOption } from "./TeamLeaderRosterPanel";
+import {
+  ProfileFields,
+  ReportsToSelect,
+  TeamLeaderEntryContext,
+  TeamLeaderRosterPanel,
+  type SupervisorOption,
+  type TeamLeaderEntryOptions,
+  type TeamLeaderRow,
+} from "./TeamLeaderRosterPanel";
 import {
   buildRosterHierarchy,
   computeAmbiguousNames,
@@ -76,10 +84,13 @@ export function RosterHierarchyTree({
   renamingSupervisorId,
   renamingHodId,
   renamingDirectorId,
+  entryOptions,
   inputClass,
   labelClass,
 }: {
   teamLeaders: TeamLeaderRow[];
+  /** Employee Roster profiles and logins the Team Leader entry can link to (the Heads of Sales come from `hods`). */
+  entryOptions: Omit<TeamLeaderEntryOptions, "hods">;
   supervisors: TreeSupervisor[];
   managers: HierarchyManager[];
   hods: HierarchyHod[];
@@ -92,7 +103,8 @@ export function RosterHierarchyTree({
   inputClass: string;
   labelClass: string;
 }) {
-  const hierarchyTeamLeaders = teamLeaders.map((tl) => ({ id: tl.id, name: tl.name, supervisorId: tl.supervisorId }));
+  const hierarchyTeamLeaders = teamLeaders.map((tl) => ({ id: tl.id, name: tl.name, supervisorId: tl.supervisorId, directHodId: tl.directHodId }));
+  const context: TeamLeaderEntryOptions = { ...entryOptions, hods: hods.map((h) => ({ id: h.id, name: h.name })) };
   const hierarchy = buildRosterHierarchy(hierarchyTeamLeaders, supervisors, managers, hods, directors);
   const teamLeadersById = new Map(teamLeaders.map((tl) => [tl.id, tl]));
   // A real person can hold two tiers at once (a self-represented Supervisor
@@ -121,6 +133,7 @@ export function RosterHierarchyTree({
     hierarchy.unassignedTeamLeaders.length === 0;
 
   return (
+    <TeamLeaderEntryContext.Provider value={context}>
     <div className="rounded-2xl bg-surface p-6 shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex flex-col gap-5">
       <div>
         <h2 className="text-lg font-semibold text-primary-blue">Organization</h2>
@@ -131,16 +144,36 @@ export function RosterHierarchyTree({
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-4">
-        <form action={createTeamLeaderAction} className="flex flex-wrap items-end gap-2">
+      <details className="rounded-xl border border-primary-blue/30 bg-accent-blue-soft/30" open={teamLeaders.length === 0}>
+        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-primary-blue">+ Add a Team Leader to the roster</summary>
+        <form action={createTeamLeaderAction} className="grid grid-cols-1 gap-3 border-t border-border/60 px-4 py-4 sm:grid-cols-2 xl:grid-cols-3">
           <div className="flex flex-col gap-1">
-            <label className={labelClass}>New Team Leader</label>
+            <label className={labelClass}>Name *</label>
             <input name="name" required placeholder="Christine" className={inputClass} />
           </div>
-          <button type="submit" className="rounded-full bg-background-elevated px-4 py-2 text-xs font-semibold text-primary-blue hover:bg-accent-blue-soft">
-            + Team Leader
-          </button>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Email</label>
+            <input name="email" type="email" placeholder="name@pinefrost.co.ke" className={inputClass} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Reports to</label>
+            <ReportsToSelect supervisors={supervisorOptions} hods={context.hods} defaultValue="" className={inputClass} />
+          </div>
+          <ProfileFields employeeCode={null} loginUserId={null} inputClass={inputClass} />
+          <div className="flex items-end">
+            <button type="submit" className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-5 py-2.5 text-sm font-semibold text-white">
+              Add Team Leader
+            </button>
+          </div>
+          <p className="text-[12px] text-muted sm:col-span-2 xl:col-span-3">
+            Choose a Head of Sales under &quot;Reports to&quot; for a Team Leader with no Sales Supervisor (a direct assignment). The Employee Roster
+            profile is the Team Leader&apos;s own employee code; the login is the dashboard account that sees the Team Leader view. Reps and principals are
+            assigned below, under Assign a rep to a Team Leader × Principal.
+          </p>
         </form>
+      </details>
+
+      <div className="flex flex-wrap gap-4">
         <form action={createSupervisorAction} className="flex flex-wrap items-end gap-2">
           <div className="flex flex-col gap-1">
             <label className={labelClass}>New Sales Supervisor</label>
@@ -260,7 +293,7 @@ export function RosterHierarchyTree({
 
         {hierarchy.unassignedTeamLeaders.length > 0 ? (
           <div className="rounded-xl border border-dashed border-border/60 p-4">
-            <p className="text-[13px] font-medium text-muted-strong mb-2">Team Leaders not yet reporting to a Sales Supervisor</p>
+            <p className="text-[13px] font-medium text-muted-strong mb-2">Team Leaders not yet reporting to a Sales Supervisor or Head of Sales</p>
             <TeamLeaderRosterPanel
               teamLeaders={teamLeaderRowsFor(hierarchy.unassignedTeamLeaders)}
               allTeamLeaders={allTeamLeaderOptions}
@@ -275,6 +308,7 @@ export function RosterHierarchyTree({
         {nothingYet ? <p className="text-sm text-muted">Nothing in the organization yet — add a Team Leader or Sales Supervisor above to get started.</p> : null}
       </div>
     </div>
+    </TeamLeaderEntryContext.Provider>
   );
 }
 
@@ -452,8 +486,21 @@ function HodNodeView({
             inputClass={inputClass}
           />
         ))}
-        {hod.managers.length === 0 && hod.directSupervisors.length === 0 ? (
-          <p className="text-[13px] text-muted">No Manager or directly-reporting Sales Supervisor under this Head of Sales yet.</p>
+        {hod.managers.length === 0 && hod.directSupervisors.length === 0 && hod.directTeamLeaders.length === 0 ? (
+          <p className="text-[13px] text-muted">No Manager, Sales Supervisor or Team Leader reporting to this Head of Sales yet.</p>
+        ) : null}
+        {hod.directTeamLeaders.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-[12px] font-medium text-muted-strong">Team Leaders reporting directly (no Sales Supervisor)</p>
+            <TeamLeaderRosterPanel
+              teamLeaders={teamLeaderRowsFor(hod.directTeamLeaders)}
+              allTeamLeaders={allTeamLeaders}
+              supervisors={supervisorOptions}
+              renamingId={renamingTeamLeaderId}
+              forceOpenId={expandTeamLeaderId}
+              inputClass={inputClass}
+            />
+          </div>
         ) : null}
         {hod.directSupervisors.length > 0 ? (
           <div className="flex flex-col gap-3">
