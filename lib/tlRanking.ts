@@ -317,7 +317,13 @@ export interface TeamLeaderHierarchyInput {
   id: string;
   name: string;
   supervisorId: string | null;
+  /** "Direct assignment": reports straight to a Head of Sales with no Supervisor (TeamLeader.directHodId). */
+  directHodId?: string | null;
 }
+
+/** A Head of Sales' Team Leaders who report to them directly are grouped in one Supervisor-level row with this id prefix, so every
+ *  consumer of the Supervisor rollup keeps working and buildHodRanking files the row under that Head of Sales. */
+export const DIRECT_HOD_GROUP_PREFIX = "direct-hod:";
 
 const LEGACY_ROLE_ALIASES = new Set(["bdm"]);
 
@@ -355,9 +361,17 @@ export function canonicalTeamLeaderIdMap(
  *  Nairobi's 5 Team Leaders all under Lucy Githinji). Team Leader detail nests
  *  underneath each Supervisor row rather than disappearing, matching "team leaders
  *  can then be tracked based on the teams and regions they head." */
-export function buildSupervisorRanking(tlRanking: TlRankingRow[], teamLeaders: TeamLeaderHierarchyInput[], supervisors: HierarchyEntity[]): SupervisorRankingResult {
+export function buildSupervisorRanking(
+  tlRanking: TlRankingRow[],
+  teamLeaders: TeamLeaderHierarchyInput[],
+  supervisors: HierarchyEntity[],
+  hods: HierarchyEntity[] = []
+): SupervisorRankingResult {
   const supervisorIdByTeamLeader = new Map(teamLeaders.map((tl) => [tl.id, tl.supervisorId]));
+  const directHodByTeamLeader = new Map(teamLeaders.map((tl) => [tl.id, tl.directHodId ?? null]));
   const supervisorNameById = new Map(supervisors.map((s) => [s.id, s.name]));
+  for (const hod of hods) supervisorNameById.set(`${DIRECT_HOD_GROUP_PREFIX}${hod.id}`, `${hod.name} (direct Team Leaders)`);
+  const hodIds = new Set(hods.map((h) => h.id));
 
   const bySupervisor = new Map<string, TlRankingRow[]>();
   const unassignedTeamLeaders: TlRankingRow[] = [];
@@ -376,6 +390,11 @@ export function buildSupervisorRanking(tlRanking: TlRankingRow[], teamLeaders: T
       // stays correctly unassigned rather than guessed at.
       const matches = supervisors.filter((s) => teamLeaderSupervisesName(tl.teamLeaderName, s.name));
       if (matches.length === 1) supervisorId = matches[0].id;
+    }
+    if (!supervisorId) {
+      // Direct assignment: no Supervisor, but a Head of Sales they report to straight.
+      const directHodId = directHodByTeamLeader.get(tl.teamLeaderId);
+      if (directHodId && hodIds.has(directHodId)) supervisorId = `${DIRECT_HOD_GROUP_PREFIX}${directHodId}`;
     }
     if (!supervisorId) {
       // A real, currently-attributed-revenue Team Leader with no resolvable
@@ -500,7 +519,9 @@ export function buildHodRanking(
   const unassignedSupervisors: SupervisorRankingRow[] = [];
   for (const sup of supervisorRanking) {
     const own = hierarchyBySupervisor.get(sup.supervisorId);
-    const hodId = own?.directHodId ?? (own?.managerId ? hodIdByManager.get(own.managerId) : null) ?? null;
+    const hodId = sup.supervisorId.startsWith(DIRECT_HOD_GROUP_PREFIX)
+      ? sup.supervisorId.slice(DIRECT_HOD_GROUP_PREFIX.length)
+      : (own?.directHodId ?? (own?.managerId ? hodIdByManager.get(own.managerId) : null) ?? null);
     if (!hodId || !hodNameById.has(hodId)) {
       unassignedSupervisors.push(sup);
       continue;

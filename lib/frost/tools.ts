@@ -234,7 +234,7 @@ async function loadRankingInputs(principal: string | undefined) {
 
   const [principals, teamLeaders, supervisors, managers, hods, mtdTargets] = await Promise.all([
     prisma.principal.findMany({ where: { status: "Active" }, select: { principal: true, teamLeaderId: true } }),
-    prisma.teamLeader.findMany({ select: { id: true, name: true, supervisorId: true } }),
+    prisma.teamLeader.findMany({ select: { id: true, name: true, supervisorId: true, directHodId: true } }),
     prisma.supervisor.findMany({ select: { id: true, name: true, managerId: true, directHodId: true } }),
     prisma.manager.findMany({ select: { id: true, name: true, hodId: true } }),
     prisma.hod.findMany({ select: { id: true, name: true } }),
@@ -262,7 +262,7 @@ function makeSupervisorRankingTool(scope: TeamLeaderScope | null) {
       const inputs = await loadRankingInputs(args.principal);
       if (!inputs) return JSON.stringify({ error: "No dataset or no current-month data available." });
 
-      const supervisorRanking = buildSupervisorRanking(inputs.tlRanking.rankings, inputs.teamLeaders, inputs.supervisors);
+      const supervisorRanking = buildSupervisorRanking(inputs.tlRanking.rankings, inputs.teamLeaders, inputs.supervisors, inputs.hods);
       if (scope?.supervisorId) {
         return JSON.stringify({ rankings: supervisorRanking.rankings.filter((r) => r.supervisorId === scope.supervisorId), unassignedTeamLeaders: [] });
       }
@@ -294,7 +294,7 @@ function makeManagerRankingTool(scope: TeamLeaderScope | null) {
       const inputs = await loadRankingInputs(args.principal);
       if (!inputs) return JSON.stringify({ error: "No dataset or no current-month data available." });
 
-      const supervisorRanking = buildSupervisorRanking(inputs.tlRanking.rankings, inputs.teamLeaders, inputs.supervisors);
+      const supervisorRanking = buildSupervisorRanking(inputs.tlRanking.rankings, inputs.teamLeaders, inputs.supervisors, inputs.hods);
       const scopedSupervisors = scope?.supervisorId ? supervisorRanking.rankings.filter((r) => r.supervisorId === scope.supervisorId) : supervisorRanking.rankings;
       return JSON.stringify(buildHodRanking(scopedSupervisors, inputs.supervisors, inputs.managers, inputs.hods));
     },

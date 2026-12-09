@@ -10,6 +10,9 @@ export interface HierarchyTeamLeader {
   id: string;
   name: string;
   supervisorId: string | null;
+  // "Direct assignment" — reports straight to a Head of Sales with no Supervisor (TeamLeader.directHodId). Used only
+  // when supervisorId does not resolve.
+  directHodId?: string | null;
 }
 export interface HierarchySupervisor {
   id: string;
@@ -50,7 +53,7 @@ export type HodNode<
   S extends HierarchySupervisor = HierarchySupervisor,
   M extends HierarchyManager = HierarchyManager,
   H extends HierarchyHod = HierarchyHod,
-> = H & { managers: ManagerNode<TL, S, M>[]; directSupervisors: SupervisorNode<TL, S>[] };
+> = H & { managers: ManagerNode<TL, S, M>[]; directSupervisors: SupervisorNode<TL, S>[]; directTeamLeaders: TL[] };
 export type DirectorNode<
   TL extends HierarchyTeamLeader = HierarchyTeamLeader,
   S extends HierarchySupervisor = HierarchySupervisor,
@@ -96,7 +99,13 @@ export function buildRosterHierarchy<
   H extends HierarchyHod = HierarchyHod,
   D extends HierarchyDirector = HierarchyDirector,
 >(teamLeaders: TL[], supervisors: S[], managers: M[], hods: H[], directors: D[]): RosterHierarchy<TL, S, M, H, D> {
+  const validSupervisorIdsForTeamLeaders = new Set(supervisors.map((s) => s.id));
+  const validHodIdsForTeamLeaders = new Set(hods.map((h) => h.id));
   const teamLeadersBySupervisor = groupByParent(teamLeaders, (tl) => tl.supervisorId);
+  // A Team Leader sits under a Head of Sales directly only when it has no Supervisor that resolves.
+  const teamLeaderDirectHod = (tl: TL): string | null =>
+    tl.supervisorId && validSupervisorIdsForTeamLeaders.has(tl.supervisorId) ? null : tl.directHodId && validHodIdsForTeamLeaders.has(tl.directHodId) ? tl.directHodId : null;
+  const teamLeadersByDirectHod = groupByParent(teamLeaders, teamLeaderDirectHod);
   const supervisorsByManager = groupByParent(supervisors, (s) => s.managerId);
   const supervisorsByDirectHod = groupByParent(supervisors, (s) => (s.managerId ? null : s.directHodId));
   const managersByHod = groupByParent(managers, (m) => m.hodId);
@@ -119,6 +128,7 @@ export function buildRosterHierarchy<
     ...h,
     managers: (managersByHod.get(h.id) ?? []).map(managerNode),
     directSupervisors: (supervisorsByDirectHod.get(h.id) ?? []).map(supervisorNode),
+    directTeamLeaders: teamLeadersByDirectHod.get(h.id) ?? [],
   });
   const directorNode = (d: D): DirectorNode<TL, S, M, H, D> => ({
     ...d,
@@ -137,7 +147,7 @@ export function buildRosterHierarchy<
     unassignedHods: hods.filter((h) => !h.directorId || !validDirectorIds.has(h.directorId)).map(hodNode),
     unassignedManagers: managers.filter((m) => !m.hodId || !validHodIds.has(m.hodId)).map(managerNode),
     unassignedSupervisors: supervisors.filter((s) => !supervisorProperlyPlaced(s)).map(supervisorNode),
-    unassignedTeamLeaders: teamLeaders.filter((tl) => !tl.supervisorId || !validSupervisorIds.has(tl.supervisorId)),
+    unassignedTeamLeaders: teamLeaders.filter((tl) => (!tl.supervisorId || !validSupervisorIds.has(tl.supervisorId)) && !teamLeaderDirectHod(tl)),
   };
 }
 

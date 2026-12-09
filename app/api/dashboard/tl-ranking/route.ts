@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
 
   const [principals, teamLeaders, supervisors, managers, hods, mtdTargets] = await Promise.all([
     prisma.principal.findMany({ where: { status: "Active", ...principalWhere }, select: { principal: true, teamLeaderId: true } }),
-    prisma.teamLeader.findMany({ select: { id: true, name: true, supervisorId: true } }),
+    prisma.teamLeader.findMany({ select: { id: true, name: true, supervisorId: true, directHodId: true } }),
     prisma.supervisor.findMany({ select: { id: true, name: true, managerId: true, directHodId: true } }),
     prisma.manager.findMany({ select: { id: true, name: true, hodId: true } }),
     prisma.hod.findMany({ select: { id: true, name: true } }),
@@ -170,7 +170,7 @@ export async function POST(req: NextRequest) {
   // ManagerRankingResult — the nested teamLeaders rows keep their composite
   // fields at runtime even though these two builders only know about the base
   // TlRankingRow shape.
-  const supervisorRanking = buildSupervisorRanking(compositeRankings, teamLeaders, supervisors);
+  const supervisorRanking = buildSupervisorRanking(compositeRankings, teamLeaders, supervisors, hods);
   // The top tier is Head of Sales (Mburu Kinyanjui, Alexander Muhoro): the response key stays `managerRanking` for its consumers.
   const managerRanking = buildHodRanking(supervisorRanking.rankings, supervisors, managers, hods);
 
