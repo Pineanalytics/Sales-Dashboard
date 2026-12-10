@@ -15,6 +15,7 @@ const SECTIONS = [
     description: "Move through the reporting chain without losing context.",
     links: [
       { href: "/admin/users", title: "Users & access", description: "Approve accounts, set roles and report access.", initials: "US" },
+      { href: "/admin/team-leaders?add=team-leader#add-team-leader", title: "Team Leader roster", description: "Add a Team Leader: reports to a Supervisor or a Head of Sales directly, roster profile and login.", initials: "TL" },
       { href: "/admin/team-leaders", title: "Team hierarchy", description: "Filter reps by principal, Team Leader, Supervisor or Manager.", initials: "TH" },
       { href: "/admin/employee-master", title: "Employee roster", description: "Search Pine/SAP identity and ownership records.", initials: "ER" },
     ],

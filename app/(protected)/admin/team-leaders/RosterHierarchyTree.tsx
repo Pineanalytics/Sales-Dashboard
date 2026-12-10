@@ -85,9 +85,12 @@ export function RosterHierarchyTree({
   renamingHodId,
   renamingDirectorId,
   entryOptions,
+  openNewTeamLeader = false,
   inputClass,
   labelClass,
 }: {
+  /** Opens the Add a Team Leader entry (the Team Leader roster link on Admin lands here). */
+  openNewTeamLeader?: boolean;
   teamLeaders: TeamLeaderRow[];
   /** Employee Roster profiles and logins the Team Leader entry can link to (the Heads of Sales come from `hods`). */
   entryOptions: Omit<TeamLeaderEntryOptions, "hods">;
@@ -144,7 +147,7 @@ export function RosterHierarchyTree({
         </p>
       </div>
 
-      <details className="rounded-xl border border-primary-blue/30 bg-accent-blue-soft/30" open={teamLeaders.length === 0}>
+      <details id="add-team-leader" className="scroll-mt-28 rounded-xl border border-primary-blue/30 bg-accent-blue-soft/30" open={openNewTeamLeader || teamLeaders.length === 0}>
         <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-primary-blue">+ Add a Team Leader to the roster</summary>
         <form action={createTeamLeaderAction} className="grid grid-cols-1 gap-3 border-t border-border/60 px-4 py-4 sm:grid-cols-2 xl:grid-cols-3">
           <div className="flex flex-col gap-1">

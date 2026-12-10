@@ -52,6 +52,8 @@ export default async function AdminTeamLeadersPage({
     filterTeamLeader?: string;
     filterEmployee?: string;
     filterPrincipal?: string;
+    /** "team-leader" opens the Add a Team Leader entry (the Team Leader roster link on Admin). */
+    add?: string;
   }>;
 }) {
   const session = await auth();
@@ -75,6 +77,7 @@ export default async function AdminTeamLeadersPage({
     filterTeamLeader,
     filterEmployee,
     filterPrincipal,
+    add,
   } = await searchParams;
 
   const [rosterExample, leadershipExample] = await Promise.all([
@@ -431,6 +434,7 @@ export default async function AdminTeamLeadersPage({
             hods={hods.map((h) => ({ id: h.id, name: h.name, directorId: h.directorId }))}
             directors={directors.map((d) => ({ id: d.id, name: d.name }))}
             entryOptions={entryOptions}
+            openNewTeamLeader={add === "team-leader"}
             renamingTeamLeaderId={rename}
             expandTeamLeaderId={expand}
             renamingSupervisorId={renameSupervisor}
