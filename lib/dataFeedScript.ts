@@ -444,6 +444,8 @@ export const REP_DAY_COLUMNS = [
   "Hours Worked",
   "Start Band",
   "Close Band",
+  "Working Day",
+  "Late Start (after 9:30)",
   "Calls",
   "Productive Calls",
   "Strike Rate %",
@@ -465,7 +467,7 @@ export const REP_DAYS_FEED: DataFeedDefinition = {
   id: "rep-days",
   label: "Rep Daily Activity",
   description:
-    "One row per rep per working day, as the dashboard's Coverage & Productivity counts it: first and last call, hours worked, start and close band, calls, productive calls, strike rate, outlets visited, sales, lines per productive call and minutes between calls (Pine), with the rep's universe size (last 3 full months) and how many of their own universe outlets they visited and sold to that day.",
+    "One row per rep per working day, as the dashboard's Coverage & Productivity counts it: first and last call, hours worked, start and close band, Working Day (No for a weekend or Kenyan public holiday: filter on Yes to match the dashboard's average start and close), Late Start (first call after 9:30, the dashboard's rule), calls, productive calls, strike rate, outlets visited, sales, lines per productive call and minutes between calls (Pine), with the rep's universe size (last 3 full months) and how many of their own universe outlets they visited and sold to that day.",
   defaultColumns: REP_DAY_COLUMNS,
   defaultRenames: {},
   numberColumns: [

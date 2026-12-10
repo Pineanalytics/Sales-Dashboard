@@ -9,7 +9,8 @@ import { parseSalesLeadershipCsv, SalesLeadershipParseError, upsertSalesLeadersh
 import { mergeTeamLeaders, mergeSupervisors } from "@/lib/rosterMerge";
 import { resolveScopeForSession, type TeamLeaderScope } from "@/lib/teamLeaderScope";
 import { isPageKey } from "@/lib/pageAccess";
-import { isEmail, parseReportsTo, type ReportingLine } from "@/lib/teamLeaderEntry";
+import { isEmail, ownSalesPrincipals, parseReportsTo, parseSupervisorLine, type ReportingLine } from "@/lib/teamLeaderEntry";
+import { normalizeTeamLeaderKind } from "@/lib/teamLeaderKind";
 import type { TeamLeaderAssignment } from "@prisma/client";
 
 async function requireAdmin() {
@@ -130,7 +131,9 @@ async function checkTeamLeaderLinks(input: { teamLeaderId?: string; line?: Repor
   if (input.userId) {
     const user = await prisma.user.findUnique({ where: { id: input.userId }, select: { teamLeaderId: true, email: true } });
     if (!user) return "That login no longer exists.";
-    if (user.teamLeaderId && user.teamLeaderId !== input.teamLeaderId) return `${user.email} is already linked to another Team Leader.`;
+    // A link to an entry that has since been removed does not count.
+    const linkedElsewhere = user.teamLeaderId && user.teamLeaderId !== input.teamLeaderId && (await prisma.teamLeader.findUnique({ where: { id: user.teamLeaderId }, select: { id: true } }));
+    if (linkedElsewhere) return `${user.email} is already linked to another Team Leader.`;
   }
   return null;
 }
@@ -144,11 +147,59 @@ async function linkTeamLeaderLogin(teamLeaderId: string, userId: string | null) 
   ]);
 }
 
-/** A login linked to a Team Leader only scopes the dashboard to that Team Leader when its role is TEAM_LEADER; says so when it is not. */
-async function loginRoleNote(userId: string | null): Promise<string> {
+/** A login linked to a Team Leader only scopes the dashboard to that Team Leader when its role is TEAM_LEADER. With `makeTeamLeader`
+ *  the login is switched to that role (their report access is kept as it is); otherwise the message says the role still needs changing. */
+async function applyLoginRole(userId: string | null, makeTeamLeader: boolean): Promise<string> {
   if (!userId) return "";
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, email: true } });
-  return user && user.role !== "TEAM_LEADER" ? ` ${user.email} is a ${user.role} login: set its role to Team Leader on Users & access for the Team Leader view.` : "";
+  if (!user || user.role === "TEAM_LEADER") return "";
+  if (makeTeamLeader) {
+    await prisma.user.update({ where: { id: userId }, data: { role: "TEAM_LEADER", supervisorId: null } });
+    return ` ${user.email} now has the Team Leader role (was ${user.role}).`;
+  }
+  return ` ${user.email} is a ${user.role} login: tick "Give this login the Team Leader view" (or change the role on Users & access) for their own scoped view.`;
+}
+
+/** Keeps every rep assignment of a roster entry tagged with the entry's Supervisor (TeamLeaderAssignment.supervisorId): that tag is
+ *  what a Sales Supervisor's login is scoped by, so without it a Supervisor cannot see the reps of an entry moved under them. An
+ *  entry reporting straight to a Head of Sales has no Supervisor (Heads of Sales see the whole company). */
+async function syncAssignmentSupervisor(teamLeaderId: string) {
+  const teamLeader = await prisma.teamLeader.findUnique({ where: { id: teamLeaderId }, select: { supervisorId: true } });
+  if (!teamLeader) return;
+  await prisma.teamLeaderAssignment.updateMany({ where: { teamLeaderId }, data: { supervisorId: teamLeader.supervisorId } });
+}
+
+/** Puts a rep's own sales on a roster entry (the entry represents themselves, e.g. a key-accounts rep): an active assignment of their
+ *  employee code under each of their principals. Returns what was done, for the success message. */
+async function assignOwnSales(teamLeaderId: string, employeeCode: string, userEmail: string): Promise<string> {
+  const employee = await prisma.employeeMaster.findUnique({
+    where: { employeeCode },
+    select: { pineName: true, sapName: true, salesRole: true, active: true, absolutePrincipal: true, contributions: { select: { principal: true } } },
+  });
+  if (!employee) return ` ${employeeCode} is not on the Employee Roster, so no sales were assigned.`;
+  if (!employee.active) return ` ${employee.pineName} is inactive on the Employee Roster, so no sales were assigned.`;
+  const principals = ownSalesPrincipals(employee);
+  if (principals.length === 0) return ` ${employee.pineName} has no principal on the Employee Roster, so no sales were assigned.`;
+  const teamLeader = await prisma.teamLeader.findUnique({ where: { id: teamLeaderId }, select: { supervisorId: true } });
+  const salesRole = employee.salesRole === "Secondary Sales" ? "SECONDARY" : "PRIMARY";
+  for (const principal of principals) {
+    const key = { teamLeaderId_employeeCode_principal: { teamLeaderId, employeeCode, principal } };
+    const existing = await prisma.teamLeaderAssignment.findUnique({ where: key });
+    await prisma.teamLeaderAssignment.upsert({
+      where: key,
+      create: { teamLeaderId, employeeCode, employeeName: employee.pineName, sapName: employee.sapName, principal, active: true, salesRole, supervisorId: teamLeader?.supervisorId ?? null },
+      update: { active: true, employeeName: employee.pineName, sapName: employee.sapName, salesRole, supervisorId: teamLeader?.supervisorId ?? null },
+    });
+    await logAssignmentAudit(
+      userEmail,
+      existing ? "REACTIVATE" : "CREATE",
+      { teamLeaderId, principal, employeeCode },
+      { channel: existing?.channel ?? null, contributionPct: existing?.contributionPct ?? null, active: existing?.active ?? false, salesRole: existing?.salesRole ?? "PRIMARY" },
+      { channel: existing?.channel ?? null, contributionPct: existing?.contributionPct ?? null, active: true, salesRole }
+    );
+  }
+  await recomputeDerived();
+  return ` ${employee.pineName}'s own sales are on this entry for ${principals.join(", ")}.`;
 }
 
 /** The Team Leader roster entry: name, email, who they report to (a Sales Supervisor, or a Head of Sales directly), their Employee
@@ -160,8 +211,14 @@ export async function createTeamLeaderAction(formData: FormData) {
   const line = parseReportsTo(str(formData, "reportsTo"));
   const employeeCode = str(formData, "employeeCode") || null;
   const userId = str(formData, "userId") || null;
+  const kind = normalizeTeamLeaderKind(str(formData, "kind"));
+  const ownSales = formData.get("assignOwnSales") === "on";
+  const makeTeamLeaderLogin = formData.get("makeTeamLeaderLogin") === "on";
   if (!name) {
     redirect("/admin/team-leaders?error=" + encodeURIComponent("Team Leader name is required."));
+  }
+  if (ownSales && !employeeCode) {
+    redirect("/admin/team-leaders?error=" + encodeURIComponent("Choose their Employee Roster profile to put their own sales on the entry."));
   }
   if (email && !isEmail(email)) {
     redirect("/admin/team-leaders?error=" + encodeURIComponent(`"${email}" is not an email address.`));
@@ -173,7 +230,7 @@ export async function createTeamLeaderAction(formData: FormData) {
   let message: string | null = null;
   try {
     created = await prisma.teamLeader.create({
-      data: { name, email, supervisorId: line!.supervisorId, directHodId: line!.directHodId, employeeCode },
+      data: { name, email, kind, supervisorId: line!.supervisorId, directHodId: line!.directHodId, employeeCode },
       select: { id: true },
     });
     if (userId) await linkTeamLeaderLogin(created.id, userId);
@@ -188,8 +245,10 @@ export async function createTeamLeaderAction(formData: FormData) {
   }
   if (message || !created) redirect("/admin/team-leaders?error=" + encodeURIComponent(message ?? "Failed to add the Team Leader."));
 
-  const note = await loginRoleNote(userId);
-  redirect("/admin/team-leaders?success=" + encodeURIComponent(`Added Team Leader "${name}".${note}`) + expandSuffix(created.id));
+  const user = await requireAdmin();
+  const salesNote = ownSales && employeeCode ? await assignOwnSales(created.id, employeeCode, user.email ?? "admin") : "";
+  const note = await applyLoginRole(userId, makeTeamLeaderLogin);
+  redirect("/admin/team-leaders?success=" + encodeURIComponent(`Added "${name}".${salesNote}${note}`) + expandSuffix(created.id));
 }
 
 /** Who a Team Leader reports to: a Sales Supervisor, or a Head of Sales directly (the direct assignment). Setting one clears the other. */
@@ -202,6 +261,7 @@ export async function updateTeamLeaderReportingLineAction(formData: FormData) {
   let failed = false;
   try {
     await prisma.teamLeader.update({ where: { id }, data: { supervisorId: line!.supervisorId, directHodId: line!.directHodId } });
+    await syncAssignmentSupervisor(id);
   } catch {
     failed = true;
   }
@@ -215,6 +275,7 @@ export async function updateTeamLeaderProfileAction(formData: FormData) {
   const id = str(formData, "teamLeaderId");
   const employeeCode = str(formData, "employeeCode") || null;
   const userId = str(formData, "userId") || null;
+  const makeTeamLeaderLogin = formData.get("makeTeamLeaderLogin") === "on";
   const problem = await checkTeamLeaderLinks({ teamLeaderId: id, employeeCode, userId });
   if (problem) redirect("/admin/team-leaders?error=" + encodeURIComponent(problem) + expandSuffix(id));
   let failed = false;
@@ -225,8 +286,35 @@ export async function updateTeamLeaderProfileAction(formData: FormData) {
     failed = true;
   }
   if (failed) redirect("/admin/team-leaders?error=" + encodeURIComponent("Failed to update the Team Leader's profiles.") + expandSuffix(id));
-  const note = await loginRoleNote(userId);
+  const note = await applyLoginRole(userId, makeTeamLeaderLogin);
   redirect("/admin/team-leaders?success=" + encodeURIComponent(`Profiles updated.${note}`) + expandSuffix(id));
+}
+
+/** What a roster entry is: a Team Leader, a key-accounts rep who represents themselves, a Supervisor's direct team, or former. */
+export async function updateTeamLeaderKindAction(formData: FormData) {
+  await requireAdmin();
+  const id = str(formData, "teamLeaderId");
+  const kind = normalizeTeamLeaderKind(str(formData, "kind"));
+  let failed = false;
+  try {
+    await prisma.teamLeader.update({ where: { id }, data: { kind } });
+  } catch {
+    failed = true;
+  }
+  if (failed) redirect("/admin/team-leaders?error=" + encodeURIComponent("Failed to change the entry type.") + expandSuffix(id));
+  redirect("/admin/team-leaders?success=" + encodeURIComponent("Entry type updated.") + expandSuffix(id));
+}
+
+/** Puts the entry's own rep sales on it (the Employee Roster profile's principals), for an entry that represents themselves. */
+export async function assignOwnSalesAction(formData: FormData) {
+  const user = await requireAdmin();
+  const id = str(formData, "teamLeaderId");
+  const teamLeader = await prisma.teamLeader.findUnique({ where: { id }, select: { employeeCode: true } });
+  if (!teamLeader?.employeeCode) {
+    redirect("/admin/team-leaders?error=" + encodeURIComponent("Set their Employee Roster profile first.") + expandSuffix(id));
+  }
+  const message = await assignOwnSales(id, teamLeader.employeeCode, user.email ?? "admin");
+  redirect("/admin/team-leaders?success=" + encodeURIComponent(message.trim()) + expandSuffix(id));
 }
 
 export async function renameTeamLeaderAction(formData: FormData) {
@@ -264,6 +352,8 @@ export async function deleteTeamLeaderAction(formData: FormData) {
   // there's nothing useful to keep. WeeklyTarget/DailyTarget history for this
   // teamLeaderId is left as-is (an audit/history record, not a live grid row).
   await prisma.teamLeaderAssignment.deleteMany({ where: { teamLeaderId: id } });
+  // Its login stays, unlinked, rather than pointing at an entry that no longer exists.
+  await prisma.user.updateMany({ where: { teamLeaderId: id }, data: { teamLeaderId: null } });
   await prisma.teamLeader.delete({ where: { id } });
 
   redirect("/admin/team-leaders?success=" + encodeURIComponent(`Removed Team Leader "${teamLeader.name}" and their assignments.`));
@@ -318,6 +408,7 @@ export async function updateTeamLeaderSupervisorAction(formData: FormData) {
   try {
     // A Supervisor replaces any direct line to a Head of Sales.
     await prisma.teamLeader.update({ where: { id }, data: supervisorId ? { supervisorId, directHodId: null } : { supervisorId } });
+    await syncAssignmentSupervisor(id);
   } catch {
     redirect("/admin/team-leaders?error=" + encodeURIComponent("Failed to update the Team Leader's Supervisor.") + expandSuffix(id));
   }
@@ -480,12 +571,14 @@ export async function updateSupervisorDirectHodAction(formData: FormData) {
 export async function createSupervisorAction(formData: FormData) {
   await requireAdmin();
   const name = str(formData, "name");
+  const line = parseSupervisorLine(str(formData, "reportsTo"));
   if (!name) {
     redirect("/admin/team-leaders?error=" + encodeURIComponent("Supervisor name is required."));
   }
+  if (!line) redirect("/admin/team-leaders?error=" + encodeURIComponent("Choose who this Supervisor reports to from the list."));
 
   try {
-    await prisma.supervisor.create({ data: { name } });
+    await prisma.supervisor.create({ data: { name, email: str(formData, "email").toLowerCase() || null, managerId: line.managerId, directHodId: line.directHodId } });
   } catch (err: unknown) {
     const message =
       typeof err === "object" && err !== null && "code" in err && (err as { code?: string }).code === "P2002"
@@ -571,6 +664,26 @@ export async function mergeSupervisorsAction(formData: FormData) {
 // Supervisor above. Deliberately distinct from the HOD Role a User account can
 // hold (Admin -> Users) — see prisma/schema.prisma's Hod model comment for why
 // both can name the same real person without either implying the other.
+/** A Manager (between Head of Sales and Sales Supervisor), with the Head of Sales they report to. */
+export async function createManagerAction(formData: FormData) {
+  await requireAdmin();
+  const name = str(formData, "name");
+  if (!name) {
+    redirect("/admin/team-leaders?error=" + encodeURIComponent("Manager name is required."));
+  }
+  let message: string | null = null;
+  try {
+    await prisma.manager.create({ data: { name, hodId: str(formData, "hodId") || null } });
+  } catch (err: unknown) {
+    message =
+      typeof err === "object" && err !== null && "code" in err && (err as { code?: string }).code === "P2002"
+        ? `A Manager named "${name}" already exists.`
+        : "Failed to add the Manager.";
+  }
+  if (message) redirect("/admin/team-leaders?error=" + encodeURIComponent(message));
+  redirect("/admin/team-leaders?success=" + encodeURIComponent(`Added Manager "${name}".`));
+}
+
 export async function createHodAction(formData: FormData) {
   await requireAdmin();
   const name = str(formData, "name");
@@ -579,7 +692,7 @@ export async function createHodAction(formData: FormData) {
   }
 
   try {
-    await prisma.hod.create({ data: { name } });
+    await prisma.hod.create({ data: { name, directorId: str(formData, "directorId") || null } });
   } catch (err: unknown) {
     const message =
       typeof err === "object" && err !== null && "code" in err && (err as { code?: string }).code === "P2002"
@@ -894,6 +1007,7 @@ export async function createAssignmentAction(formData: FormData) {
         contributionPct,
         active: true,
         salesRole,
+        supervisorId: (await prisma.teamLeader.findUnique({ where: { id: teamLeaderId }, select: { supervisorId: true } }))?.supervisorId ?? existing.supervisorId,
       },
     });
     await logAssignmentAudit(
@@ -926,6 +1040,8 @@ export async function createAssignmentAction(formData: FormData) {
         // as another invisible row.
         active: true,
         salesRole,
+        // Tagged with the Team Leader's Supervisor, which is what that Supervisor's login is scoped by.
+        supervisorId: (await prisma.teamLeader.findUnique({ where: { id: teamLeaderId }, select: { supervisorId: true } }))?.supervisorId ?? null,
       },
     });
   } catch (err: unknown) {

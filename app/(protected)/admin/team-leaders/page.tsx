@@ -117,10 +117,16 @@ export default async function AdminTeamLeadersPage({
         prisma.user.findMany({ where: { status: "APPROVED" }, select: { id: true, name: true, email: true, role: true, teamLeaderId: true }, orderBy: { email: "asc" } }),
       ])
     : [[], []];
+  const allTeamLeaderIds = new Set(isAdmin ? (await prisma.teamLeader.findMany({ select: { id: true } })).map((tl) => tl.id) : []);
   const loginByTeamLeader = new Map(logins.filter((u) => u.teamLeaderId).map((u) => [u.teamLeaderId!, u.id]));
   const entryOptions = {
     employees: rosterProfiles.map((e) => ({ employeeCode: e.employeeCode, name: e.pineName || e.sapName, active: e.active })),
-    logins: logins.map((u) => ({ id: u.id, label: `${u.name ? `${u.name} · ` : ""}${u.email} (${u.role.replace("_", " ").toLowerCase()})`, teamLeaderId: u.teamLeaderId })),
+    // A login linked to an entry that no longer exists is free to link again.
+    logins: logins.map((u) => ({
+      id: u.id,
+      label: `${u.name ? `${u.name} · ` : ""}${u.email} (${u.role.replace("_", " ").toLowerCase()})`,
+      teamLeaderId: u.teamLeaderId && allTeamLeaderIds.has(u.teamLeaderId) ? u.teamLeaderId : null,
+    })),
   };
 
   // A real person can hold two tiers at once (a self-represented Supervisor
@@ -415,6 +421,7 @@ export default async function AdminTeamLeadersPage({
               directHodId: tl.directHodId,
               employeeCode: tl.employeeCode,
               loginUserId: loginByTeamLeader.get(tl.id) ?? null,
+              kind: tl.kind,
               assignmentCount: (assignmentsByTeamLeader.get(tl.id) ?? []).length,
               activeAssignmentCount: (assignmentsByTeamLeader.get(tl.id) ?? []).filter((assignment) => assignment.active).length,
               inactiveAssignmentCount: (assignmentsByTeamLeader.get(tl.id) ?? []).filter((assignment) => !assignment.active).length,

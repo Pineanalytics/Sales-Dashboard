@@ -8,13 +8,16 @@ import {
   syncTeamLeaderVisibilityAction,
   updateTeamLeaderReportingLineAction,
   updateTeamLeaderProfileAction,
+  updateTeamLeaderKindAction,
+  assignOwnSalesAction,
   updateTeamLeaderVisiblePagesAction,
   updateTeamLeaderCanEditTargetsAction,
   updateTeamLeaderEmailAction,
   retireAndReplaceTeamLeaderAction,
 } from "./actions";
 import { ALL_PAGE_KEYS, PAGE_LABELS } from "@/lib/pageAccess";
-import { reportsToValue } from "@/lib/teamLeaderEntry";
+import { ENTRY_KIND_OPTIONS, reportsToValue } from "@/lib/teamLeaderEntry";
+import { normalizeTeamLeaderKind } from "@/lib/teamLeaderKind";
 
 export interface TeamLeaderRow {
   id: string;
@@ -26,6 +29,8 @@ export interface TeamLeaderRow {
   /** Their own Employee Roster profile, and the login linked to them. */
   employeeCode: string | null;
   loginUserId: string | null;
+  /** TeamLeader.kind: a Team Leader, a key-accounts rep who represents themselves, a Supervisor's direct team, or former. */
+  kind: string;
   assignmentCount: number;
   activeAssignmentCount: number;
   inactiveAssignmentCount: number;
@@ -53,6 +58,21 @@ export interface TeamLeaderEntryOptions {
 }
 
 export const TeamLeaderEntryContext = createContext<TeamLeaderEntryOptions>({ hods: [], employees: [], logins: [] });
+
+/** The entry's type (TeamLeader.kind). */
+export function EntryKindSelect({ defaultValue, className }: { defaultValue: string; className: string }) {
+  return (
+    <select name="kind" defaultValue={normalizeTeamLeaderKind(defaultValue)} className={className}>
+      {ENTRY_KIND_OPTIONS.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const KIND_BADGES: Record<string, string> = { KEY_ACCOUNTS: "key accounts", SUPERVISOR_TEAM: "supervisor's direct team", FORMER: "former" };
 
 /** "Reports to": Sales Supervisors, or a Head of Sales directly. */
 export function ReportsToSelect({ supervisors, hods, defaultValue, className }: { supervisors: SupervisorOption[]; hods: { id: string; name: string }[]; defaultValue: string; className: string }) {
@@ -210,6 +230,9 @@ export function TeamLeaderRosterPanel({
               >
                 <span className="min-w-0 truncate text-sm font-medium text-foreground">
                   {tl.name}
+                  {KIND_BADGES[normalizeTeamLeaderKind(tl.kind)] ? (
+                    <span className="ml-2 rounded-full bg-accent-blue-soft px-2 py-0.5 text-[11px] font-semibold text-primary-blue">{KIND_BADGES[normalizeTeamLeaderKind(tl.kind)]}</span>
+                  ) : null}
                   <span className="ml-2 text-[13px] text-muted">{tl.activeAssignmentCount} visible · {tl.assignmentCount} assignment(s)</span>
                   {supervisorLabel ? (
                     <span className="ml-2 text-[13px] text-muted">· reports to {supervisorLabel}</span>
@@ -286,6 +309,9 @@ export function TeamLeaderRosterPanel({
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <ProfileFields teamLeaderId={tl.id} employeeCode={tl.employeeCode} loginUserId={tl.loginUserId} inputClass={inputClass} />
                         </div>
+                        <label className="flex items-center gap-1.5 text-[13px] text-foreground">
+                          <input type="checkbox" name="makeTeamLeaderLogin" /> Give this login the Team Leader view (sets its role to Team Leader)
+                        </label>
                         <button
                           type="submit"
                           className="self-start rounded-full bg-background px-4 py-2 text-xs font-medium text-primary-blue hover:bg-accent-blue-soft"
@@ -293,6 +319,30 @@ export function TeamLeaderRosterPanel({
                           Save profiles
                         </button>
                       </form>
+                      <div className="flex flex-wrap items-end gap-3 border-t border-border/60 pt-3">
+                        <form action={updateTeamLeaderKindAction} className="flex flex-wrap items-end gap-2">
+                          <input type="hidden" name="teamLeaderId" value={tl.id} />
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[13px] font-medium text-muted-strong">Type</label>
+                            <EntryKindSelect defaultValue={tl.kind} className={inputClass} />
+                          </div>
+                          <button type="submit" className="rounded-full bg-background px-4 py-2 text-xs font-medium text-primary-blue hover:bg-accent-blue-soft">
+                            Save type
+                          </button>
+                        </form>
+                        {tl.employeeCode ? (
+                          <form action={assignOwnSalesAction}>
+                            <input type="hidden" name="teamLeaderId" value={tl.id} />
+                            <button
+                              type="submit"
+                              title="Assign this entry's own Employee Roster profile (all their principals), so it represents themselves and their Supervisor sees their reports"
+                              className="rounded-full bg-background px-4 py-2 text-xs font-medium text-primary-blue hover:bg-accent-blue-soft"
+                            >
+                              Put {tl.employeeCode}&apos;s own sales on this entry
+                            </button>
+                          </form>
+                        ) : null}
+                      </div>
                       <form action={updateTeamLeaderVisiblePagesAction} className="flex flex-col gap-2 border-t border-border/60 pt-3">
                         <input type="hidden" name="teamLeaderId" value={tl.id} />
                         <label className="text-[13px] font-medium text-muted-strong">
