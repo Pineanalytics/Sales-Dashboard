@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isEmail, parseReportsTo, reportsToValue } from "@/lib/teamLeaderEntry";
+import { ENTRY_KIND_OPTIONS, isEmail, ownSalesPrincipals, parseReportsTo, parseSupervisorLine, reportsToValue } from "@/lib/teamLeaderEntry";
+import { TEAM_LEADER_KINDS } from "@/lib/teamLeaderKind";
 import { buildRosterHierarchy } from "@/lib/rosterHierarchy";
 import { buildHodRanking, buildSupervisorRanking, DIRECT_HOD_GROUP_PREFIX, type TlRankingRow } from "@/lib/tlRanking";
 
@@ -59,5 +60,19 @@ describe("team leader entry", () => {
     expect(hodRanking.rankings).toHaveLength(1);
     expect(hodRanking.rankings[0]).toMatchObject({ managerName: "Mburu", mtdTarget: 300, mtdRevenue: 200 });
     expect(hodRanking.unassignedSupervisors).toEqual([]);
+  });
+
+  it("reads a Supervisor's line: a Manager, or a Head of Sales directly", () => {
+    expect(parseSupervisorLine("manager:m1")).toEqual({ managerId: "m1", directHodId: null });
+    expect(parseSupervisorLine("hod:h1")).toEqual({ managerId: null, directHodId: "h1" });
+    expect(parseSupervisorLine("")).toEqual({ managerId: null, directHodId: null });
+    expect(parseSupervisorLine("supervisor:s1")).toBeNull();
+  });
+
+  it("offers every roster entry type, and puts a self-represented rep's sales under their own principals", () => {
+    expect(ENTRY_KIND_OPTIONS.map((o) => o.value).sort()).toEqual([...TEAM_LEADER_KINDS].sort());
+    expect(ownSalesPrincipals({ absolutePrincipal: "Mars-Nairobi", contributions: [{ principal: "Mars-Nairobi" }, { principal: "Bic-Nairobi" }, { principal: "Mars-Nairobi" }] })).toEqual(["Bic-Nairobi", "Mars-Nairobi"]);
+    expect(ownSalesPrincipals({ absolutePrincipal: "Mars-Nairobi", contributions: [] })).toEqual(["Mars-Nairobi"]);
+    expect(ownSalesPrincipals({ absolutePrincipal: " ", contributions: [] })).toEqual([]);
   });
 });

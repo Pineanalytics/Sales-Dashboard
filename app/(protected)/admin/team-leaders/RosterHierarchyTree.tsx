@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   createTeamLeaderAction,
   createSupervisorAction,
+  createManagerAction,
   renameSupervisorAction,
   deleteSupervisorAction,
   updateSupervisorManagerAction,
@@ -22,6 +23,7 @@ import {
   deleteDirectorAction,
 } from "./actions";
 import {
+  EntryKindSelect,
   ProfileFields,
   ReportsToSelect,
   TeamLeaderEntryContext,
@@ -148,11 +150,15 @@ export function RosterHierarchyTree({
       </div>
 
       <details id="add-team-leader" className="scroll-mt-28 rounded-xl border border-primary-blue/30 bg-accent-blue-soft/30" open={openNewTeamLeader || teamLeaders.length === 0}>
-        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-primary-blue">+ Add a Team Leader to the roster</summary>
+        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-primary-blue">+ Add a Team Leader or key-accounts rep to the roster</summary>
         <form action={createTeamLeaderAction} className="grid grid-cols-1 gap-3 border-t border-border/60 px-4 py-4 sm:grid-cols-2 xl:grid-cols-3">
           <div className="flex flex-col gap-1">
             <label className={labelClass}>Name *</label>
             <input name="name" required placeholder="Christine" className={inputClass} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Type</label>
+            <EntryKindSelect defaultValue="TEAM_LEADER" className={inputClass} />
           </div>
           <div className="flex flex-col gap-1">
             <label className={labelClass}>Email</label>
@@ -163,39 +169,107 @@ export function RosterHierarchyTree({
             <ReportsToSelect supervisors={supervisorOptions} hods={context.hods} defaultValue="" className={inputClass} />
           </div>
           <ProfileFields employeeCode={null} loginUserId={null} inputClass={inputClass} />
+          <div className="flex flex-col justify-end gap-1.5 text-[13px] text-foreground">
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" name="assignOwnSales" /> Put their own sales on this entry (represents themselves)
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" name="makeTeamLeaderLogin" /> Give this login the Team Leader view (sets its role to Team Leader)
+            </label>
+          </div>
           <div className="flex items-end">
             <button type="submit" className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-5 py-2.5 text-sm font-semibold text-white">
               Add Team Leader
             </button>
           </div>
           <p className="text-[12px] text-muted sm:col-span-2 xl:col-span-3">
-            Choose a Head of Sales under &quot;Reports to&quot; for a Team Leader with no Sales Supervisor (a direct assignment). The Employee Roster
-            profile is the Team Leader&apos;s own employee code; the login is the dashboard account that sees the Team Leader view. Reps and principals are
-            assigned below, under Assign a rep to a Team Leader × Principal.
+            Choose a Head of Sales under &quot;Reports to&quot; for an entry with no Sales Supervisor (a direct assignment). A key-accounts rep who
+            represents themselves (e.g. Clarrine) is an entry of type &quot;Key accounts rep&quot; with their own Employee Roster profile and &quot;Put their own
+            sales on this entry&quot; ticked: their Supervisor then sees their reports. The login is the dashboard account that sees the entry&apos;s own
+            view. Other reps are assigned below, under Assign a rep to a Team Leader × Principal.
           </p>
         </form>
       </details>
 
-      <div className="flex flex-wrap gap-4">
-        <form action={createSupervisorAction} className="flex flex-wrap items-end gap-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <form action={createSupervisorAction} className="flex flex-wrap items-end gap-2 rounded-xl border border-border/60 p-3">
           <div className="flex flex-col gap-1">
             <label className={labelClass}>New Sales Supervisor</label>
             <input name="name" required placeholder="Lucy Githinji" className={inputClass} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Email</label>
+            <input name="email" type="email" placeholder="optional" className={inputClass} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Reports to</label>
+            <select name="reportsTo" defaultValue="" className={inputClass}>
+              <option value="">— no one yet —</option>
+              {managers.length > 0 ? (
+                <optgroup label="Manager">
+                  {managers.map((m) => (
+                    <option key={m.id} value={`manager:${m.id}`}>
+                      {m.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {hods.length > 0 ? (
+                <optgroup label="Head of Sales (direct, no Manager)">
+                  {hods.map((h) => (
+                    <option key={h.id} value={`hod:${h.id}`}>
+                      {h.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+            </select>
           </div>
           <button type="submit" className="rounded-full bg-background-elevated px-4 py-2 text-xs font-semibold text-primary-blue hover:bg-accent-blue-soft">
             + Supervisor
           </button>
         </form>
-        <form action={createHodAction} className="flex flex-wrap items-end gap-2">
+        <form action={createManagerAction} className="flex flex-wrap items-end gap-2 rounded-xl border border-border/60 p-3">
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>New Manager</label>
+            <input name="name" required placeholder="Angela Sitati" className={inputClass} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Reports to (Head of Sales)</label>
+            <select name="hodId" defaultValue="" className={inputClass}>
+              <option value="">— no one yet —</option>
+              {hods.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button type="submit" className="rounded-full bg-background-elevated px-4 py-2 text-xs font-semibold text-primary-blue hover:bg-accent-blue-soft">
+            + Manager
+          </button>
+        </form>
+        <form action={createHodAction} className="flex flex-wrap items-end gap-2 rounded-xl border border-border/60 p-3">
           <div className="flex flex-col gap-1">
             <label className={labelClass}>New Head of Sales</label>
             <input name="name" required placeholder="Head of Sales name" className={inputClass} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className={labelClass}>Reports to (Director)</label>
+            <select name="directorId" defaultValue="" className={inputClass}>
+              <option value="">— no one yet —</option>
+              {directors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
           </div>
           <button type="submit" className="rounded-full bg-background-elevated px-4 py-2 text-xs font-semibold text-primary-blue hover:bg-accent-blue-soft">
             + Head of Sales
           </button>
         </form>
-        <form action={createDirectorAction} className="flex flex-wrap items-end gap-2">
+        <form action={createDirectorAction} className="flex flex-wrap items-end gap-2 rounded-xl border border-border/60 p-3">
           <div className="flex flex-col gap-1">
             <label className={labelClass}>New Director</label>
             <input name="name" required placeholder="Director name" className={inputClass} />
@@ -447,10 +521,12 @@ function HodNodeView({
           </form>
         ) : (
           <div className="flex items-center gap-2 flex-wrap">
-            {directors.length > 0 ? (
+            {directors.length === 0 ? (
+              <span className="text-[13px] text-accent-amber">No Director yet: add one with + Director above, then choose it here.</span>
+            ) : (
               <form action={updateHodDirectorAction} className="flex flex-wrap items-center gap-1.5">
                 <input type="hidden" name="hodId" value={hod.id} />
-                <span className="text-[13px] text-muted">Reports to</span>
+                <span className="text-[13px] text-muted">Reports to Director</span>
                 <select name="directorId" defaultValue={hod.directorId ?? ""} className={inputClass + " py-1 text-xs"}>
                   <option value="">— none —</option>
                   {directors.map((d) => (
@@ -463,7 +539,7 @@ function HodNodeView({
                   Save
                 </button>
               </form>
-            ) : null}
+            )}
             <Link href={`/admin/team-leaders?renameHod=${hod.id}`} className="rounded-full px-3 py-1.5 text-xs font-medium text-primary-blue hover:bg-accent-blue-soft">
               Rename
             </Link>
