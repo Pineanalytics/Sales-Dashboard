@@ -152,6 +152,13 @@ describe("csv", () => {
     };
     expect(["First Call", "Hours Worked", "Start Band", "Close Band", "Strike Rate %", "Outlets Visited", "Universe Size", "Universe Outlets Visited", "Universe Outlets Productive"].map((c) => builders[c](day)))
       .toEqual(["08:20:00", 8.42, "8:00 - 8:30", "4:30 - 5:00 pm", 75, 3, 1, 1, 1]);
+    expect(["Working Day", "Late Start (after 9:30)"].map((c) => builders[c](day))).toEqual(["Yes", "No"]);
+    // 12 Dec 2026 is Jamhuri Day (and a Saturday); 25 Dec is Christmas. 9:31 is a late start, 9:30 is not.
+    expect(builders["Working Day"]({ ...day, date: "2026-12-12" })).toBe("No");
+    expect(builders["Working Day"]({ ...day, date: "2026-12-25" })).toBe("No");
+    expect(builders["Late Start (after 9:30)"]({ ...day, firstMinutes: 9 * 60 + 31 })).toBe("Yes");
+    expect(builders["Late Start (after 9:30)"]({ ...day, firstMinutes: 9 * 60 + 30 })).toBe("No");
+    expect(builders["Late Start (after 9:30)"]({ ...day, firstMinutes: null })).toBeNull();
   });
 
   it("writes a Power Query script with the universe period", () => {

@@ -9,6 +9,8 @@
 // not worked in it form the win-back pool, allocated to the rep of the last sale.
 import { csvCell } from "@/lib/outletUniverse/frequencyExport";
 import type { CallSource } from "@/lib/callAnalysis/types";
+import { LATE_START_AFTER_MINUTES } from "@/lib/callAnalysis/aggregate";
+import { isKenyaWorkingDay } from "@/lib/kenyaBusinessCalendar";
 import { REP_ACTIVITY_PERIODS as ACTIVITY_PERIODS, REP_UNIVERSE_PERIODS as UNIVERSE_PERIODS } from "@/lib/dataFeedScript";
 
 const DAY_MS = 86_400_000;
@@ -454,6 +456,9 @@ export function repDayBuilders(universe: UniverseIndex): Record<string, (r: RepD
     "Hours Worked": (r) => (timed(r) ? round((r.lastMinutes! - r.firstMinutes!) / 60) : null),
     "Start Band": (r) => band(r.firstMinutes, START_BANDS),
     "Close Band": (r) => band(r.lastMinutes, CLOSE_BANDS),
+    // The dashboard leaves weekends and public holidays out of its average start and close, and counts a start after 9:30 as late.
+    "Working Day": (r) => yesNo(isKenyaWorkingDay(r.date)),
+    "Late Start (after 9:30)": (r) => (r.firstMinutes === null ? null : yesNo(r.firstMinutes > LATE_START_AFTER_MINUTES)),
     Calls: (r) => r.calls,
     "Productive Calls": (r) => r.productive,
     "Strike Rate %": (r) => (r.calls ? pct(r.productive, r.calls) : null),
