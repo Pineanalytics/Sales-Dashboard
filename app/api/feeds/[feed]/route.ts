@@ -8,6 +8,14 @@ import {
   PRODUCT_FEED_COLUMNS,
   PRODUCT_MASTER_FEED,
   PRODUCT_SUPPLIER_COLUMNS,
+  PRINCIPAL_DAILY_COLUMNS,
+  PRINCIPAL_DAILY_FEED,
+  PRINCIPAL_DEBT_COLUMNS,
+  PRINCIPAL_DEBT_FEED,
+  PRINCIPAL_OUTLET_COLUMNS,
+  PRINCIPAL_OUTLETS_FEED,
+  PRINCIPAL_SKU_COLUMNS,
+  PRINCIPAL_SKUS_FEED,
   REP_CALL_COLUMNS,
   REP_CALLS_FEED,
   REP_DAY_COLUMNS,
@@ -23,16 +31,21 @@ import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { loadFrequencyReport, resolveFrequencyPeriod, type FrequencyReport } from "@/lib/outletUniverse/frequency";
 import { frequencyCsvColumns, OUTLET_COLUMNS } from "@/lib/outletUniverse/frequencyExport";
 import { parseOutletFilters } from "@/lib/outletUniverse/query";
-import { loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
+import { itemPrincipal, loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
+import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/feedPrincipals";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
 import { callBuilders, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
+import { DAILY_BUILDERS, debtBuilders, OUTLET_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
+import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutlets, loadPrincipalSkus } from "@/lib/principalPerformance/load";
+import { withTotal } from "@/lib/principalPerformance/build";
 
-function csvResponse(csv: string, period: string, generatedAt: string, rows: number): NextResponse {
+function csvResponse(csv: string, period: string, generatedAt: string, rows: number, principals: Set<string> | null = null): NextResponse {
   return new NextResponse(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Cache-Control": "private, no-store",
+      "X-Feed-Principals": principals ? [...principals].sort().join("|") || "(none allowed)" : "all",
       "X-Feed-Period": period,
       "X-Feed-Generated-At": generatedAt,
       "X-Feed-Rows": String(rows),
@@ -123,19 +136,21 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
     return NextResponse.json({ error: `period must be one of: ${feed.periods.map((option) => option.value).join(", ")}.` }, { status: 400 });
   }
 
+  // The key's principal limit (set by an admin) caps the script's Principals step (?principals=); null = every principal.
+  const allowed = allowedPrincipalKeys(holder.principals, principalKeys(params.get("principals")));
+  const keep = <T,>(rows: T[], principalOf: (row: T) => (string | null | undefined)[]): T[] => (allowed ? rows.filter((row) => principalAllowed(allowed, ...principalOf(row))) : rows);
+  const singlePrincipal = (brand: string) =>
+    allowed && !allowed.has(brand)
+      ? NextResponse.json({ error: `This key is limited to principals that do not include ${brand.toUpperCase()}.` }, { status: 403 })
+      : null;
+
   try {
     if (feed.id === OUTLET_MASTER_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), OUTLET_COLUMNS.map((column) => column.header), feed.defaultColumns);
       const report = await outletMasterReport(period);
-      return new NextResponse(frequencyCsvColumns(report.outlets, columns), {
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Cache-Control": "private, no-store",
-          "X-Feed-Period": report.period.label,
-          "X-Feed-Generated-At": report.generatedAt,
-          "X-Feed-Rows": String(report.outlets.length),
-        },
-      });
+      // A shop is served when any principal it buys is allowed.
+      const outlets = keep(report.outlets, (o) => [o.absolutePrincipal, o.principals]);
+      return csvResponse(frequencyCsvColumns(outlets, columns), report.period.label, report.generatedAt, outlets.length, allowed);
     }
     if (feed.id === PRODUCT_MASTER_FEED.id) {
       // The supplier columns are made by the workbook's script, so they are not served.
@@ -145,16 +160,12 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       if (data.items.length === 0) {
         return NextResponse.json({ error: "The SAP item master has not been synced yet (sap-items job). Try again after its first run." }, { status: 503 });
       }
-      return new NextResponse(productMasterCsv(data, columns), {
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Cache-Control": "private, no-store",
-          "X-Feed-Generated-At": (data.syncedAt ?? new Date()).toISOString(),
-          "X-Feed-Rows": String(data.items.length),
-        },
-      });
+      const items = keep(data.items, (item) => [itemPrincipal(item, data)]);
+      return csvResponse(productMasterCsv({ ...data, items }, columns), "No period", (data.syncedAt ?? new Date()).toISOString(), items.length, allowed);
     }
     if (feed.id === UNILEVER_PRODUCTS_FEED.id) {
+      const refused = singlePrincipal("unilever");
+      if (refused) return refused;
       const columns = parseFeedColumns(params.get("columns"), UNILEVER_PRODUCT_COLUMNS, feed.defaultColumns);
       const data = await unileverProductData();
       return new NextResponse(unileverProductCsv(data, columns), {
@@ -167,6 +178,8 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       });
     }
     if (feed.id === EABL_TIMESTAMPS_FEED.id) {
+      const refused = singlePrincipal("eabl");
+      if (refused) return refused;
       const columns = parseFeedColumns(params.get("columns"), EABL_TIMESTAMP_COLUMNS, feed.defaultColumns);
       const resolved = resolveEablTimestampPeriod(period);
       const data = await eablTimestampData(resolved);
@@ -183,19 +196,48 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
     if (feed.id === REP_UNIVERSE_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), REP_UNIVERSE_COLUMNS, feed.defaultColumns);
       const data = await loadUniverse(period);
-      return csvResponse(toCsv(data.rows, columns, universeBuilders(data.period)), data.period.label, data.generatedAt, data.rows.length);
+      const rows = keep(data.rows, (r) => [r.pair.principal]);
+      return csvResponse(toCsv(rows, columns, universeBuilders(data.period)), data.period.label, data.generatedAt, rows.length, allowed);
     }
     if (feed.id === REP_CALLS_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), REP_CALL_COLUMNS, feed.defaultColumns);
       const data = await loadCalls(period);
-      const csv = toCsv(data.calls, columns, callBuilders(data.universe.index, data.universe.outlets));
-      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), data.calls.length);
+      const calls = keep(data.calls, (c) => [c.principal]);
+      const csv = toCsv(calls, columns, callBuilders(data.universe.index, data.universe.outlets));
+      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), calls.length, allowed);
     }
     if (feed.id === REP_DAYS_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), REP_DAY_COLUMNS, feed.defaultColumns);
       const data = await loadRepDays(period);
-      const csv = toCsv(data.rows, columns, repDayBuilders(data.universe.index));
-      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), data.rows.length);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      const csv = toCsv(rows, columns, repDayBuilders(data.universe.index));
+      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_DAILY_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DAILY_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalDaily(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      return csvResponse(toCsv(rows, columns, DAILY_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_OUTLETS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_OUTLET_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalOutlets(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      return csvResponse(toCsv(rows, columns, OUTLET_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_SKUS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_SKU_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalSkus(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      return csvResponse(toCsv(rows, columns, skuBuilders(data.period)), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_DEBT_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DEBT_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalDebt();
+      if (!data) return NextResponse.json({ error: "The receivables have not been synced yet." }, { status: 503 });
+      // A limited key gets its principals and a Total of those alone, never the company total.
+      const rows = allowed ? withTotal(keep(data.rows.filter((r) => r.principal !== "Total"), (r) => [r.principal])) : data.rows;
+      return csvResponse(toCsv(rows, columns, debtBuilders(data.asOf, data.monthLabels, data.currentMonthLabel)), `As at ${data.asOf}`, new Date().toISOString(), rows.length, allowed);
     }
     return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
   } catch (error) {

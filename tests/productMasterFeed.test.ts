@@ -82,7 +82,7 @@ describe("the Product Master feed", () => {
     expect(script).toContain("Raw = Table.PromoteHeaders(Source, [PromoteAllScalars = true]),");
     expect(script).toContain('Promoted = Table.TransformColumnNames(Raw, each Text.Trim(Text.Replace(_, Character.FromNumber(65279), ""))),');
     expect(script).toContain('RelativePath = "api/feeds/product-master",');
-    expect(script).toContain('Query = [columns = Text.Combine(Requested, "|")],');
+    expect(script).toContain('Query = [columns = Text.Combine(Requested, "|"), principals = Text.Combine(Principals, "|")],');
     expect(script).toContain('Requested = List.Distinct(List.RemoveItems(Columns, {"Supplier Code", "Supplier", "Supplier Code Source"}) & {"Item Code", "Preferred Supplier Code"');
     expect(script).toContain('{"UP", "S-0046", "Upfield", true}');
     expect(script).toContain('{"HCM", "S-0230", "Highchem", false}');

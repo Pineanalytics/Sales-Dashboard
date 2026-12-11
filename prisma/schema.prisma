@@ -1286,6 +1286,9 @@ model DataFeedKey {
   feed       String // a feed id from lib/dataFeeds.ts, e.g. "outlet-master"
   keyHash    String    @unique
   keyPrefix  String // the key's first characters, to tell keys apart in the list
+  // Principal brands this key is limited to (normalizePrincipalKey, e.g. "mars"); empty = every principal. The feed serves only rows of
+  // these brands, whatever the workbook's script asks for (lib/feedPrincipals.ts).
+  principals String[]  @default([])
   createdBy  String
   createdAt  DateTime  @default(now())
   lastUsedAt DateTime?

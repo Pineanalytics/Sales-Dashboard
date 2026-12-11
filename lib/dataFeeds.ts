@@ -19,7 +19,7 @@ export function feedKeyPrefix(key: string): string {
 }
 
 /** Lookup by hash, then a constant-time compare of the hashes. A revoked key, or one for another feed, is refused. */
-export async function verifyFeedKey(feed: string, key: string | null): Promise<{ id: string; name: string } | null> {
+export async function verifyFeedKey(feed: string, key: string | null): Promise<{ id: string; name: string; principals: string[] } | null> {
   if (!key || !key.startsWith(KEY_PREFIX) || key.length > 200) return null;
   const hash = hashFeedKey(key);
   const row = await prisma.dataFeedKey.findUnique({ where: { keyHash: hash } });
@@ -29,7 +29,7 @@ export async function verifyFeedKey(feed: string, key: string | null): Promise<{
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 5 * 60_000) {
     await prisma.dataFeedKey.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } }).catch(() => undefined);
   }
-  return { id: row.id, name: row.name };
+  return { id: row.id, name: row.name, principals: row.principals };
 }
 
 /** The address workbooks connect to. */

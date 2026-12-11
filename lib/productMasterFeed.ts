@@ -29,6 +29,11 @@ const t = (v: string | null | undefined) => v ?? "";
 
 type Cell = string | number;
 
+/** The item's dashboard principal: the Product Master's, else the item-prefix rules. */
+export function itemPrincipal(item: { itemCode: string; itemName: string | null }, data: Pick<ProductMasterData, "principals">): string {
+  return data.principals.get(item.itemCode) || allocatePrincipal(item.itemCode, item.itemName).principal;
+}
+
 function columnValue(column: string, item: SapItem, data: ProductMasterData): Cell {
   const receipt = data.lastReceipts.get(item.itemCode);
   switch (column) {
@@ -39,7 +44,7 @@ function columnValue(column: string, item: SapItem, data: ProductMasterData): Ce
     case "Item Group": return t(item.itemGroup);
     case "Manufacturer Code": return n(item.manufacturerCode);
     case "Manufacturer": return t(item.manufacturer);
-    case "Principal": return data.principals.get(item.itemCode) || allocatePrincipal(item.itemCode, item.itemName).principal;
+    case "Principal": return itemPrincipal(item, data);
     case "Inventory UOM": return t(item.inventoryUom);
     case "Sales UOM": return t(item.salesUom);
     case "Purchase UOM": return t(item.purchaseUom);

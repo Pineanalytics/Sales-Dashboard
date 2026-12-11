@@ -15,17 +15,22 @@ export interface FeedKeyRow {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Principal brand keys the key is limited to; empty = every principal. */
+  principals: string[];
 }
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-KE", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Nairobi" }) : "—");
 
 /** Live data feeds: keys that let an Excel workbook (Power Query, e.g. on SharePoint) pull a feed straight from the dashboard, and the ready-made
  *  script for each. A key is shown once, when it is made. */
-export function DataFeedsPanel({ keys }: { keys: FeedKeyRow[] }) {
+export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[]; principalOptions: { key: string; label: string }[] }) {
   const [name, setName] = useState(`SharePoint ${DATA_FEEDS[0].label}`);
   const [feedId, setFeedId] = useState(DATA_FEEDS[0].id);
   const feed = DATA_FEEDS.find((item) => item.id === feedId) ?? DATA_FEEDS[0];
   const [period, setPeriod] = useState(feed.defaultPeriod);
+  const [principals, setPrincipals] = useState<string[]>([]);
+  const byPrincipal = feed.principalFilter !== false;
+  const labelOf = (key: string) => principalOptions.find((option) => option.key === key)?.label ?? key;
   const [created, setCreated] = useState<{ key: string; script: string; feedLabel: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -35,7 +40,7 @@ export function DataFeedsPanel({ keys }: { keys: FeedKeyRow[] }) {
     startTransition(async () => {
       setError(null);
       setCopied(false);
-      const result = await createFeedKeyAction({ name, feed: feedId, period });
+      const result = await createFeedKeyAction({ name, feed: feedId, period, principals: byPrincipal ? principals : [] });
       if (result.ok) setCreated({ key: result.key, script: result.script, feedLabel: result.feedLabel });
       else setError(result.error);
     });
@@ -91,6 +96,28 @@ export function DataFeedsPanel({ keys }: { keys: FeedKeyRow[] }) {
               <p className="self-end pb-2 text-[12px] text-muted">{feed.noPeriodNote ?? "No period: always the whole list."}</p>
             )}
           </div>
+          {byPrincipal ? (
+            <fieldset className="rounded-xl border border-border/70 px-3 py-2">
+              <legend className="px-1 text-[12px] font-semibold text-muted">
+                Limit this key to principals <span className="font-normal">(none ticked = every principal)</span>
+              </legend>
+              <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1 overflow-y-auto py-1">
+                {principalOptions.map((option) => (
+                  <label key={option.key} className="flex items-center gap-1.5 text-[13px] text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={principals.includes(option.key)}
+                      onChange={(event) => setPrincipals((current) => (event.target.checked ? [...current, option.key] : current.filter((k) => k !== option.key)))}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted">
+                Enforced by the dashboard: the key can never return other principals, whatever its script asks for. The script&apos;s <code>Principals</code> line can narrow it further.
+              </p>
+            </fieldset>
+          ) : null}
           <p className="text-xs text-muted">{feed.description} Columns: {feed.defaultColumns.map((column) => feed.defaultRenames[column] ?? column).join(", ")}.</p>
           <div>
             <button type="button" onClick={create} disabled={pending} className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-5 py-2.5 text-sm font-semibold text-white transition-all duration-300 hover:shadow-cyan-glow disabled:opacity-60">
@@ -115,6 +142,9 @@ export function DataFeedsPanel({ keys }: { keys: FeedKeyRow[] }) {
                       <span className="block font-semibold text-brand-navy">{key.name}</span>
                       <span className="block text-[11px] text-muted">
                         {DATA_FEEDS.find((item) => item.id === key.feed)?.label ?? key.feed} · {key.keyPrefix}… · created {fmt(key.createdAt)} by {key.createdBy}
+                      </span>
+                      <span className="block text-[11px] font-medium text-primary-blue">
+                        {key.principals.length > 0 ? `Limited to ${key.principals.map(labelOf).join(", ")}` : "All principals"}
                       </span>
                     </td>
                     <td className="border-b border-border/60 px-3 py-2 text-xs text-muted-strong">{key.revokedAt ? `Revoked ${fmt(key.revokedAt)}` : fmt(key.lastUsedAt)}</td>
@@ -170,7 +200,7 @@ export function DataFeedsPanel({ keys }: { keys: FeedKeyRow[] }) {
               <li><strong>Data → Queries &amp; Connections</strong>, right-click the query, <strong>Properties</strong>: tick <strong>Refresh data when opening the file</strong> and <strong>Refresh every 60 minutes</strong>.</li>
               <li>Save the workbook to the SharePoint folder and share it as before. Opened in desktop Excel, it pulls the latest data on open and every hour.</li>
               <li>
-                To change what comes in: <strong>Advanced Editor</strong>, edit {feed.periods.length > 0 ? <><code>Period</code>, </> : null}<code>Columns</code> or <code>Renames</code> at the top
+                To change what comes in: <strong>Advanced Editor</strong>, edit {feed.periods.length > 0 ? <><code>Period</code>, </> : null}{byPrincipal ? <><code>Principals</code> (e.g. <code>{"{\"Mars\", \"EABL\"}"}</code>), </> : null}<code>Columns</code> or <code>Renames</code> at the top
                 {feed.prefixSuppliers ? <>, and <code>SupplierCodes</code> for the supplier code of items SAP has no supplier for</> : null}.
               </li>
             </ol>
