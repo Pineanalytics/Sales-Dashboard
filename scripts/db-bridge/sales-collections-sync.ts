@@ -24,12 +24,15 @@ import { sfaMonthLabel, sfaWindowFor } from "./sfa/syncMonth";
 import { monthRange } from "./sfa/monthRange";
 import type { WarehouseRow } from "./transform/buildMonthlySales";
 import { fetchCollectionData, fetchRecentlyChangedInvoices, type InvoiceSelector } from "./sales-collections/query";
-import { buildBundles, type CollectionInvoiceBundle } from "@/lib/salesCollections";
+import { buildBundles, readWindows, type CollectionInvoiceBundle } from "@/lib/salesCollections";
 
 const DEFAULT_APP_URL = "https://pinefrostdb.com";
 const CHUNK_SIZE = 500;
 const RECENT_DAYS = 4;
-const DOC_ENTRY_BATCH = 1000;
+// A month is read a few days at a time: one reconciliation can tie dozens of invoices to dozens of payments, so a month runs to
+// about 170,000 settlement rows, more than a 512 MB Node heap holds at once (January 2026 ran out on the first history load).
+const WINDOW_DAYS = 7;
+const DOC_ENTRY_BATCH = 300;
 
 async function post(appUrl: string, apiKey: string, payload: unknown): Promise<Record<string, unknown>> {
   const response = await fetch(`${appUrl}/api/sales-collections/upload`, {
@@ -42,23 +45,32 @@ async function post(appUrl: string, apiKey: string, payload: unknown): Promise<R
   return body;
 }
 
-function totals(bundles: CollectionInvoiceBundle[]) {
-  const by = { PAYMENT: 0, CREDIT_NOTE: 0, JOURNAL: 0, OTHER: 0 };
-  let sales = 0;
-  let paid = 0;
-  let postDated = 0;
-  let rows = 0;
-  for (const b of bundles) {
-    sales += b.docTotal;
-    paid += b.paidToDate;
-    for (const st of b.settlements) {
-      rows += 1;
-      by[st.kind] += st.amount;
-      postDated += st.postDated;
+/** Running totals for the log line, so a month's windows need not be held together. */
+class Tally {
+  invoices = 0;
+  sales = 0;
+  paid = 0;
+  postDated = 0;
+  rows = 0;
+  by = { PAYMENT: 0, CREDIT_NOTE: 0, JOURNAL: 0, OTHER: 0 };
+
+  add(bundles: CollectionInvoiceBundle[]) {
+    for (const b of bundles) {
+      this.invoices += 1;
+      this.sales += b.docTotal;
+      this.paid += b.paidToDate;
+      for (const st of b.settlements) {
+        this.rows += 1;
+        this.by[st.kind] += st.amount;
+        this.postDated += st.postDated;
+      }
     }
   }
-  const kes = (n: number) => Math.round(n).toLocaleString("en-KE");
-  return `${bundles.length} invoices, sales ${kes(sales)}, SAP paid ${kes(paid)}; matched: payments ${kes(by.PAYMENT)} (post-dated ${kes(postDated)}), credit notes ${kes(by.CREDIT_NOTE)}, journal entries ${kes(by.JOURNAL)}, other ${kes(by.OTHER)} (${rows} rows)`;
+
+  toString() {
+    const kes = (n: number) => Math.round(n).toLocaleString("en-KE");
+    return `${this.invoices} invoices, sales ${kes(this.sales)}, SAP paid ${kes(this.paid)}; matched: payments ${kes(this.by.PAYMENT)} (post-dated ${kes(this.postDated)}), credit notes ${kes(this.by.CREDIT_NOTE)}, journal entries ${kes(this.by.JOURNAL)}, other ${kes(this.by.OTHER)} (${this.rows} rows)`;
+  }
 }
 
 async function main() {
@@ -95,20 +107,24 @@ async function main() {
   console.log(`[sales-collections] ${dryRun ? "DRY RUN " : ""}${months.map(sfaMonthLabel).join(", ")} against ${config.server}/${config.database}.`);
   for (const month of months) {
     const { start, end } = sfaWindowFor(month, asOf);
-    const bundles = await read({ start, end });
+    const tally = new Tally();
+    const syncToken = randomUUID().slice(0, 18);
+    for (const window of readWindows(start, end, WINDOW_DAYS)) {
+      const bundles = await read(window);
+      tally.add(bundles);
+      if (!dryRun && bundles.length > 0) await upload(bundles, syncToken);
+    }
     // A month with nothing in it is far more likely a bad read than a month without sales: never clear stored invoices for it.
-    if (bundles.length === 0) {
+    if (tally.invoices === 0) {
       console.warn(`[sales-collections] ${sfaMonthLabel(month)}: SAP returned no invoices; the stored month is left as it is.`);
       continue;
     }
     if (dryRun) {
-      console.log(`[sales-collections] ${sfaMonthLabel(month)} DRY RUN: ${totals(bundles)}.`);
+      console.log(`[sales-collections] ${sfaMonthLabel(month)} DRY RUN: ${tally}.`);
       continue;
     }
-    const syncToken = randomUUID().slice(0, 18);
-    await upload(bundles, syncToken);
-    const done = await post(appUrl, apiKey, { mode: "finalize", syncToken, period: { year: String(month.year), monthIndex: month.monthIndex }, invoiceCount: bundles.length });
-    console.log(`[sales-collections] ${sfaMonthLabel(month)}: saved ${totals(bundles)}; removed ${done.pruned} cancelled.`);
+    const done = await post(appUrl, apiKey, { mode: "finalize", syncToken, period: { year: String(month.year), monthIndex: month.monthIndex }, invoiceCount: tally.invoices });
+    console.log(`[sales-collections] ${sfaMonthLabel(month)}: saved ${tally}; removed ${done.pruned} cancelled.`);
   }
 
   // Older invoices touched lately. Only on the regular run (the window ends this month); a backfill of old months skips it.
@@ -123,20 +139,22 @@ async function main() {
   }
   let refreshed = 0;
   let removed = 0;
+  const recent = new Tally();
   for (let i = 0; i < changed.length; i += DOC_ENTRY_BATCH) {
     const batch = changed.slice(i, i + DOC_ENTRY_BATCH);
     const bundles = await read({ docEntries: batch });
     const found = new Set(bundles.map((b) => b.docEntry));
     const gone = batch.filter((id) => !found.has(id));
+    recent.add(bundles);
     if (dryRun) {
-      console.log(`[sales-collections] Recent changes DRY RUN: ${totals(bundles)}; ${gone.length} cancelled.`);
+      removed += gone.length;
       continue;
     }
     if (bundles.length > 0) await upload(bundles, `recent-${randomUUID().slice(0, 11)}`);
     if (gone.length > 0) removed += Number((await post(appUrl, apiKey, { mode: "remove", docEntries: gone })).removed ?? 0);
     refreshed += bundles.length;
   }
-  if (!dryRun) console.log(`[sales-collections] Older invoices reconciled lately: refreshed ${refreshed}, removed ${removed} cancelled.`);
+  console.log(`[sales-collections] Older invoices reconciled lately${dryRun ? " DRY RUN" : ""}: ${recent}; ${dryRun ? `${removed} cancelled in SAP` : `refreshed ${refreshed}, removed ${removed} cancelled`}.`);
 }
 
 main()
