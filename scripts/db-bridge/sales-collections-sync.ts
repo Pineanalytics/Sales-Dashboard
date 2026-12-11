@@ -24,15 +24,17 @@ import { sfaMonthLabel, sfaWindowFor } from "./sfa/syncMonth";
 import { monthRange } from "./sfa/monthRange";
 import type { WarehouseRow } from "./transform/buildMonthlySales";
 import { fetchCollectionData, fetchRecentlyChangedInvoices, type InvoiceSelector } from "./sales-collections/query";
-import { buildBundles, readWindows, type CollectionInvoiceBundle } from "@/lib/salesCollections";
+import { allocateRecons, buildBundles, readWindows, toReconDoc, type CollectionInvoiceBundle, type CollectionReconDocRecord } from "@/lib/salesCollections";
 
 const DEFAULT_APP_URL = "https://pinefrostdb.com";
 const CHUNK_SIZE = 500;
 const RECENT_DAYS = 4;
-// A month is read a few days at a time: one reconciliation can tie dozens of invoices to dozens of payments, so a month runs to
-// about 170,000 settlement rows, more than a 512 MB Node heap holds at once (January 2026 ran out on the first history load).
+// A month is read a week at a time, and a reconciliation's invoices and its payments are read as two sets, never multiplied out:
+// one manual reconciliation can tie hundreds of invoices to hundreds of payments (multiplied out, January 2026 alone came to
+// 222,000 rows and February ran a 512 MB Node heap out of memory).
 const WINDOW_DAYS = 7;
 const DOC_ENTRY_BATCH = 300;
+const DOCS_PER_POST = 5000;
 
 async function post(appUrl: string, apiKey: string, payload: unknown): Promise<Record<string, unknown>> {
   const response = await fetch(`${appUrl}/api/sales-collections/upload`, {
@@ -52,24 +54,28 @@ class Tally {
   paid = 0;
   postDated = 0;
   rows = 0;
+  docs = 0;
   by = { PAYMENT: 0, CREDIT_NOTE: 0, JOURNAL: 0, OTHER: 0 };
 
-  add(bundles: CollectionInvoiceBundle[]) {
+  add(bundles: CollectionInvoiceBundle[], docs: CollectionReconDocRecord[]) {
     for (const b of bundles) {
       this.invoices += 1;
       this.sales += b.docTotal;
       this.paid += b.paidToDate;
-      for (const st of b.settlements) {
-        this.rows += 1;
-        this.by[st.kind] += st.amount;
-        this.postDated += st.postDated;
-      }
+      this.rows += b.recons.length;
     }
+    const split = allocateRecons(bundles.flatMap((b) => b.recons), docs);
+    this.by.PAYMENT += split.PAYMENT;
+    this.by.CREDIT_NOTE += split.CREDIT_NOTE;
+    this.by.JOURNAL += split.JOURNAL;
+    this.by.OTHER += split.OTHER;
+    this.postDated += split.postDated;
+    this.docs += docs.length;
   }
 
   toString() {
     const kes = (n: number) => Math.round(n).toLocaleString("en-KE");
-    return `${this.invoices} invoices, sales ${kes(this.sales)}, SAP paid ${kes(this.paid)}; matched: payments ${kes(this.by.PAYMENT)} (post-dated ${kes(this.postDated)}), credit notes ${kes(this.by.CREDIT_NOTE)}, journal entries ${kes(this.by.JOURNAL)}, other ${kes(this.by.OTHER)} (${this.rows} rows)`;
+    return `${this.invoices} invoices, sales ${kes(this.sales)}, SAP paid ${kes(this.paid)}; matched: payments ${kes(this.by.PAYMENT)} (post-dated ${kes(this.postDated)}), credit notes ${kes(this.by.CREDIT_NOTE)}, journal entries ${kes(this.by.JOURNAL)}, other ${kes(this.by.OTHER)} (${this.rows} reconciliation links, ${this.docs} settling documents)`;
   }
 }
 
@@ -98,9 +104,10 @@ async function main() {
 
   const read = async (selector: InvoiceSelector) => {
     const data = await withConnection(config, (pool) => fetchCollectionData(pool, selector));
-    return buildBundles(data.invoices, data.lines, data.settlements, principalOf);
+    return { bundles: buildBundles(data.invoices, data.lines, data.recons, principalOf), docs: data.reconDocs.map(toReconDoc) };
   };
-  const upload = async (bundles: CollectionInvoiceBundle[], syncToken: string) => {
+  const upload = async (bundles: CollectionInvoiceBundle[], docs: CollectionReconDocRecord[], syncToken: string) => {
+    for (let i = 0; i < docs.length; i += DOCS_PER_POST) await post(appUrl, apiKey, { mode: "docs", docs: docs.slice(i, i + DOCS_PER_POST) });
     for (let i = 0; i < bundles.length; i += CHUNK_SIZE) await post(appUrl, apiKey, { mode: "chunk", syncToken, invoices: bundles.slice(i, i + CHUNK_SIZE) });
   };
 
@@ -110,9 +117,9 @@ async function main() {
     const tally = new Tally();
     const syncToken = randomUUID().slice(0, 18);
     for (const window of readWindows(start, end, WINDOW_DAYS)) {
-      const bundles = await read(window);
-      tally.add(bundles);
-      if (!dryRun && bundles.length > 0) await upload(bundles, syncToken);
+      const { bundles, docs } = await read(window);
+      tally.add(bundles, docs);
+      if (!dryRun && bundles.length > 0) await upload(bundles, docs, syncToken);
     }
     // A month with nothing in it is far more likely a bad read than a month without sales: never clear stored invoices for it.
     if (tally.invoices === 0) {
@@ -142,15 +149,15 @@ async function main() {
   const recent = new Tally();
   for (let i = 0; i < changed.length; i += DOC_ENTRY_BATCH) {
     const batch = changed.slice(i, i + DOC_ENTRY_BATCH);
-    const bundles = await read({ docEntries: batch });
+    const { bundles, docs } = await read({ docEntries: batch });
     const found = new Set(bundles.map((b) => b.docEntry));
     const gone = batch.filter((id) => !found.has(id));
-    recent.add(bundles);
+    recent.add(bundles, docs);
     if (dryRun) {
       removed += gone.length;
       continue;
     }
-    if (bundles.length > 0) await upload(bundles, `recent-${randomUUID().slice(0, 11)}`);
+    if (bundles.length > 0) await upload(bundles, docs, `recent-${randomUUID().slice(0, 11)}`);
     if (gone.length > 0) removed += Number((await post(appUrl, apiKey, { mode: "remove", docEntries: gone })).removed ?? 0);
     refreshed += bundles.length;
   }

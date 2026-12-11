@@ -2870,6 +2870,9 @@ model SalesCollectionPayment {
   @@index([docEntry])
 }
 
+// SUPERSEDED (Dec 2026) by SalesCollectionRecon + SalesCollectionReconDoc: one row per invoice AND settling document multiplied out
+// a large manual reconciliation (hundreds of invoices against hundreds of payments) and ran the sync out of memory. No longer
+// written (an invoice's rows here are cleared when it is re-synced); kept so the push stays additive.
 // What settled an invoice, from SAP's reconciliations (OITR/ITR1): one row per reconciliation and per document on its other side, the
 // invoice's reconciled amount shared across those documents by their reconciled amounts. A cancelled reconciliation (ReconType 7)
 // comes back negative and nets out the one it cancels. kind: PAYMENT (incoming payment, applied directly or taken on account and
@@ -2894,6 +2897,40 @@ model SalesCollectionSettlement {
 
   @@id([docEntry, reconNum, otherTransId])
   @@index([docEntry])
+}
+
+// Each SAP reconciliation (OITR/ITR1) that settled part of an invoice: the invoice's reconciled amount in it (negative for a
+// cancellation, ReconType 7) and the day SAP made it. What was on the other side is in SalesCollectionReconDoc, stored once per
+// reconciliation; the report shares `amount` across those documents by their weights when it reads.
+model SalesCollectionRecon {
+  docEntry     Int
+  reconNum     Int
+  reconType    Int
+  reconciledOn DateTime @db.Date
+  amount       Float
+
+  @@id([docEntry, reconNum])
+  @@index([reconNum])
+}
+
+// A document on the other side of a reconciliation (not an invoice): kind PAYMENT (incoming payment, applied directly or taken on
+// account and matched later), CREDIT_NOTE, JOURNAL or OTHER, with its weight (its absolute reconciled amount). For a payment,
+// documentDate is the day it was received (ORCT.CreateDate), paymentDate its own date, postDatedShare the fraction of it paid by
+// cheques dated after the day received and chequeDueOn the latest such cheque's date.
+model SalesCollectionReconDoc {
+  reconNum       Int
+  otherTransId   Int
+  kind           String
+  weight         Float
+  reference      String
+  documentDate   DateTime? @db.Date
+  paymentDate    DateTime? @db.Date
+  postDatedShare Float
+  chequeDueOn    DateTime? @db.Date
+  means          String
+  memo           String
+
+  @@id([reconNum, otherTransId])
 }
 
 // The invoice months the Sales Collection tables hold in full.

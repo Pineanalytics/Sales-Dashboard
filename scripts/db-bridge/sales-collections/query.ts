@@ -30,19 +30,22 @@ export interface SapCollectionLine {
   gross: number;
 }
 
-export interface SapCollectionSettlement {
+/** An invoice's amount in one reconciliation (negative for a cancellation, ReconType 7). */
+export interface SapCollectionRecon {
   docEntry: number;
   reconNum: number;
   reconType: number;
   reconciledOn: string;
-  /** The invoice's reconciled amount in this reconciliation (negative for a cancellation). */
-  invoiceAmount: number;
-  /** The document on the other side: 0 when the reconciliation has only invoices there. */
+  amount: number;
+}
+
+/** A document on the other side of a reconciliation (never an invoice), once per reconciliation. */
+export interface SapCollectionReconDoc {
+  reconNum: number;
   otherTransId: number;
   otherType: string;
-  /** Its weight in the reconciliation (absolute reconciled amount) and the total of all weights. */
+  /** Its absolute reconciled amount: the reconciliation's invoice amounts are shared across its documents by this. */
   weight: number;
-  totalWeight: number;
   reference: string;
   documentDate: string | null;
   memo: string;
@@ -86,8 +89,8 @@ function request(pool: sql.ConnectionPool, selector: InvoiceSelector): sql.Reque
   return req;
 }
 
-export async function fetchCollectionData(pool: sql.ConnectionPool, selector: InvoiceSelector): Promise<{ invoices: SapCollectionInvoice[]; lines: SapCollectionLine[]; settlements: SapCollectionSettlement[] }> {
-  const [invoiceResult, lineResult, settlementResult] = await Promise.all([
+export async function fetchCollectionData(pool: sql.ConnectionPool, selector: InvoiceSelector): Promise<{ invoices: SapCollectionInvoice[]; lines: SapCollectionLine[]; recons: SapCollectionRecon[]; reconDocs: SapCollectionReconDoc[] }> {
+  const [invoiceResult, lineResult, reconResult, docResult] = await Promise.all([
     request(pool, selector).query(`
       SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
       SELECT T0.DocEntry, T0.DocNum, T0.TaxDate, T0.DocDueDate, T0.CardCode, T0.CardName, T0.DocTotal, T0.PaidToDate, T0.DocStatus, S.SlpName
@@ -105,31 +108,30 @@ export async function fetchCollectionData(pool: sql.ConnectionPool, selector: In
     `),
     request(pool, selector).query(`
       SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+      WITH inv AS (SELECT T0.DocEntry, T0.TransId FROM OINV T0 WHERE ${where(selector, "T0")})
+      SELECT inv.DocEntry, I.ReconNum, R.ReconType, R.CreateDate AS ReconciledOn, SUM(I.ReconSum) AS Amount
+      FROM ITR1 I
+      INNER JOIN inv ON inv.TransId = I.TransId
+      INNER JOIN OITR R ON R.ReconNum = I.ReconNum
+      GROUP BY inv.DocEntry, I.ReconNum, R.ReconType, R.CreateDate
+    `),
+    request(pool, selector).query(`
+      SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
       WITH inv AS (SELECT T0.DocEntry, T0.TransId FROM OINV T0 WHERE ${where(selector, "T0")}),
-      ir AS (
-        SELECT inv.DocEntry, I.ReconNum, SUM(I.ReconSum) AS InvoiceAmount
-        FROM ITR1 I INNER JOIN inv ON inv.TransId = I.TransId
-        GROUP BY inv.DocEntry, I.ReconNum
-      ),
+      rn AS (SELECT DISTINCT I.ReconNum FROM ITR1 I INNER JOIN inv ON inv.TransId = I.TransId),
       other AS (
         SELECT C.ReconNum, C.TransId, J.TransType, SUM(ABS(C.ReconSum)) AS Weight
-        FROM (SELECT DISTINCT ReconNum FROM ir) rn
+        FROM rn
         INNER JOIN ITR1 C ON C.ReconNum = rn.ReconNum
         INNER JOIN OJDT J ON J.TransId = C.TransId
         WHERE J.TransType <> '13'
         GROUP BY C.ReconNum, C.TransId, J.TransType
-      ),
-      weights AS (SELECT ReconNum, SUM(Weight) AS TotalWeight FROM other GROUP BY ReconNum)
-      SELECT ir.DocEntry, ir.ReconNum, R.ReconType, R.CreateDate AS ReconciledOn, ir.InvoiceAmount,
-             o.TransId AS OtherTransId, o.TransType AS OtherType, o.Weight, w.TotalWeight,
-             J.BaseRef, J.RefDate, J.Memo,
+      )
+      SELECT o.ReconNum, o.TransId AS OtherTransId, o.TransType AS OtherType, o.Weight, J.BaseRef, J.RefDate, J.Memo,
              P.DocNum AS PaymentNo, P.CreateDate AS ReceivedOn, P.DocDate AS PaymentDate, P.DocTotal AS PaymentTotal,
              P.CashSum, P.TrsfrSum, P.CheckSum, P.CreditSum, PD.PostDated, PD.ChequeDue
-      FROM ir
-      INNER JOIN OITR R ON R.ReconNum = ir.ReconNum
-      LEFT JOIN other o ON o.ReconNum = ir.ReconNum
-      LEFT JOIN weights w ON w.ReconNum = ir.ReconNum
-      LEFT JOIN OJDT J ON J.TransId = o.TransId
+      FROM other o
+      INNER JOIN OJDT J ON J.TransId = o.TransId
       LEFT JOIN ORCT P ON o.TransType = '24' AND P.TransId = o.TransId
       OUTER APPLY (
         SELECT SUM(C1.CheckSum) AS PostDated, MAX(C1.DueDate) AS ChequeDue
@@ -159,18 +161,20 @@ export async function fetchCollectionData(pool: sql.ConnectionPool, selector: In
       whsCode: text(r.WhsCode) || null,
       gross: num(r.Gross),
     })),
-    settlements: settlementResult.recordset.map((r) => {
+    recons: reconResult.recordset.map((r) => ({
+      docEntry: Number(r.DocEntry),
+      reconNum: Number(r.ReconNum),
+      reconType: Number(r.ReconType),
+      reconciledOn: ymd(r.ReconciledOn)!,
+      amount: num(r.Amount),
+    })),
+    reconDocs: docResult.recordset.map((r) => {
       const isPayment = r.PaymentNo !== null && r.PaymentNo !== undefined;
       return {
-        docEntry: Number(r.DocEntry),
         reconNum: Number(r.ReconNum),
-        reconType: Number(r.ReconType),
-        reconciledOn: ymd(r.ReconciledOn)!,
-        invoiceAmount: num(r.InvoiceAmount),
-        otherTransId: r.OtherTransId === null || r.OtherTransId === undefined ? 0 : Number(r.OtherTransId),
+        otherTransId: Number(r.OtherTransId),
         otherType: text(r.OtherType),
         weight: num(r.Weight),
-        totalWeight: num(r.TotalWeight),
         reference: isPayment ? text(r.PaymentNo) : text(r.BaseRef),
         documentDate: isPayment ? ymd(r.ReceivedOn) : ymd(r.RefDate),
         memo: text(r.Memo).slice(0, 200),
