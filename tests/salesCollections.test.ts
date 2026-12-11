@@ -10,6 +10,7 @@ import {
   paymentMeans,
   pctOfSales,
   postDatedPart,
+  readWindows,
   settlementKind,
   toSettlement,
   totalRow,
@@ -131,5 +132,17 @@ describe("figures", () => {
     expect(invoiceStatus(100, 0, 100)).toBe("Covered by post-dated cheque");
     expect(invoiceStatus(100, 100, 0)).toBe("Not collected");
     expect(invoiceStatus(100, 40, 0)).toBe("Part collected");
+  });
+});
+
+describe("readWindows", () => {
+  const d = (day: string) => new Date(`${day}T00:00:00.000Z`);
+  const iso = (w: { start: Date; end: Date }[]) => w.map((x) => `${x.start.toISOString().slice(0, 10)}..${x.end.toISOString().slice(0, 10)}`);
+  it("covers every day of a month once, a week at a time", () => {
+    expect(iso(readWindows(d("2026-01-01"), d("2026-01-31"), 7))).toEqual(["2026-01-01..2026-01-07", "2026-01-08..2026-01-14", "2026-01-15..2026-01-21", "2026-01-22..2026-01-28", "2026-01-29..2026-01-31"]);
+  });
+  it("handles a part month and a single day", () => {
+    expect(iso(readWindows(d("2026-12-01"), d("2026-12-11"), 7))).toEqual(["2026-12-01..2026-12-07", "2026-12-08..2026-12-11"]);
+    expect(iso(readWindows(d("2026-12-01"), d("2026-12-01"), 7))).toEqual(["2026-12-01..2026-12-01"]);
   });
 });

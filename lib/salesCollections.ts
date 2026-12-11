@@ -171,6 +171,16 @@ export function buildBundles(
   });
 }
 
+/** Splits [start, end] (whole days, UTC) into consecutive windows of at most `days` days, for reading SAP a little at a time. */
+export function readWindows(start: Date, end: Date, days: number): { start: Date; end: Date }[] {
+  const windows: { start: Date; end: Date }[] = [];
+  const step = Math.max(1, Math.floor(days)) * 86_400_000;
+  for (let from = start.getTime(); from <= end.getTime(); from += step) {
+    windows.push({ start: new Date(from), end: new Date(Math.min(from + step - 86_400_000, end.getTime())) });
+  }
+  return windows;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------
 // Filters: as Global Ageing's - principals, an invoice month or date range, and the date the position is taken at.
 
