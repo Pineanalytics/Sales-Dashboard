@@ -31,7 +31,8 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
   const [principals, setPrincipals] = useState<string[]>([]);
   const byPrincipal = feed.principalFilter !== false;
   const labelOf = (key: string) => principalOptions.find((option) => option.key === key)?.label ?? key;
-  const [created, setCreated] = useState<{ key: string; script: string; feedLabel: string } | null>(null);
+  const [created, setCreated] = useState<{ key: string; script: string; feedLabel: string; scripts: { label: string; script: string }[] } | null>(null);
+  const [copiedPart, setCopiedPart] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -41,7 +42,7 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
       setError(null);
       setCopied(false);
       const result = await createFeedKeyAction({ name, feed: feedId, period, principals: byPrincipal ? principals : [] });
-      if (result.ok) setCreated({ key: result.key, script: result.script, feedLabel: result.feedLabel });
+      if (result.ok) setCreated({ key: result.key, script: result.script, feedLabel: result.feedLabel, scripts: result.scripts });
       else setError(result.error);
     });
 
@@ -180,12 +181,33 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
                   onClick={() => { void navigator.clipboard.writeText(created.script).then(() => setCopied(true)); }}
                   className="rounded-full bg-primary-blue px-4 py-2 text-xs font-semibold text-white hover:bg-secondary-blue"
                 >
-                  {copied ? "Copied" : "Copy script"}
+                  {copied ? "Copied" : created.scripts.length > 1 ? "Copy all scripts" : "Copy script"}
                 </button>
                 <button type="button" onClick={download} className="rounded-full border border-secondary-blue/30 px-4 py-2 text-xs font-semibold text-primary-blue hover:bg-accent-blue-soft">
                   Download script (.pq)
                 </button>
               </div>
+              {created.scripts.length > 1 ? (
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs text-muted-strong">
+                    One key, {created.scripts.length} tables: paste each script into its own Blank Query, named as shown, and load each to its own sheet.
+                  </p>
+                  {created.scripts.map((part, index) => (
+                    <div key={part.label} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2">
+                      <span className="text-sm font-semibold text-brand-navy">
+                        {index + 1}. {part.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { void navigator.clipboard.writeText(part.script).then(() => setCopiedPart(part.label)); }}
+                        className="rounded-full bg-primary-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-secondary-blue"
+                      >
+                        {copiedPart === part.label ? "Copied" : "Copy script"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <textarea readOnly value={created.script} aria-label="Power Query script" className="h-72 w-full rounded-xl border border-border bg-background-elevated p-3 font-mono text-[11px] leading-relaxed text-foreground" />
             </>
           ) : (

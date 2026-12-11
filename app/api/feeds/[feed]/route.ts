@@ -16,6 +16,8 @@ import {
   PRINCIPAL_OUTLETS_FEED,
   PRINCIPAL_SKU_COLUMNS,
   PRINCIPAL_SKUS_FEED,
+  PRINCIPAL_SUMMARY_COLUMNS,
+  PRINCIPAL_SUMMARY_FEED,
   REP_CALL_COLUMNS,
   REP_CALLS_FEED,
   REP_DAY_COLUMNS,
@@ -37,8 +39,8 @@ import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type Uni
 import { callBuilders, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
 import { DAILY_BUILDERS, debtBuilders, OUTLET_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
-import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutlets, loadPrincipalSkus } from "@/lib/principalPerformance/load";
-import { withTotal } from "@/lib/principalPerformance/build";
+import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutlets, loadPrincipalSkus, loadPrincipalSummary } from "@/lib/principalPerformance/load";
+import { summaryBuilders, withTotal } from "@/lib/principalPerformance/build";
 
 function csvResponse(csv: string, period: string, generatedAt: string, rows: number, principals: Set<string> | null = null): NextResponse {
   return new NextResponse(csv, {
@@ -125,6 +127,9 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
   const { feed: feedId } = await context.params;
   const feed = dataFeedById(feedId);
   if (!feed) return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
+  if (feed.bundle) {
+    return NextResponse.json({ error: `A pack is read one table at a time: /api/feeds/${feed.bundle.join(", /api/feeds/")}.` }, { status: 400 });
+  }
 
   const params = req.nextUrl.searchParams;
   const key = req.headers.get("x-feed-key") ?? params.get("key");
@@ -230,6 +235,12 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const data = await loadPrincipalSkus(period);
       const rows = keep(data.rows, (r) => [r.principal]);
       return csvResponse(toCsv(rows, columns, skuBuilders(data.period)), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_SUMMARY_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_SUMMARY_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalSummary(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      return csvResponse(toCsv(rows, columns, summaryBuilders(data.period, data.debtAsOf)), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
     }
     if (feed.id === PRINCIPAL_DEBT_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DEBT_COLUMNS, feed.defaultColumns);

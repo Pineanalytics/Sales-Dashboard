@@ -16,7 +16,9 @@ async function requireAdmin() {
   return session.user;
 }
 
-export type CreateFeedKeyResult = { ok: true; key: string; script: string; feedLabel: string } | { ok: false; error: string };
+export type CreateFeedKeyResult =
+  | { ok: true; key: string; script: string; feedLabel: string; scripts: { label: string; script: string }[] }
+  | { ok: false; error: string };
 
 /** Creates a feed key and returns it once, with the Power Query script that uses it. Only the key's hash is kept. `principals` (brand
  *  keys) limits the key to those principal brands for good; empty = every principal. */
@@ -35,7 +37,17 @@ export async function createFeedKeyAction(input: { name: string; feed: string; p
     data: { name, feed: feed.id, keyHash: hashFeedKey(key), keyPrefix: feedKeyPrefix(key), createdBy: user.email ?? "admin", principals: chosen.map((option) => option.key) },
   });
   revalidatePath(PAGE);
-  return { ok: true, key, feedLabel: feed.label, script: powerQueryScript({ baseUrl: feedBaseUrl(), feed, key, period, principals: chosen.map((option) => option.label) }) };
+  const principalLabels = chosen.map((option) => option.label);
+  // A pack gives one script per table, all with the same key; each table without a period ignores it.
+  const parts = (feed.bundle ?? [feed.id])
+    .map((id) => dataFeedById(id))
+    .filter((part): part is NonNullable<typeof part> => part !== null)
+    .map((part) => ({
+      label: part.label,
+      script: powerQueryScript({ baseUrl: feedBaseUrl(), feed: part, key, period: part.periods.some((p) => p.value === period) ? period : part.defaultPeriod, principals: principalLabels }),
+    }));
+  const script = parts.length === 1 ? parts[0].script : parts.map((part) => `// ===== Query: ${part.label} =====\n${part.script}`).join("\n\n");
+  return { ok: true, key, feedLabel: feed.label, script, scripts: parts };
 }
 
 /** Stops a key at once: every workbook using it fails its next refresh. */

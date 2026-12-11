@@ -2,6 +2,7 @@
 // only as its SHA-256 hash (DataFeedKey). Server only.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { feedsForKey } from "@/lib/dataFeedScript";
 
 const KEY_PREFIX = "pfk_";
 
@@ -23,7 +24,8 @@ export async function verifyFeedKey(feed: string, key: string | null): Promise<{
   if (!key || !key.startsWith(KEY_PREFIX) || key.length > 200) return null;
   const hash = hashFeedKey(key);
   const row = await prisma.dataFeedKey.findUnique({ where: { keyHash: hash } });
-  if (!row || row.revokedAt || row.feed !== feed) return null;
+  // A pack's key works on each of its feeds.
+  if (!row || row.revokedAt || !feedsForKey(row.feed).includes(feed)) return null;
   if (!timingSafeEqual(Buffer.from(row.keyHash, "hex"), Buffer.from(hash, "hex"))) return null;
   // Record use at most every five minutes, so a busy refresh schedule does not write on every request.
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 5 * 60_000) {

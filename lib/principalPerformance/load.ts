@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db";
 import { getGlobalAgeingReport, NO_FILTERS } from "@/lib/globalAgeing";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import {
+  buildSummary,
   nairobiToday,
   previousEnd,
   rankSkus,
@@ -21,6 +22,7 @@ import {
   type PrincipalPeriod,
   type RankedSku,
   type SkuRow,
+  type SummaryRow,
 } from "./build";
 
 const CACHE_MS = 10 * 60_000;
@@ -243,4 +245,18 @@ export async function loadPrincipalDebt() {
   };
   debtCache = { at: Date.now(), data };
   return data;
+}
+
+/** One row per principal for the period, from the four feeds' own (cached) figures: nothing is read twice. */
+export async function loadPrincipalSummary(periodValue: string | null): Promise<FeedResult<SummaryRow> & { debtAsOf: string | null }> {
+  const daily = await loadPrincipalDaily(periodValue);
+  const outlets = await loadPrincipalOutlets(periodValue);
+  const skus = await loadPrincipalSkus(periodValue);
+  const debt = await loadPrincipalDebt();
+  return {
+    period: daily.period,
+    rows: buildSummary(daily.rows, outlets.rows, skus.rows, debt?.rows ?? []),
+    note: [daily.note, skus.note].filter(Boolean)[0] ?? "",
+    debtAsOf: debt?.asOf ?? null,
+  };
 }

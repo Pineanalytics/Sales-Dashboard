@@ -83,3 +83,46 @@ describe("principal feed columns", () => {
     expect(script).toContain('Period = "month"');
   });
 });
+
+import { buildSummary, summaryBuilders, type DailyRow, type OutletRow, type RankedSku, type DebtRow } from "@/lib/principalPerformance/build";
+import { DATA_FEEDS, PRINCIPAL_PACK, PRINCIPAL_SUMMARY_COLUMNS, feedsForKey } from "@/lib/dataFeedScript";
+
+describe("principal summary", () => {
+  const day = (date: string, principal: string, sales: number, invoiced: number, collected: number): DailyRow => ({
+    date, principal, sales, cogs: sales * 0.8, grossProfit: sales * 0.2, invoiced, creditNotes: 0, collected, invoices: 1, outlets: 1, skus: 1, purchasedQty: 10, purchasedValue: 100,
+  });
+  const outlet = (date: string, principal: string, outletKey: string, invoices = 1): OutletRow => ({
+    date, principal, outletKey, outlet: outletKey, accountCode: "C", account: "A", salesEmployee: "Ann", invoices, sales: 1, grossProfit: 0, skus: 1, qty: 1,
+  });
+  const sku = (principal: string, itemCode: string, sales: number, status: "Good" | "Average" | "Bad", rank: number | null, onHandQty = 0): RankedSku => ({
+    principal, itemCode, itemName: itemCode, itemGroup: null, soldQty: 5, cases: null, sales, grossProfit: 1, outlets: 1, invoices: 1, daysSold: 1, lastSold: null, previousSales: 0,
+    purchasedQty: 0, purchasedValue: 0, onHandQty, onHandValue: onHandQty * 10, daysCover: null, stockAction: null, rank, sharePct: null, cumulativePct: null, abcClass: null, growthPct: null, status, reason: "",
+  });
+  const debt = (principal: string, totalDebts: number, over12 = 0): DebtRow => ({ principal, totalDebts, balanceDue: totalDebts, pdqCheques: 0, future: 0, currentMonth: totalDebts - over12, monthsAgo: new Array(12).fill(0), over12 });
+
+  it("puts the five parts side by side per principal, counting each outlet once over the period", () => {
+    const rows = buildSummary(
+      [day("2026-12-01", "Mars-Nairobi", 300, 348, 200), day("2026-12-02", "Mars-Nairobi", 100, 116, 116), day("2026-12-02", "Mars-Mombasa", 100, 116, 0)],
+      [outlet("2026-12-01", "Mars-Nairobi", "DUKA A"), outlet("2026-12-02", "Mars-Nairobi", "DUKA A"), outlet("2026-12-02", "Mars-Nairobi", "DUKA B"), outlet("2026-12-03", "Mars-Nairobi", "DUKA C", 0)],
+      [sku("Mars-Nairobi", "SNK", 300, "Good", 1), sku("Mars-Nairobi", "BNT", 100, "Average", 2), sku("Mars-Nairobi", "TWX", 0, "Bad", null, 24)],
+      [debt("MARS", 1000, 200), debt("Unclassified", 50), debt("Total", 1050)]
+    );
+    const nbo = rows.find((r) => r.principal === "Mars-Nairobi")!;
+    expect(nbo).toMatchObject({ sales: 400, invoiced: 464, collected: 316, outlets: 2, skusSold: 2, goodSkus: 1, averageSkus: 1, badSkus: 1, stuckSkus: 1, topSku: "SNK SNK", onHandValue: 240, soldQty: 15 });
+    // MARS's debt shared 80/20 by sales between its two principals; the total still adds up.
+    expect(nbo.totalDebts).toBeCloseTo(800);
+    expect(nbo.debtOver3Months).toBeCloseTo(160);
+    expect(rows.find((r) => r.principal === "Mars-Mombasa")!.totalDebts).toBeCloseTo(200);
+    expect(rows.find((r) => r.principal === "Unclassified")).toMatchObject({ totalDebts: 50, sales: 0, debtBasis: "Brand debt, no sales in the period" });
+    expect(rows.reduce((s, r) => s + r.totalDebts, 0)).toBeCloseTo(1050);
+    const builders = summaryBuilders(resolvePrincipalPeriod("month", now), "2026-12-11");
+    expect(PRINCIPAL_SUMMARY_COLUMNS.filter((c) => !(c in builders))).toEqual([]);
+    expect(["Collection %", "Sales Per Outlet", "Debt Basis"].map((c) => builders[c](nbo))).toEqual([68.1, 200, "Brand debt shared by sales (80%)"]);
+  });
+
+  it("makes one pack key work on its five tables and nothing else", () => {
+    expect(feedsForKey(PRINCIPAL_PACK.id)).toEqual(["principal-summary", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"]);
+    expect(PRINCIPAL_PACK.bundle!.every((id) => DATA_FEEDS.some((feed) => feed.id === id && !feed.bundle))).toBe(true);
+    expect(feedsForKey("principal-daily")).toEqual(["principal-daily"]);
+  });
+});

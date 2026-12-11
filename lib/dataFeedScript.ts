@@ -17,6 +17,9 @@ export interface DataFeedDefinition {
   timeColumns?: string[];
   /** The feed's default period; "" for a feed with no period (a master-data snapshot). */
   defaultPeriod: string;
+  /** A pack: one key for several feeds (these ids). A pack is not fetched itself; its key works on each of its feeds, and creating it
+   *  gives one script per feed. */
+  bundle?: string[];
   /** False for a feed of a single principal (EABL, Unilever): its script has no Principals step. Every other feed can be limited to some
    *  principal brands, by the key and by the script (lib/feedPrincipals.ts). */
   principalFilter?: boolean;
@@ -597,6 +600,52 @@ export const PRINCIPAL_DEBT_FEED: DataFeedDefinition = {
   noPeriodNote: "No period: always the debt as at the last receivables sync (every 30 minutes).",
 };
 
+export const PRINCIPAL_SUMMARY_COLUMNS = [
+  "Principal", "Principal Brand", "Period Start", "Period End", "Sales", "Gross Profit", "GP %",
+  "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices",
+  "Total Debts", "Balance Due", "Debt Over 3 Months", "Debt Over 3 Months %", "Debt Basis", "Debt As Of",
+  "Invoices", "Outlets Sold To", "Sales Per Outlet", "SKUs Sold", "Good SKUs", "Average SKUs", "Bad SKUs", "SKUs With Stock Not Selling", "Top SKU", "Top SKU Sales",
+  "Purchased Qty (Pieces)", "Purchased Value", "Sold Qty (Pieces)", "Sell-through %", "On Hand Value",
+];
+
+export const PRINCIPAL_SUMMARY_FEED: DataFeedDefinition = {
+  id: "principal-summary",
+  label: "Principal Performance Summary",
+  description:
+    "One row per principal for the period, all five parts side by side: sales, gross profit and GP %; invoiced, collected on those invoices, collection % and still owed; debt from the Financials Global Ageing (the brand's debt, shared across its principals by sales, as of the last receivables sync), with the part over 3 months old; invoices and outlets sold to (each outlet counted once over the period); SKUs sold and how many are Good, Average and Bad, those with stock not selling, and the top SKU; purchased vs sold pieces, sell-through and stock on hand value. Built from the same figures as the four detail feeds.",
+  defaultColumns: PRINCIPAL_SUMMARY_COLUMNS,
+  defaultRenames: {},
+  numberColumns: [
+    "Sales", "Gross Profit", "GP %", "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices",
+    "Total Debts", "Balance Due", "Debt Over 3 Months", "Debt Over 3 Months %", "Invoices", "Outlets Sold To", "Sales Per Outlet", "SKUs Sold", "Good SKUs",
+    "Average SKUs", "Bad SKUs", "SKUs With Stock Not Selling", "Top SKU Sales", "Purchased Qty (Pieces)", "Purchased Value", "Sold Qty (Pieces)", "Sell-through %", "On Hand Value",
+  ],
+  dateColumns: ["Period Start", "Period End", "Debt As Of"],
+  defaultPeriod: "month",
+  periods: PRINCIPAL_PERIODS,
+  servedColumns: PRINCIPAL_SUMMARY_COLUMNS,
+};
+
+/** One key for the whole principal performance report: the summary and the four detail tables. */
+export const PRINCIPAL_PACK: DataFeedDefinition = {
+  id: "principal-pack",
+  label: "Principal Performance (one key: summary + 4 detail tables)",
+  description:
+    "One key for the whole principal performance report. Creating it gives five scripts, one per sheet: Principal Performance Summary (one row per principal), Principal Daily Performance, Principal Outlet Sales, Principal SKU Performance & Stock and Principal Debt. Paste each into its own query; revoking the key stops all five.",
+  defaultColumns: [],
+  defaultRenames: {},
+  numberColumns: [],
+  defaultPeriod: "month",
+  periods: PRINCIPAL_PERIODS,
+  bundle: ["principal-summary", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"],
+};
+
+/** The feeds a key made for `keyFeed` may read: the feed itself, or every feed of a pack. */
+export function feedsForKey(keyFeed: string): string[] {
+  const feed = DATA_FEEDS.find((item) => item.id === keyFeed);
+  return feed?.bundle ?? [keyFeed];
+}
+
 export const DATA_FEEDS: DataFeedDefinition[] = [
   OUTLET_MASTER_FEED,
   PRODUCT_MASTER_FEED,
@@ -605,6 +654,8 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,
+  PRINCIPAL_PACK,
+  PRINCIPAL_SUMMARY_FEED,
   PRINCIPAL_DAILY_FEED,
   PRINCIPAL_OUTLETS_FEED,
   PRINCIPAL_SKUS_FEED,

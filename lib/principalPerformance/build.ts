@@ -343,3 +343,148 @@ export function withTotal(rows: DebtRow[]): DebtRow[] {
   }
   return [...rows, total];
 }
+
+// ---- One row per principal: the five parts side by side ----
+
+export interface SummaryRow {
+  principal: string;
+  sales: number;
+  grossProfit: number;
+  invoiced: number;
+  creditNotes: number;
+  collected: number;
+  invoices: number;
+  outlets: number;
+  purchasedQty: number;
+  purchasedValue: number;
+  soldQty: number;
+  skusSold: number;
+  goodSkus: number;
+  averageSkus: number;
+  badSkus: number;
+  stuckSkus: number;
+  topSku: string | null;
+  topSkuSales: number | null;
+  onHandValue: number;
+  totalDebts: number;
+  balanceDue: number;
+  debtOver3Months: number;
+  /** How the debt row was found: the brand's own Global Ageing row ("Brand debt"), shared across its principals by sales, or none. */
+  debtBasis: string;
+}
+
+/** Puts the four feeds together per principal. Distinct outlets are counted over the whole period (an outlet buying on several days
+ *  counts once). Debt comes from the Global Ageing report by SAP customer Property, which is a brand ("MARS"), so a brand's debt is
+ *  shared across its principals by their sales in the period (equally when none sold); brands with debt and no sales keep their own
+ *  row, so the debt adds up to the report's. */
+export function buildSummary(daily: DailyRow[], outlets: OutletRow[], skus: RankedSku[], debt: DebtRow[]): SummaryRow[] {
+  const rows = new Map<string, SummaryRow>();
+  const row = (principal: string) => {
+    let r = rows.get(principal);
+    if (!r) {
+      r = {
+        principal, sales: 0, grossProfit: 0, invoiced: 0, creditNotes: 0, collected: 0, invoices: 0, outlets: 0, purchasedQty: 0, purchasedValue: 0, soldQty: 0,
+        skusSold: 0, goodSkus: 0, averageSkus: 0, badSkus: 0, stuckSkus: 0, topSku: null, topSkuSales: null, onHandValue: 0, totalDebts: 0, balanceDue: 0, debtOver3Months: 0, debtBasis: "No debt",
+      };
+      rows.set(principal, r);
+    }
+    return r;
+  };
+  for (const d of daily) {
+    const r = row(d.principal);
+    r.sales += d.sales;
+    r.grossProfit += d.grossProfit;
+    r.invoiced += d.invoiced;
+    r.creditNotes += d.creditNotes;
+    r.collected += d.collected;
+    r.invoices += d.invoices;
+    r.purchasedQty += d.purchasedQty;
+    r.purchasedValue += d.purchasedValue;
+  }
+  const outletSets = new Map<string, Set<string>>();
+  for (const o of outlets) {
+    if (o.invoices <= 0) continue;
+    const set = outletSets.get(o.principal) ?? new Set<string>();
+    set.add(o.outletKey);
+    outletSets.set(o.principal, set);
+  }
+  for (const [principal, set] of outletSets) row(principal).outlets = set.size;
+  for (const s of skus) {
+    const r = row(s.principal);
+    r.soldQty += s.soldQty;
+    r.onHandValue += s.onHandValue ?? 0;
+    if (s.sales > 0) r.skusSold += 1;
+    if (s.status === "Good") r.goodSkus += 1;
+    else if (s.status === "Bad") r.badSkus += 1;
+    else r.averageSkus += 1;
+    if (s.sales <= 0 && (s.onHandQty ?? 0) > 0) r.stuckSkus += 1;
+    if (s.rank === 1) {
+      r.topSku = `${s.itemCode} ${s.itemName}`.trim();
+      r.topSkuSales = s.sales;
+    }
+  }
+
+  // Debt: per brand, shared across the brand's principals by sales.
+  const principalsByBrand = new Map<string, SummaryRow[]>();
+  for (const r of rows.values()) {
+    const list = principalsByBrand.get(brandKey(r.principal)) ?? [];
+    list.push(r);
+    principalsByBrand.set(brandKey(r.principal), list);
+  }
+  for (const d of debt) {
+    if (d.principal === "Total") continue;
+    const over3 = d.monthsAgo.slice(3).reduce((s, v) => s + v, 0) + d.over12;
+    const targets = principalsByBrand.get(brandKey(d.principal));
+    if (!targets || targets.length === 0) {
+      Object.assign(row(d.principal), { totalDebts: d.totalDebts, balanceDue: d.balanceDue, debtOver3Months: over3, debtBasis: "Brand debt, no sales in the period" });
+      continue;
+    }
+    const brandSales = targets.reduce((s, r) => s + Math.max(0, r.sales), 0);
+    for (const r of targets) {
+      const share = brandSales > 0 ? Math.max(0, r.sales) / brandSales : 1 / targets.length;
+      r.totalDebts += d.totalDebts * share;
+      r.balanceDue += d.balanceDue * share;
+      r.debtOver3Months += over3 * share;
+      r.debtBasis = targets.length === 1 ? "Brand debt" : `Brand debt shared by sales (${Math.round(share * 100)}%)`;
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.sales - a.sales || a.principal.localeCompare(b.principal));
+}
+
+export function summaryBuilders(period: PrincipalPeriod, debtAsOf: string | null): Record<string, (r: SummaryRow) => Cell> {
+  return {
+    Principal: (r) => r.principal,
+    "Principal Brand": (r) => brandOf(r.principal),
+    "Period Start": () => iso(period.start),
+    "Period End": () => iso(new Date(period.end.getTime() - DAY_MS)),
+    Sales: (r) => round(r.sales),
+    "Gross Profit": (r) => round(r.grossProfit),
+    "GP %": (r) => pct(r.grossProfit, r.sales),
+    "Invoiced (Incl VAT)": (r) => round(r.invoiced),
+    "Credit Notes (Incl VAT)": (r) => round(r.creditNotes),
+    "Collected On These Invoices": (r) => round(r.collected),
+    "Collection %": (r) => pct(r.collected, r.invoiced),
+    "Still Owed On These Invoices": (r) => round(r.invoiced - r.collected),
+    "Total Debts": (r) => round(r.totalDebts),
+    "Balance Due": (r) => round(r.balanceDue),
+    "Debt Over 3 Months": (r) => round(r.debtOver3Months),
+    "Debt Over 3 Months %": (r) => pct(r.debtOver3Months, r.balanceDue),
+    "Debt Basis": (r) => r.debtBasis,
+    "Debt As Of": () => debtAsOf,
+    Invoices: (r) => r.invoices,
+    "Outlets Sold To": (r) => r.outlets,
+    "Sales Per Outlet": (r) => (r.outlets > 0 ? round(r.sales / r.outlets) : null),
+    "SKUs Sold": (r) => r.skusSold,
+    "Good SKUs": (r) => r.goodSkus,
+    "Average SKUs": (r) => r.averageSkus,
+    "Bad SKUs": (r) => r.badSkus,
+    "SKUs With Stock Not Selling": (r) => r.stuckSkus,
+    "Top SKU": (r) => r.topSku,
+    "Top SKU Sales": (r) => round(r.topSkuSales),
+    "Purchased Qty (Pieces)": (r) => round(r.purchasedQty),
+    "Purchased Value": (r) => round(r.purchasedValue),
+    "Sold Qty (Pieces)": (r) => round(r.soldQty),
+    "Sell-through %": (r) => pct(r.soldQty, r.purchasedQty),
+    "On Hand Value": (r) => round(r.onHandValue),
+  };
+}
