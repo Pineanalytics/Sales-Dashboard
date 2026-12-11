@@ -2818,6 +2818,66 @@ model SalesLineMonth {
   @@id([year, monthIndex])
 }
 
+// Sales Collection (Financials): one row per non-cancelled SAP A/R invoice (OINV), with what SAP says is paid on it today.
+// Written by scripts/db-bridge/sales-collections-sync.ts through /api/sales-collections/upload; read by lib/salesCollections.
+model SalesCollectionInvoice {
+  docEntry      Int       @id
+  docNum        String
+  docDate       DateTime  @db.Date // OINV.TaxDate, the date the other sales modules use
+  dueDate       DateTime? @db.Date
+  cardCode      String
+  cardName      String
+  salesEmployee String
+  docTotal      Float // incl. VAT
+  paidToDate    Float // payments + credit notes + other reconciliations, today
+  open          Boolean
+  syncToken     String
+  updatedAt     DateTime  @updatedAt
+
+  @@index([docDate])
+  @@index([cardCode])
+  @@index([syncToken])
+}
+
+// How an invoice splits across principals (product lines): the gross (incl. VAT) of its lines, principal resolved as SalesLine does.
+model SalesCollectionShare {
+  docEntry  Int
+  principal String
+  gross     Float
+
+  @@id([docEntry, principal])
+  @@index([principal])
+}
+
+// One incoming-payment application to an invoice (RCT2 on ORCT). postDated is the part of `applied` paid by cheques dated after the
+// day the payment was received; chequeDueOn is the latest such cheque's date. canceledOn is set when the payment is cancelled.
+model SalesCollectionPayment {
+  paymentEntry Int
+  lineId       Int
+  docEntry     Int // the invoice
+  paymentNo    String
+  receivedOn   DateTime  @db.Date // ORCT.CreateDate
+  paymentDate  DateTime  @db.Date // ORCT.DocDate (a post-dated cheque's own date)
+  applied      Float
+  postDated    Float
+  chequeDueOn  DateTime? @db.Date
+  canceledOn   DateTime? @db.Date
+  means        String // "Cash" | "Transfer" | "Cheque" | "Card" | "Mixed" | "Other"
+
+  @@id([paymentEntry, lineId])
+  @@index([docEntry])
+}
+
+// The invoice months the Sales Collection tables hold in full.
+model SalesCollectionMonth {
+  year         String
+  monthIndex   Int
+  invoiceCount Int
+  syncedAt     DateTime
+
+  @@id([year, monthIndex])
+}
+
 // Which SFA outlet a SAP invoice reference (NumAtCard) belongs to, looked up in the system that raised it: Pine orders and sales,
 // EABL DMS, Upfield DataEdge, or the Leverage reference that carries the outlet code. The outlet's channel, segment and territory
 // are read from OutletUniverse by (source, outletKey). Written by scripts/db-bridge/customer-outlets/sync.ts.

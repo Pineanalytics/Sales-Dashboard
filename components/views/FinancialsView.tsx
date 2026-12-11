@@ -20,6 +20,7 @@ import { SalesPerformanceTab } from "@/components/financials/SalesPerformanceTab
 import { TotalOutstandingTab } from "@/components/financials/TotalOutstandingTab";
 import { AgeingTrendTab } from "@/components/financials/AgeingTrendTab";
 import { GlobalAgeingTab } from "@/components/financials/GlobalAgeingTab";
+import { SalesCollectionTab } from "@/components/financials/SalesCollectionTab";
 import { TradingTermsTab } from "@/components/financials/TradingTermsTab";
 import { FinancePresentationView, type FinancePresentationProps } from "./FinancePresentationView";
 
@@ -32,6 +33,7 @@ export type FinancialsTab =
   | "total-outstanding"
   | "ageing-trend"
   | "global-ageing"
+  | "sales-collection"
   | "trading-terms"
   | "finance-presentation";
 
@@ -65,6 +67,7 @@ const TABS: { id: FinancialsTab; label: string; receivables?: boolean; profitabi
   { id: "total-outstanding", label: "Debtors & Total Outstanding", receivables: true },
   { id: "ageing-trend", label: "Ageing Trend", receivables: true },
   { id: "global-ageing", label: "Global Ageing", receivables: true },
+  { id: "sales-collection", label: "Sales Collection", receivables: true },
   { id: "trading-terms", label: "Trading Terms", receivables: true },
   { id: "finance-presentation", label: "Finance Presentation", presentation: true },
 ];
@@ -207,6 +210,7 @@ export function FinancialsView({
         {activeTab === "total-outstanding" && receivables && <TotalOutstandingTab receivables={receivables} debtAttribution={debtAttribution} />}
         {activeTab === "ageing-trend" && <AgeingTrendTab ageingTrend={ageingTrend} year={ageingYear} month={ageingMonth} />}
         {activeTab === "global-ageing" && <GlobalAgeingTab />}
+        {activeTab === "sales-collection" && <SalesCollectionTab />}
         {activeTab === "trading-terms" && <TradingTermsTab />}
         {activeTab === "finance-presentation" && <FinancePresentationView {...presentation} debtAttribution={debtAttribution} />}
       </div>

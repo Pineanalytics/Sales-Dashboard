@@ -27,6 +27,7 @@
     "sap-items:sync": "tsx scripts/db-bridge/sap-items/sync.ts",
     "sfa-orders:sync": "tsx scripts/db-bridge/sfa-orders/sync.ts",
     "sales-lines:sync": "tsx scripts/db-bridge/sales-lines-sync.ts",
+    "sales-collections:sync": "tsx scripts/db-bridge/sales-collections-sync.ts",
     "customer-outlets:sync": "tsx scripts/db-bridge/customer-outlets/sync.ts",
     "rep-directory:pine": "tsx scripts/db-bridge/rep-directory/pine-reps.ts",
     "rep-directory:derive": "tsx scripts/db-bridge/rep-directory/derive.ts",

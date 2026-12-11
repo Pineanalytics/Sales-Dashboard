@@ -20,6 +20,8 @@ function formatFor(header: string): string | null {
   if (header.includes("%")) return PERCENT;
   if (/^(Revenue|Gross Profit|Target|Previous Period Revenue|Same Dates LY Revenue|Prior-Year Revenue|Avg Monthly Revenue|Total Sales|Net Sales|Sales Per Call|Discounts|Credit Notes|Invoiced|GP Lost|Prior Period Credit Notes|Sales Value|Sales Amount|Gross Sales|COGs|VAT Amount|Paid Amount|Sales per Customer|Top Customer Sales|Avg Monthly Sales|Cash Sales|Credit Sales|Sales Not Recorded|Their sales|Customer Sales|Account Credit Limit|Account Outstanding|Value Without Reason)/.test(header)) return MONEY;
   if (REASON_COLUMNS.has(header)) return MONEY;
+  // Sales Collection (app/api/receivables/sales-collection/export).
+  if (/^(Sales \(Invoiced\)|Paid on Delivery|PDC Within 30 Days|PDC Over 30 Days|PDC Not Yet Due|Collected Later|Collected|Uncollected|Total Debts|Unallocated Payments|Net Debts|Invoice Amount|Applied Amount|Post-dated Amount|Payment Amount|Principal Amount)$/.test(header)) return MONEY;
   // A month column of the customer analysis ("Nov 2026") holds that month's sales.
   if (/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}$/.test(header)) return MONEY;
   if (header.startsWith("Cases")) return VOLUME;
