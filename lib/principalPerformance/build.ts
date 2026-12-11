@@ -328,3 +328,18 @@ export function debtBuilders(asOf: string, monthLabels: string[], currentMonthLa
   builders["Over 3 Months Share %"] = (r) => pct(r.monthsAgo.slice(3).reduce((s, v) => s + v, 0) + r.over12, r.balanceDue);
   return builders;
 }
+
+/** The principal rows with a Total row of just those principals (for a key limited to some principals). */
+export function withTotal(rows: DebtRow[]): DebtRow[] {
+  const total: DebtRow = { principal: "Total", totalDebts: 0, balanceDue: 0, pdqCheques: 0, future: 0, currentMonth: 0, monthsAgo: new Array(12).fill(0), over12: 0 };
+  for (const r of rows) {
+    total.totalDebts += r.totalDebts;
+    total.balanceDue += r.balanceDue;
+    total.pdqCheques += r.pdqCheques;
+    total.future += r.future;
+    total.currentMonth += r.currentMonth;
+    r.monthsAgo.forEach((v, i) => (total.monthsAgo[i] += v));
+    total.over12 += r.over12;
+  }
+  return [...rows, total];
+}

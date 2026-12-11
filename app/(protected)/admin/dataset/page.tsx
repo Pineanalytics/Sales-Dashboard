@@ -9,6 +9,8 @@ import { getDeploymentInfo } from "@/lib/deployment";
 import { AdminPage } from "@/components/admin/AdminPage";
 import { DataFeedsPanel } from "@/components/admin/DataFeedsPanel";
 import { prisma } from "@/lib/db";
+import { getKnownPrincipals } from "@/lib/adminReference";
+import { principalBrandOptions } from "@/lib/feedPrincipals";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +20,11 @@ export default async function AdminDatasetPage() {
     redirect("/");
   }
 
-  const [syncHealth, stockSyncStatus, feedKeys] = await Promise.all([
+  const [syncHealth, stockSyncStatus, feedKeys, knownPrincipals] = await Promise.all([
     getSyncHealth(),
     getDirectStockSyncStatus(),
     prisma.dataFeedKey.findMany({ orderBy: [{ revokedAt: { sort: "asc", nulls: "first" } }, { createdAt: "desc" }] }),
+    getKnownPrincipals(),
   ]);
 
   return (
@@ -38,7 +41,9 @@ export default async function AdminDatasetPage() {
           createdAt: key.createdAt.toISOString(),
           lastUsedAt: key.lastUsedAt?.toISOString() ?? null,
           revokedAt: key.revokedAt?.toISOString() ?? null,
+          principals: key.principals,
         }))}
+        principalOptions={principalBrandOptions(knownPrincipals)}
       />
       <AdminDatasetPanel />
     </AdminPage>

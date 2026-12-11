@@ -17,6 +17,9 @@ export interface DataFeedDefinition {
   timeColumns?: string[];
   /** The feed's default period; "" for a feed with no period (a master-data snapshot). */
   defaultPeriod: string;
+  /** False for a feed of a single principal (EABL, Unilever): its script has no Principals step. Every other feed can be limited to some
+   *  principal brands, by the key and by the script (lib/feedPrincipals.ts). */
+  principalFilter?: boolean;
   /** For a feed with no period: what one pull returns, shown on Admin > Data & sync instead of a period picker. */
   noPeriodNote?: string;
   /** Empty for a feed with no period. */
@@ -262,6 +265,7 @@ export const EABL_TIMESTAMPS_FEED: DataFeedDefinition = {
   ],
   dateColumns: ["Call Date"],
   timeColumns: ["Time In", "Time Out", "First Call Of Day", "Last Call Of Day"],
+  principalFilter: false,
   defaultPeriod: "last30",
   periods: EABL_TIMESTAMP_PERIODS,
   servedColumns: EABL_TIMESTAMP_COLUMNS,
@@ -297,6 +301,7 @@ export const UNILEVER_PRODUCTS_FEED: DataFeedDefinition = {
   defaultRenames: {},
   numberColumns: ["Pieces per Case", "List Price per Case", "List Price per Piece", "Pieces Sold (90 days)", "Net Sales (90 days)", "Outlets (90 days)"],
   dateColumns: ["First Sold", "Last Sold"],
+  principalFilter: false,
   defaultPeriod: "",
   periods: [],
   servedColumns: UNILEVER_PRODUCT_COLUMNS,
@@ -664,7 +669,16 @@ function supplierSteps(prefixes: PrefixSupplier[]): string[] {
 /** The Power Query script for a workbook that pulls a feed. Every choice sits in a named step at the top (Period, Columns, Renames, and the
  *  Product Master's SupplierCodes), so it can be changed in Excel's Advanced Editor without touching the rest. The key goes in a header,
  *  not the address. */
-export function powerQueryScript(input: { baseUrl: string; feed: DataFeedDefinition; key: string; period?: string; columns?: string[]; renames?: Record<string, string> }): string {
+export function powerQueryScript(input: {
+  baseUrl: string;
+  feed: DataFeedDefinition;
+  key: string;
+  period?: string;
+  columns?: string[];
+  renames?: Record<string, string>;
+  /** Principal brands the script asks for (its Principals step); none = everything the key allows. */
+  principals?: string[];
+}): string {
   const { feed } = input;
   const columns = input.columns ?? feed.defaultColumns;
   const renames = input.renames ?? feed.defaultRenames;
@@ -676,17 +690,26 @@ export function powerQueryScript(input: { baseUrl: string; feed: DataFeedDefinit
   const typed = columns.map((column) => `{${mText(renames[column] ?? column)}, ${mColumnType(feed, column)}}`);
   // Blank number and date cells come through as "", which would be a conversion error, so they become empty (null) first.
   const nonText = columns.filter((column) => mColumnType(feed, column) !== "type text").map((column) => mText(renames[column] ?? column));
-  const query = [hasPeriod ? "period = Period" : null, `columns = Text.Combine(${suppliers ? "Requested" : "Columns"}, "|")`].filter(Boolean).join(", ");
-  const editable = hasPeriod ? "Period, Columns or Renames" : suppliers ? "Columns, Renames or SupplierCodes" : "Columns or Renames";
+  const byPrincipal = feed.principalFilter !== false;
+  const query = [
+    hasPeriod ? "period = Period" : null,
+    `columns = Text.Combine(${suppliers ? "Requested" : "Columns"}, "|")`,
+    byPrincipal ? `principals = Text.Combine(Principals, "|")` : null,
+  ].filter(Boolean).join(", ");
+  const editable = [hasPeriod ? "Period" : null, byPrincipal ? "Principals" : null, "Columns", "Renames", suppliers ? "SupplierCodes" : null].filter(Boolean).join(", ");
   return [
     `// ${feed.label} — live from the Pinefrost dashboard (${base}).`,
     `// Refresh: Data > Refresh All. To change what comes in, edit ${editable} below.`,
     ...(hasPeriod ? [`// Periods: ${feed.periods.map((p) => `"${p.value}" = ${p.label}`).join(", ")}.`] : []),
+    ...(byPrincipal
+      ? [`// Principals: principal brands to keep, e.g. {"Mars", "EABL"}; {} = every principal this key allows (a key limited to some principals never returns others).`]
+      : []),
     `// Columns: any of the feed's column names, in the order you want them. Renames: feed name -> name in this workbook.`,
     ...(feed.servedColumns ? [`// The feed's columns: ${[...feed.servedColumns, ...(suppliers ? PRODUCT_SUPPLIER_COLUMNS : [])].join(", ")}.`] : []),
     `let`,
     `    FeedKey = ${mText(input.key)},`,
     ...(hasPeriod ? [`    Period = ${mText(period)},`] : []),
+    ...(byPrincipal ? [`    Principals = {${(input.principals ?? []).map(mText).join(", ")}},`] : []),
     `    Columns = {${columns.map(mText).join(", ")}},`,
     `    Renames = {${renamePairs.map(([from, to]) => `{${mText(from)}, ${mText(to)}}`).join(", ")}},`,
     ...(suppliers
