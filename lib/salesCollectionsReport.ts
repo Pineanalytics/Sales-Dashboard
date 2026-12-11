@@ -45,28 +45,33 @@ function invoiceFiguresCte(filters: SalesCollectionFilters): Prisma.Sql {
       WHERE i."docDate" BETWEEN ${filters.from}::date AND ${filters.to}::date AND i."docDate" <= ${filters.asAt}::date
     ),
     pay AS (
-      SELECT p.*, inv."docDate" AS "invoiceDate",
-        (p."receivedOn" <= ${filters.asAt}::date AND (p."canceledOn" IS NULL OR p."canceledOn" > ${filters.asAt}::date)) AS counted
-      FROM "SalesCollectionPayment" p
-      JOIN inv ON inv."docEntry" = p."docEntry"
+      SELECT st.*, inv."docDate" AS "invoiceDate", COALESCE(st."documentDate", st."reconciledOn") AS "receivedOn",
+        (st."reconciledOn" <= ${filters.asAt}::date) AS counted
+      FROM "SalesCollectionSettlement" st
+      JOIN inv ON inv."docEntry" = st."docEntry"
     ),
     pay_by_invoice AS (
       SELECT "docEntry",
-        COALESCE(SUM(applied) FILTER (WHERE "canceledOn" IS NULL), 0) AS "paidLive",
-        COALESCE(SUM(applied) FILTER (WHERE counted), 0) AS paid,
-        COALESCE(SUM(applied - "postDated") FILTER (WHERE counted AND "receivedOn" <= "invoiceDate" + ${ON_DELIVERY_DAYS}::int), 0) AS "onDelivery",
-        COALESCE(SUM(applied - "postDated") FILTER (WHERE counted AND "receivedOn" > "invoiceDate" + ${ON_DELIVERY_DAYS}::int), 0) AS later,
-        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" > 0 AND "chequeDueOn" <= "invoiceDate" + ${PDC_WINDOW_DAYS}::int), 0) AS "pdcWithin",
-        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" > 0 AND ("chequeDueOn" IS NULL OR "chequeDueOn" > "invoiceDate" + ${PDC_WINDOW_DAYS}::int)), 0) AS "pdcOver",
-        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" > 0 AND "chequeDueOn" > ${filters.asAt}::date), 0) AS "pdcPending"
+        COALESCE(SUM(amount), 0) AS "settledLive",
+        COALESCE(SUM(amount) FILTER (WHERE counted), 0) AS settled,
+        COALESCE(SUM(amount - "postDated") FILTER (WHERE counted AND kind = 'PAYMENT' AND "receivedOn" <= "invoiceDate" + ${ON_DELIVERY_DAYS}::int), 0) AS "onDelivery",
+        COALESCE(SUM(amount - "postDated") FILTER (WHERE counted AND kind = 'PAYMENT' AND "receivedOn" > "invoiceDate" + ${ON_DELIVERY_DAYS}::int), 0) AS later,
+        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" <= "invoiceDate" + ${PDC_WINDOW_DAYS}::int), 0) AS "pdcWithin",
+        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND ("chequeDueOn" IS NULL OR "chequeDueOn" > "invoiceDate" + ${PDC_WINDOW_DAYS}::int)), 0) AS "pdcOver",
+        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" > ${filters.asAt}::date), 0) AS "pdcPending",
+        COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'CREDIT_NOTE'), 0) AS "creditNotes",
+        COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'JOURNAL'), 0) AS journals,
+        COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'OTHER'), 0) AS other
       FROM pay GROUP BY "docEntry"
     ),
     figures AS (
       SELECT inv."docEntry", inv."docNum", inv."docDate", inv."dueDate", inv."cardCode", inv."cardName", inv."salesEmployee", inv."docTotal",
         COALESCE(b."onDelivery", 0) AS "onDelivery", COALESCE(b.later, 0) AS later,
         COALESCE(b."pdcWithin", 0) AS "pdcWithin", COALESCE(b."pdcOver", 0) AS "pdcOver", COALESCE(b."pdcPending", 0) AS "pdcPending",
-        inv."paidToDate" - COALESCE(b."paidLive", 0) AS credits,
-        inv."docTotal" - COALESCE(b.paid, 0) - (inv."paidToDate" - COALESCE(b."paidLive", 0)) AS uncollected
+        COALESCE(b."creditNotes", 0) AS "creditNotes", COALESCE(b.journals, 0) AS journals,
+        -- Anything else matched, plus any gap between what SAP marks paid and its reconciliations (dated today, so always counted).
+        COALESCE(b.other, 0) + (inv."paidToDate" - COALESCE(b."settledLive", 0)) AS other,
+        inv."docTotal" - COALESCE(b.settled, 0) - (inv."paidToDate" - COALESCE(b."settledLive", 0)) AS uncollected
       FROM inv LEFT JOIN pay_by_invoice b ON b."docEntry" = inv."docEntry"
     ),
     shares AS (
@@ -109,7 +114,9 @@ function figuresFrom(row: Record<string, unknown>): CollectionFigures {
   f.pdcWithin30 = num(row.pdcWithin);
   f.pdcOver30 = num(row.pdcOver);
   f.collectedLater = num(row.later);
-  f.creditsAndAdjustments = num(row.credits);
+  f.creditNotes = num(row.creditNotes);
+  f.journalEntries = num(row.journals);
+  f.otherAdjustments = num(row.other);
   f.uncollected = num(row.uncollected);
   f.uncollectedInvoices = num(row.uncollectedInvoices);
   f.pdcNotYetDue = num(row.pdcPending);
@@ -149,7 +156,8 @@ export async function loadSalesCollectionSummary(filters: SalesCollectionFilters
         COUNT(DISTINCT "docEntry") FILTER (WHERE uncollected > 1) AS "uncollectedInvoices",
         SUM("docTotal" * share) AS sales, SUM("onDelivery" * share) AS "onDelivery", SUM(later * share) AS later,
         SUM("pdcWithin" * share) AS "pdcWithin", SUM("pdcOver" * share) AS "pdcOver", SUM("pdcPending" * share) AS "pdcPending",
-        SUM(credits * share) AS credits, SUM(uncollected * share) AS uncollected
+        SUM("creditNotes" * share) AS "creditNotes", SUM(journals * share) AS journals, SUM(other * share) AS other,
+        SUM(uncollected * share) AS uncollected
       FROM split WHERE true ${pf}
       GROUP BY GROUPING SETS ((principal), ())
     `,
@@ -200,26 +208,31 @@ export interface CollectionInvoiceRow {
   pdcWithin30: number;
   pdcOver30: number;
   collectedLater: number;
-  creditsAndAdjustments: number;
+  creditNotes: number;
+  journalEntries: number;
+  otherAdjustments: number;
   uncollected: number;
   pdcNotYetDue: number;
   daysOutstanding: number | null;
 }
 
-export interface CollectionPaymentRow {
-  paymentNo: string;
-  receivedOn: string;
-  paymentDate: string;
+export interface CollectionSettlementRow {
   docNum: string;
   invoiceDate: string;
   cardCode: string;
   cardName: string;
   principals: string;
+  kind: string;
+  reference: string;
   means: string;
-  applied: number;
+  receivedOn: string | null;
+  paymentDate: string | null;
+  reconNum: number;
+  reconciledOn: string;
+  amount: number;
   postDated: number;
   chequeDueOn: string | null;
-  canceledOn: string | null;
+  memo: string;
   treatedAs: string;
 }
 
@@ -237,17 +250,17 @@ export interface UnallocatedPaymentRow {
 const day = (v: unknown): string | null => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
 const r2 = (v: unknown) => Math.round(num(v) * 100) / 100;
 
-/** The Excel report's detail: every invoice (per principal), every payment applied to them and every unallocated payment, each
+/** The Excel report's detail: every invoice (per principal), everything that settled them and every unallocated payment, each
  *  capped at DETAIL_ROW_LIMIT rows (`truncated` says which). */
 export async function loadSalesCollectionDetail(filters: SalesCollectionFilters): Promise<{
   invoices: CollectionInvoiceRow[];
-  payments: CollectionPaymentRow[];
+  settlements: CollectionSettlementRow[];
   unallocated: UnallocatedPaymentRow[];
-  truncated: { invoices: boolean; payments: boolean; unallocated: boolean };
+  truncated: { invoices: boolean; settlements: boolean; unallocated: boolean };
 }> {
   const pf = principalFilter(filters, "principal");
   const limit = DETAIL_ROW_LIMIT + 1;
-  const [invoiceRows, paymentRows, unallocatedRows] = await Promise.all([
+  const [invoiceRows, settlementRows, unallocatedRows] = await Promise.all([
     prisma.$queryRaw<Record<string, unknown>[]>`
       WITH ${invoiceFiguresCte(filters)}
       SELECT * FROM split WHERE true ${pf}
@@ -258,14 +271,17 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
       WITH ${invoiceFiguresCte(filters)},
       inv_principals AS (SELECT "docEntry", string_agg(principal, ', ' ORDER BY share DESC) AS principals FROM split GROUP BY "docEntry"),
       wanted AS (SELECT DISTINCT "docEntry" FROM split WHERE true ${pf})
-      SELECT p."paymentNo", p."receivedOn", p."paymentDate", inv."docNum", inv."docDate" AS "invoiceDate", inv."cardCode", inv."cardName",
-        ip.principals, p.means, p.applied, p."postDated", p."chequeDueOn", p."canceledOn", p.counted,
+      SELECT inv."docNum", inv."docDate" AS "invoiceDate", inv."cardCode", inv."cardName", ip.principals,
+        p.kind, p.reference, p.means, p."receivedOn", p."paymentDate", p."reconNum", p."reconciledOn", p.amount, p."postDated", p."chequeDueOn", p.memo,
         CASE
-          WHEN p."canceledOn" IS NOT NULL AND p."canceledOn" <= ${filters.asAt}::date THEN 'Cancelled'
-          WHEN p."receivedOn" > ${filters.asAt}::date THEN 'Received after the as-at date'
-          WHEN p."postDated" >= p.applied - 0.005 AND p."postDated" > 0 AND p."chequeDueOn" <= inv."docDate" + ${PDC_WINDOW_DAYS}::int THEN 'Post-dated cheque within ${Prisma.raw(String(PDC_WINDOW_DAYS))} days'
-          WHEN p."postDated" >= p.applied - 0.005 AND p."postDated" > 0 THEN 'Post-dated cheque over ${Prisma.raw(String(PDC_WINDOW_DAYS))} days'
-          WHEN p."postDated" > 0 THEN 'Part post-dated cheque'
+          WHEN NOT p.counted THEN 'Matched after the as-at date'
+          WHEN p."reconType" = 7 THEN 'Cancelled matching'
+          WHEN p.kind = 'CREDIT_NOTE' THEN 'Credit note'
+          WHEN p.kind = 'JOURNAL' THEN 'Journal entry'
+          WHEN p.kind = 'OTHER' THEN 'Other adjustment'
+          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 AND p."chequeDueOn" <= inv."docDate" + ${PDC_WINDOW_DAYS}::int THEN 'Post-dated cheque within ${Prisma.raw(String(PDC_WINDOW_DAYS))} days'
+          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 THEN 'Post-dated cheque over ${Prisma.raw(String(PDC_WINDOW_DAYS))} days'
+          WHEN p."postDated" <> 0 THEN 'Part post-dated cheque'
           WHEN p."receivedOn" <= inv."docDate" + ${ON_DELIVERY_DAYS}::int THEN 'Paid on delivery'
           ELSE 'Collected later'
         END AS "treatedAs"
@@ -273,7 +289,7 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
       JOIN inv ON inv."docEntry" = p."docEntry"
       JOIN wanted w ON w."docEntry" = p."docEntry"
       LEFT JOIN inv_principals ip ON ip."docEntry" = p."docEntry"
-      ORDER BY p."receivedOn", p."paymentNo"
+      ORDER BY p."receivedOn", p.reference
       LIMIT ${limit}
     `,
     prisma.$queryRaw<Record<string, unknown>[]>`
@@ -305,26 +321,32 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
       pdcWithin30: r2(num(r.pdcWithin) * share),
       pdcOver30: r2(num(r.pdcOver) * share),
       collectedLater: r2(num(r.later) * share),
-      creditsAndAdjustments: r2(num(r.credits) * share),
+      creditNotes: r2(num(r.creditNotes) * share),
+      journalEntries: r2(num(r.journals) * share),
+      otherAdjustments: r2(num(r.other) * share),
       uncollected,
       pdcNotYetDue: r2(num(r.pdcPending) * share),
       daysOutstanding: uncollected > 1 ? Math.round((asAt - new Date(`${docDate}T00:00:00.000Z`).getTime()) / 86_400_000) : null,
     };
   });
-  const payments = paymentRows.slice(0, DETAIL_ROW_LIMIT).map((r) => ({
-    paymentNo: String(r.paymentNo),
-    receivedOn: day(r.receivedOn)!,
-    paymentDate: day(r.paymentDate)!,
+  const kindLabel: Record<string, string> = { PAYMENT: "Payment", CREDIT_NOTE: "Credit note", JOURNAL: "Journal entry", OTHER: "Other" };
+  const settlements = settlementRows.slice(0, DETAIL_ROW_LIMIT).map((r) => ({
     docNum: String(r.docNum),
     invoiceDate: day(r.invoiceDate)!,
     cardCode: String(r.cardCode),
     cardName: String(r.cardName),
     principals: String(r.principals ?? ""),
+    kind: kindLabel[String(r.kind)] ?? String(r.kind),
+    reference: String(r.reference ?? ""),
     means: String(r.means),
-    applied: r2(r.applied),
+    receivedOn: day(r.receivedOn),
+    paymentDate: day(r.paymentDate),
+    reconNum: num(r.reconNum),
+    reconciledOn: day(r.reconciledOn)!,
+    amount: r2(r.amount),
     postDated: r2(r.postDated),
     chequeDueOn: day(r.chequeDueOn),
-    canceledOn: day(r.canceledOn),
+    memo: String(r.memo ?? ""),
     treatedAs: String(r.treatedAs),
   }));
   const unallocated = unallocatedRows.slice(0, DETAIL_ROW_LIMIT).map((r) => ({
@@ -339,8 +361,8 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
   }));
   return {
     invoices,
-    payments,
+    settlements,
     unallocated,
-    truncated: { invoices: invoiceRows.length > DETAIL_ROW_LIMIT, payments: paymentRows.length > DETAIL_ROW_LIMIT, unallocated: unallocatedRows.length > DETAIL_ROW_LIMIT },
+    truncated: { invoices: invoiceRows.length > DETAIL_ROW_LIMIT, settlements: settlementRows.length > DETAIL_ROW_LIMIT, unallocated: unallocatedRows.length > DETAIL_ROW_LIMIT },
   };
 }

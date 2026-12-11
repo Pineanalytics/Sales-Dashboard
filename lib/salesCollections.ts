@@ -1,6 +1,7 @@
-// Sales Collection (Financials > Sales Collection): what was invoiced in a period, per principal (product line), and how it has been
-// collected - paid on delivery, by post-dated cheque, later, by credit note - what is still owed, and the payments nobody has
-// applied to an invoice. Pure helpers here; the database reads are in lib/salesCollectionsReport.ts, the SAP reads in
+// Sales Collection (Financials > Sales Collection): what was invoiced in a period, per principal (product line), and what settled it -
+// payments (paid on delivery, by post-dated cheque, later), credit notes, journal entries - what is still owed, and the payments nobody
+// has matched to an invoice. Settlements come from SAP's reconciliations, so a payment taken on account and matched later counts by
+// the day it was received. Pure helpers here; the database reads are in lib/salesCollectionsReport.ts, the SAP reads in
 // scripts/db-bridge/sales-collections.
 
 /** A payment received no later than this many days after the invoice date counts as paid on delivery. */
@@ -21,17 +22,22 @@ export interface CollectionShare {
   gross: number;
 }
 
-export interface CollectionPaymentRecord {
-  paymentEntry: number;
-  lineId: number;
-  paymentNo: string;
-  receivedOn: string;
-  paymentDate: string;
-  applied: number;
+export type SettlementKind = "PAYMENT" | "CREDIT_NOTE" | "JOURNAL" | "OTHER";
+
+export interface CollectionSettlementRecord {
+  reconNum: number;
+  otherTransId: number;
+  reconType: number;
+  reconciledOn: string;
+  kind: SettlementKind;
+  amount: number;
+  reference: string;
+  documentDate: string | null;
+  paymentDate: string | null;
   postDated: number;
   chequeDueOn: string | null;
-  canceledOn: string | null;
   means: string;
+  memo: string;
 }
 
 export interface CollectionInvoiceBundle {
@@ -46,7 +52,7 @@ export interface CollectionInvoiceBundle {
   paidToDate: number;
   open: boolean;
   shares: CollectionShare[];
-  payments: CollectionPaymentRecord[];
+  settlements: CollectionSettlementRecord[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -65,18 +71,84 @@ export function paymentMeans(payment: { cash: number; transfer: number; cheque: 
   return used.length === 1 ? used[0][0] : "Mixed";
 }
 
-/** The part of an application paid by post-dated cheques: the payment's post-dated cheques shared pro rata over what it paid. */
-export function postDatedPart(applied: number, paymentTotal: number, postDatedCheques: number): number {
-  if (!(paymentTotal > 0) || !(postDatedCheques > 0) || !(applied > 0)) return 0;
-  return round2(Math.min(applied, (applied * postDatedCheques) / paymentTotal));
+/** The part of a settlement paid by post-dated cheques: the payment's post-dated cheques shared pro rata over everything it paid. */
+export function postDatedPart(amount: number, paymentTotal: number, postDatedCheques: number): number {
+  if (!(paymentTotal > 0) || !(postDatedCheques > 0) || amount === 0) return 0;
+  return round2(amount * Math.min(1, postDatedCheques / paymentTotal));
+}
+
+/** What kind of document settled the invoice, from its journal transaction type. */
+export function settlementKind(otherTransId: number, otherType: string): SettlementKind {
+  if (!otherTransId) return "OTHER";
+  if (otherType === "24") return "PAYMENT";
+  if (otherType === "14") return "CREDIT_NOTE";
+  if (otherType === "30") return "JOURNAL";
+  return "OTHER";
+}
+
+export interface SapSettlementRow {
+  docEntry: number;
+  reconNum: number;
+  reconType: number;
+  reconciledOn: string;
+  invoiceAmount: number;
+  otherTransId: number;
+  otherType: string;
+  weight: number;
+  totalWeight: number;
+  reference: string;
+  documentDate: string | null;
+  memo: string;
+  paymentDate: string | null;
+  paymentTotal: number;
+  cash: number;
+  transfer: number;
+  cheque: number;
+  card: number;
+  postDatedCheques: number;
+  chequeDueOn: string | null;
+}
+
+/** One settlement from a SAP reconciliation row: the invoice's reconciled amount shared to this document by its weight. */
+export function toSettlement(row: SapSettlementRow): CollectionSettlementRecord {
+  const kind = settlementKind(row.otherTransId, row.otherType);
+  const amount = round2(row.otherTransId && row.totalWeight > 0 ? (row.invoiceAmount * row.weight) / row.totalWeight : row.invoiceAmount);
+  const postDated = kind === "PAYMENT" ? postDatedPart(amount, row.paymentTotal, row.postDatedCheques) : 0;
+  const means =
+    kind === "PAYMENT"
+      ? postDated !== 0 && Math.abs(postDated) >= Math.abs(amount) - 0.005
+        ? "Post-dated cheque"
+        : paymentMeans(row)
+      : kind === "CREDIT_NOTE"
+        ? "Credit note"
+        : kind === "JOURNAL"
+          ? "Journal entry"
+          : row.otherTransId
+            ? `SAP document type ${row.otherType || "?"}`
+            : "Matched to other invoices only";
+  return {
+    reconNum: row.reconNum,
+    otherTransId: row.otherTransId,
+    reconType: row.reconType,
+    reconciledOn: row.reconciledOn,
+    kind,
+    amount,
+    reference: row.reference,
+    documentDate: row.documentDate,
+    paymentDate: kind === "PAYMENT" ? row.paymentDate : null,
+    postDated,
+    chequeDueOn: postDated !== 0 ? row.chequeDueOn : null,
+    means,
+    memo: row.memo,
+  };
 }
 
 /** Groups SAP's rows into one bundle per invoice; `principalOf` resolves a line's principal (the SalesLine rule). An invoice with
  *  no lines, or lines that net to nothing, goes to "Unallocated" whole. */
 export function buildBundles(
-  invoices: Omit<CollectionInvoiceBundle, "shares" | "payments">[],
+  invoices: Omit<CollectionInvoiceBundle, "shares" | "settlements">[],
   lines: { docEntry: number; itemCode: string; itemName: string; whsCode: string | null; gross: number }[],
-  payments: { paymentEntry: number; lineId: number; docEntry: number; paymentNo: string; receivedOn: string; paymentDate: string; applied: number; paymentTotal: number; cash: number; transfer: number; cheque: number; card: number; postDatedCheques: number; chequeDueOn: string | null; canceledOn: string | null }[],
+  settlements: SapSettlementRow[],
   principalOf: (line: { itemCode: string; itemName: string; whsCode: string | null }) => string
 ): CollectionInvoiceBundle[] {
   const sharesByDoc = new Map<number, Map<string, number>>();
@@ -86,28 +158,16 @@ export function buildBundles(
     shares.set(principal, (shares.get(principal) ?? 0) + line.gross);
     sharesByDoc.set(line.docEntry, shares);
   }
-  const paymentsByDoc = new Map<number, CollectionPaymentRecord[]>();
-  for (const p of payments) {
-    const list = paymentsByDoc.get(p.docEntry) ?? [];
-    const postDated = postDatedPart(p.applied, p.paymentTotal, p.postDatedCheques);
-    list.push({
-      paymentEntry: p.paymentEntry,
-      lineId: p.lineId,
-      paymentNo: p.paymentNo,
-      receivedOn: p.receivedOn,
-      paymentDate: p.paymentDate,
-      applied: round2(p.applied),
-      postDated,
-      chequeDueOn: postDated > 0 ? p.chequeDueOn : null,
-      canceledOn: p.canceledOn,
-      means: postDated > 0 && postDated >= p.applied - 0.005 ? "Post-dated cheque" : paymentMeans(p),
-    });
-    paymentsByDoc.set(p.docEntry, list);
+  const settlementsByDoc = new Map<number, CollectionSettlementRecord[]>();
+  for (const row of settlements) {
+    const list = settlementsByDoc.get(row.docEntry) ?? [];
+    list.push(toSettlement(row));
+    settlementsByDoc.set(row.docEntry, list);
   }
   return invoices.map((invoice) => {
     const raw = [...(sharesByDoc.get(invoice.docEntry) ?? new Map()).entries()].filter(([, gross]) => gross > 0.005);
     const shares = raw.length > 0 ? raw.map(([principal, gross]) => ({ principal, gross: round2(gross) })) : [{ principal: UNALLOCATED_PRINCIPAL, gross: round2(invoice.docTotal) }];
-    return { ...invoice, docTotal: round2(invoice.docTotal), paidToDate: round2(invoice.paidToDate), shares, payments: paymentsByDoc.get(invoice.docEntry) ?? [] };
+    return { ...invoice, docTotal: round2(invoice.docTotal), paidToDate: round2(invoice.paidToDate), shares, settlements: settlementsByDoc.get(invoice.docEntry) ?? [] };
   });
 }
 
@@ -182,17 +242,20 @@ export function describeSalesCollectionFilters(filters: SalesCollectionFilters):
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// The figures. For each invoice, as at the as-at day:
-//   sales          = the invoice total (incl. VAT)
-//   paid on delivery = payments received within ON_DELIVERY_DAYS of the invoice date, except their post-dated cheques
-//   PDC <= 30 days = post-dated cheques dated within PDC_WINDOW_DAYS of the invoice date; PDC > 30 days the rest
-//   collected later = other payments received later, except their post-dated cheques
-//   credit notes & adjustments = what SAP marks paid on the invoice that is not an incoming payment (credit notes, reconciliations)
-//   uncollected    = sales - payments counted - credit notes & adjustments
-//   PDC not yet due = post-dated cheques dated after the as-at day (held, not money yet)
-//   total debts    = uncollected + PDC not yet due
-//   collected      = sales - credit notes & adjustments - total debts
-// so: sales = collected + credit notes & adjustments + total debts.
+// The figures. For each invoice, counting the reconciliations SAP made up to the as-at day:
+//   sales            = the invoice total (incl. VAT)
+//   paid on delivery = payments received within ON_DELIVERY_DAYS of the invoice date (applied directly or matched later), except their
+//                      post-dated cheques
+//   PDC <= 30 days   = post-dated cheques dated within PDC_WINDOW_DAYS of the invoice date; PDC > 30 days the rest
+//   collected later  = other payments received later, except their post-dated cheques
+//   credit notes     = credit notes matched to the invoice
+//   journal entries  = journal entries matched to the invoice
+//   other adjustments = anything else matched to it, plus any gap between SAP's paid amount and the reconciliations (counted always)
+//   uncollected      = sales - all of the above
+//   PDC not yet due  = post-dated cheques dated after the as-at day (held, not money yet)
+//   total debts      = uncollected + PDC not yet due
+//   collected        = sales - credit notes - journal entries - other adjustments - total debts
+// so: sales = collected + credit notes + journal entries + other adjustments + total debts.
 
 export interface CollectionFigures {
   invoices: number;
@@ -202,7 +265,9 @@ export interface CollectionFigures {
   pdcWithin30: number;
   pdcOver30: number;
   collectedLater: number;
-  creditsAndAdjustments: number;
+  creditNotes: number;
+  journalEntries: number;
+  otherAdjustments: number;
   uncollected: number;
   uncollectedInvoices: number;
   pdcNotYetDue: number;
@@ -216,16 +281,16 @@ export interface CollectionPrincipalRow extends CollectionFigures {
   principal: string;
 }
 
-export const MONEY_FIELDS = ["sales", "paidOnDelivery", "pdcWithin30", "pdcOver30", "collectedLater", "creditsAndAdjustments", "uncollected", "pdcNotYetDue", "totalDebts", "collected", "unallocatedPayments", "netDebts"] as const;
+export const MONEY_FIELDS = ["sales", "paidOnDelivery", "pdcWithin30", "pdcOver30", "collectedLater", "creditNotes", "journalEntries", "otherAdjustments", "uncollected", "pdcNotYetDue", "totalDebts", "collected", "unallocatedPayments", "netDebts"] as const;
 
 export function emptyFigures(): CollectionFigures {
-  return { invoices: 0, customers: 0, sales: 0, paidOnDelivery: 0, pdcWithin30: 0, pdcOver30: 0, collectedLater: 0, creditsAndAdjustments: 0, uncollected: 0, uncollectedInvoices: 0, pdcNotYetDue: 0, totalDebts: 0, collected: 0, unallocatedPayments: 0, netDebts: 0 };
+  return { invoices: 0, customers: 0, sales: 0, paidOnDelivery: 0, pdcWithin30: 0, pdcOver30: 0, collectedLater: 0, creditNotes: 0, journalEntries: 0, otherAdjustments: 0, uncollected: 0, uncollectedInvoices: 0, pdcNotYetDue: 0, totalDebts: 0, collected: 0, unallocatedPayments: 0, netDebts: 0 };
 }
 
 /** Fills the derived figures (total debts, collected, net debts) and rounds the money. */
 export function finishFigures<T extends CollectionFigures>(row: T): T {
   row.totalDebts = row.uncollected + row.pdcNotYetDue;
-  row.collected = row.sales - row.creditsAndAdjustments - row.totalDebts;
+  row.collected = row.sales - row.creditNotes - row.journalEntries - row.otherAdjustments - row.totalDebts;
   row.netDebts = row.totalDebts - row.unallocatedPayments;
   for (const field of MONEY_FIELDS) row[field] = round2(Math.abs(row[field]) < 0.005 ? 0 : row[field]);
   return row;

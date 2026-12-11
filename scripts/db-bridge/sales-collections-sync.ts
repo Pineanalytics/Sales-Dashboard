@@ -1,9 +1,10 @@
 // SAP invoices and how they were paid, for Financials > Sales Collection (lib/salesCollections.ts). Read-only on SAP.
 //   1. Each month of the window: every non-cancelled A/R invoice, its principal split (INV1 gross, principal resolved as SalesLine
-//      does) and every incoming payment applied to it, uploaded in chunks, then a per-month finalize that drops invoices cancelled
-//      since the last run and marks the month as held.
-//   2. Older invoices whose payments changed in the last few days (a payment received, applied or cancelled, a credit note): read
-//      again by DocEntry so their collected and outstanding amounts stay current; ones SAP has since cancelled are removed.
+//      does) and everything SAP reconciled against it (payments applied directly or matched later, credit notes, journal
+//      entries), uploaded in chunks, then a per-month finalize that drops invoices cancelled since the last run and marks the
+//      month as held.
+//   2. Older invoices reconciled or un-reconciled in the last few days, or updated in SAP: read again by DocEntry so their
+//      collected and outstanding amounts stay current; ones SAP has since cancelled are removed.
 //
 //   npm run sales-collections:sync                         current + previous 2 months, plus the recent-changes pass
 //   npm run sales-collections:sync -- --months=13          the last 13 months (a first load)
@@ -42,23 +43,22 @@ async function post(appUrl: string, apiKey: string, payload: unknown): Promise<R
 }
 
 function totals(bundles: CollectionInvoiceBundle[]) {
+  const by = { PAYMENT: 0, CREDIT_NOTE: 0, JOURNAL: 0, OTHER: 0 };
   let sales = 0;
   let paid = 0;
-  let applied = 0;
   let postDated = 0;
-  let payments = 0;
+  let rows = 0;
   for (const b of bundles) {
     sales += b.docTotal;
     paid += b.paidToDate;
-    for (const p of b.payments) {
-      payments += 1;
-      if (p.canceledOn) continue;
-      applied += p.applied;
-      postDated += p.postDated;
+    for (const st of b.settlements) {
+      rows += 1;
+      by[st.kind] += st.amount;
+      postDated += st.postDated;
     }
   }
   const kes = (n: number) => Math.round(n).toLocaleString("en-KE");
-  return `${bundles.length} invoices, sales ${kes(sales)}, paid ${kes(paid)} (payments ${kes(applied)}, of which post-dated ${kes(postDated)}), ${payments} payment lines`;
+  return `${bundles.length} invoices, sales ${kes(sales)}, SAP paid ${kes(paid)}; matched: payments ${kes(by.PAYMENT)} (post-dated ${kes(postDated)}), credit notes ${kes(by.CREDIT_NOTE)}, journal entries ${kes(by.JOURNAL)}, other ${kes(by.OTHER)} (${rows} rows)`;
 }
 
 async function main() {
@@ -86,7 +86,7 @@ async function main() {
 
   const read = async (selector: InvoiceSelector) => {
     const data = await withConnection(config, (pool) => fetchCollectionData(pool, selector));
-    return buildBundles(data.invoices, data.lines, data.payments, principalOf);
+    return buildBundles(data.invoices, data.lines, data.settlements, principalOf);
   };
   const upload = async (bundles: CollectionInvoiceBundle[], syncToken: string) => {
     for (let i = 0; i < bundles.length; i += CHUNK_SIZE) await post(appUrl, apiKey, { mode: "chunk", syncToken, invoices: bundles.slice(i, i + CHUNK_SIZE) });
@@ -136,7 +136,7 @@ async function main() {
     if (gone.length > 0) removed += Number((await post(appUrl, apiKey, { mode: "remove", docEntries: gone })).removed ?? 0);
     refreshed += bundles.length;
   }
-  if (!dryRun) console.log(`[sales-collections] Older invoices with recent payments: refreshed ${refreshed}, removed ${removed} cancelled.`);
+  if (!dryRun) console.log(`[sales-collections] Older invoices reconciled lately: refreshed ${refreshed}, removed ${removed} cancelled.`);
 }
 
 main()

@@ -14,7 +14,7 @@ const pct = (value: number, sales: number) => pctOfSales(value, sales) ?? "";
 const PRINCIPAL_COLUMNS = [
   "Principal", "Invoices", "Customers", "Sales (Invoiced)",
   "Paid on Delivery", "Paid on Delivery %", "PDC Within 30 Days", "PDC Within 30 Days %", "PDC Over 30 Days", "PDC Over 30 Days %",
-  "Collected Later", "Collected Later %", "Credit Notes & Adjustments", "Credit Notes & Adjustments %",
+  "Collected Later", "Collected Later %", "Credit Notes", "Credit Notes %", "Journal Entries", "Journal Entries %", "Other Adjustments", "Other Adjustments %",
   "Uncollected", "Uncollected %", "Uncollected Invoices", "PDC Not Yet Due", "Total Debts", "Total Debts %",
   "Collected", "Collected %", "Unallocated Payments", "Unallocated Payments %", "Net Debts", "Net Debts %",
 ];
@@ -23,14 +23,15 @@ function principalCells(label: string, f: CollectionFigures): (string | number)[
   return [
     label, f.invoices, f.customers, f.sales,
     f.paidOnDelivery, pct(f.paidOnDelivery, f.sales), f.pdcWithin30, pct(f.pdcWithin30, f.sales), f.pdcOver30, pct(f.pdcOver30, f.sales),
-    f.collectedLater, pct(f.collectedLater, f.sales), f.creditsAndAdjustments, pct(f.creditsAndAdjustments, f.sales),
+    f.collectedLater, pct(f.collectedLater, f.sales), f.creditNotes, pct(f.creditNotes, f.sales), f.journalEntries, pct(f.journalEntries, f.sales),
+    f.otherAdjustments, pct(f.otherAdjustments, f.sales),
     f.uncollected, pct(f.uncollected, f.sales), f.uncollectedInvoices, f.pdcNotYetDue, f.totalDebts, pct(f.totalDebts, f.sales),
     f.collected, pct(f.collected, f.sales), f.unallocatedPayments, pct(f.unallocatedPayments, f.sales), f.netDebts, pct(f.netDebts, f.sales),
   ];
 }
 
 // The Sales Collection Excel report: Summary (filters, totals, definitions), By Principal (the screen's table), Invoices (each invoice
-// per principal), Payments (every payment applied to them, with how it is counted) and Unallocated Payments. Same filters as the screen.
+// per principal), Settlements (everything SAP matched to them, with how it is counted) and Unallocated Payments. Same filters as the screen.
 export async function GET(request: NextRequest) {
   const session = await auth();
   const canView = session?.user && (session.user.role === "ADMIN" || (session.user.allowedPages ?? []).includes("receivables"));
@@ -62,7 +63,9 @@ export async function GET(request: NextRequest) {
         ["PDC Within 30 Days", t.pdcWithin30],
         ["PDC Over 30 Days", t.pdcOver30],
         ["Collected Later", t.collectedLater],
-        ["Credit Notes & Adjustments", t.creditsAndAdjustments],
+        ["Credit Notes", t.creditNotes],
+        ["Journal Entries", t.journalEntries],
+        ["Other Adjustments", t.otherAdjustments],
         ["Uncollected", t.uncollected],
         ["Uncollected Invoices", t.uncollectedInvoices],
         ["PDC Not Yet Due", t.pdcNotYetDue],
@@ -72,20 +75,23 @@ export async function GET(request: NextRequest) {
         ["Unallocated Payments", t.unallocatedPayments],
         ["Net Debts", t.netDebts],
         ...capNote("Invoices", detail.truncated.invoices),
-        ...capNote("Payments", detail.truncated.payments),
+        ...capNote("Settlements", detail.truncated.settlements),
         ...capNote("Unallocated Payments", detail.truncated.unallocated),
         ["", ""],
         ["Definitions", ""],
         ["Sales (Invoiced)", "SAP A/R invoices (not cancelled) dated in the period, incl. VAT, shared across principals by the gross of their lines."],
-        ["Paid on Delivery", `Incoming payments applied to the invoice and received within ${summary.rules.onDeliveryDays} day(s) of the invoice date, except post-dated cheques.`],
-        ["PDC Within 30 Days", `Post-dated cheques applied to the invoice and dated within ${summary.rules.pdcWindowDays} days of the invoice date. Post-dated = cheque dated after the day it was received.`],
+        ["Settled", "What SAP matched to the invoice (its reconciliations up to the as-at date), whether a payment was applied directly or taken on account and matched later. Cancelled matchings net out."],
+        ["Paid on Delivery", `Payments received within ${summary.rules.onDeliveryDays} day(s) of the invoice date (by the day received, not the day matched), except post-dated cheques.`],
+        ["PDC Within 30 Days", `Post-dated cheques matched to the invoice and dated within ${summary.rules.pdcWindowDays} days of the invoice date. Post-dated = cheque dated after the day it was received.`],
         ["PDC Over 30 Days", `Post-dated cheques dated more than ${summary.rules.pdcWindowDays} days after the invoice date.`],
-        ["Collected Later", "Other incoming payments applied to the invoice, received later, except post-dated cheques."],
-        ["Credit Notes & Adjustments", "What SAP marks paid on the invoice that is not an incoming payment: credit notes and other reconciliations (counted whatever their date)."],
-        ["Uncollected", "Sales minus the payments received by the as-at date minus credit notes & adjustments."],
+        ["Collected Later", "Other payments matched to the invoice, received later, except post-dated cheques."],
+        ["Credit Notes", "Credit notes matched to the invoice."],
+        ["Journal Entries", "Journal entries matched to the invoice (see their memo on the Settlements sheet)."],
+        ["Other Adjustments", "Anything else matched to the invoice, plus any gap between what SAP marks paid and its reconciliations."],
+        ["Uncollected", "Sales minus everything above."],
         ["PDC Not Yet Due", "Post-dated cheques dated after the as-at date: held, not yet money."],
         ["Total Debts", "Uncollected + PDC Not Yet Due."],
-        ["Collected", "Sales - Credit Notes & Adjustments - Total Debts."],
+        ["Collected", "Sales - Credit Notes - Journal Entries - Other Adjustments - Total Debts: the payments that are money."],
         ["Unallocated Payments", "Payments dated in the period that SAP still shows as not applied to any invoice (today), shared across the customer's principals by what it was invoiced."],
         ["Net Debts", "Total Debts - Unallocated Payments."],
         ["%", "Every % is of Sales (Invoiced)."],
@@ -100,14 +106,14 @@ export async function GET(request: NextRequest) {
 
     const invoiceSheet: ExtractSheet = {
       name: "Invoices",
-      columns: ["Invoice No", "Invoice Date", "Due Date", "BP Code", "Customer", "Sales Employee", "Principal", "Principal Share %", "Invoice Amount", "Paid on Delivery", "PDC Within 30 Days", "PDC Over 30 Days", "Collected Later", "Credit Notes & Adjustments", "Uncollected", "PDC Not Yet Due", "Total Debts", "Status", "Days Outstanding"],
-      rows: detail.invoices.map((r) => [r.docNum, r.docDate, r.dueDate ?? "", r.cardCode, r.cardName, r.salesEmployee, r.principal, r.sharePct, r.sales, r.paidOnDelivery, r.pdcWithin30, r.pdcOver30, r.collectedLater, r.creditsAndAdjustments, r.uncollected, r.pdcNotYetDue, Math.round((r.uncollected + r.pdcNotYetDue) * 100) / 100, invoiceStatus(r.sales, r.uncollected, r.pdcNotYetDue), r.daysOutstanding ?? ""]),
+      columns: ["Invoice No", "Invoice Date", "Due Date", "BP Code", "Customer", "Sales Employee", "Principal", "Principal Share %", "Invoice Amount", "Paid on Delivery", "PDC Within 30 Days", "PDC Over 30 Days", "Collected Later", "Credit Notes", "Journal Entries", "Other Adjustments", "Uncollected", "PDC Not Yet Due", "Total Debts", "Status", "Days Outstanding"],
+      rows: detail.invoices.map((r) => [r.docNum, r.docDate, r.dueDate ?? "", r.cardCode, r.cardName, r.salesEmployee, r.principal, r.sharePct, r.sales, r.paidOnDelivery, r.pdcWithin30, r.pdcOver30, r.collectedLater, r.creditNotes, r.journalEntries, r.otherAdjustments, r.uncollected, r.pdcNotYetDue, Math.round((r.uncollected + r.pdcNotYetDue) * 100) / 100, invoiceStatus(r.sales, r.uncollected, r.pdcNotYetDue), r.daysOutstanding ?? ""]),
     };
 
-    const paymentSheet: ExtractSheet = {
-      name: "Payments",
-      columns: ["Payment No", "Received On", "Payment Date", "Invoice No", "Invoice Date", "BP Code", "Customer", "Principals", "Paid By", "Applied Amount", "Post-dated Amount", "Cheque Date", "Cancelled On", "Counted As"],
-      rows: detail.payments.map((r) => [r.paymentNo, r.receivedOn, r.paymentDate, r.docNum, r.invoiceDate, r.cardCode, r.cardName, r.principals, r.means, r.applied, r.postDated, r.chequeDueOn ?? "", r.canceledOn ?? "", r.treatedAs]),
+    const settlementSheet: ExtractSheet = {
+      name: "Settlements",
+      columns: ["Invoice No", "Invoice Date", "BP Code", "Customer", "Principals", "Settled By", "Reference", "Paid By", "Received On", "Payment Date", "Reconciliation No", "Matched On", "Settled Amount", "Post-dated Amount", "Cheque Date", "Memo", "Counted As"],
+      rows: detail.settlements.map((r) => [r.docNum, r.invoiceDate, r.cardCode, r.cardName, r.principals, r.kind, r.reference, r.means, r.receivedOn ?? "", r.paymentDate ?? "", r.reconNum, r.reconciledOn, r.amount, r.postDated, r.chequeDueOn ?? "", r.memo, r.treatedAs]),
     };
 
     const unallocatedSheet: ExtractSheet = {
@@ -116,7 +122,7 @@ export async function GET(request: NextRequest) {
       rows: detail.unallocated.map((r) => [r.cardCode, r.cardName, r.paymentRef, r.paymentDate, r.principal, r.sharePct, r.amount, r.principalAmount]),
     };
 
-    const buffer = extractToXlsxBuffer([summarySheet, principalSheet, invoiceSheet, paymentSheet, unallocatedSheet]);
+    const buffer = extractToXlsxBuffer([summarySheet, principalSheet, invoiceSheet, settlementSheet, unallocatedSheet]);
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {

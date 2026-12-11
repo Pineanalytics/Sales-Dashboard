@@ -2849,6 +2849,8 @@ model SalesCollectionShare {
   @@index([principal])
 }
 
+// SUPERSEDED (Dec 2026) by SalesCollectionSettlement: most invoices are settled by payments taken on account and matched later, which
+// RCT2 does not hold. No longer written (the upload clears an invoice's rows here when it is re-synced); kept so the push stays additive.
 // One incoming-payment application to an invoice (RCT2 on ORCT). postDated is the part of `applied` paid by cheques dated after the
 // day the payment was received; chequeDueOn is the latest such cheque's date. canceledOn is set when the payment is cancelled.
 model SalesCollectionPayment {
@@ -2865,6 +2867,32 @@ model SalesCollectionPayment {
   means        String // "Cash" | "Transfer" | "Cheque" | "Card" | "Mixed" | "Other"
 
   @@id([paymentEntry, lineId])
+  @@index([docEntry])
+}
+
+// What settled an invoice, from SAP's reconciliations (OITR/ITR1): one row per reconciliation and per document on its other side, the
+// invoice's reconciled amount shared across those documents by their reconciled amounts. A cancelled reconciliation (ReconType 7)
+// comes back negative and nets out the one it cancels. kind: PAYMENT (incoming payment, applied directly or taken on account and
+// matched later), CREDIT_NOTE, JOURNAL (journal entry) or OTHER. For a payment, documentDate is the day it was received
+// (ORCT.CreateDate), paymentDate its own date (a post-dated cheque's date), postDated the part of `amount` paid by cheques dated
+// after the day received. otherTransId is 0 when the reconciliation has nothing but invoices on its other side.
+model SalesCollectionSettlement {
+  docEntry     Int
+  reconNum     Int
+  otherTransId Int
+  reconType    Int
+  reconciledOn DateTime  @db.Date
+  kind         String
+  amount       Float
+  reference    String
+  documentDate DateTime? @db.Date
+  paymentDate  DateTime? @db.Date
+  postDated    Float
+  chequeDueOn  DateTime? @db.Date
+  means        String
+  memo         String
+
+  @@id([docEntry, reconNum, otherTransId])
   @@index([docEntry])
 }
 

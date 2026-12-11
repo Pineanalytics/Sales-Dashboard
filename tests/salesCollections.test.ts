@@ -10,8 +10,17 @@ import {
   paymentMeans,
   pctOfSales,
   postDatedPart,
+  settlementKind,
+  toSettlement,
   totalRow,
+  type SapSettlementRow,
 } from "@/lib/salesCollections";
+
+const sapRow = (over: Partial<SapSettlementRow>): SapSettlementRow => ({
+  docEntry: 1, reconNum: 10, reconType: 0, reconciledOn: "2026-11-20", invoiceAmount: 300, otherTransId: 500, otherType: "24", weight: 1, totalWeight: 1,
+  reference: "9001", documentDate: "2026-11-05", memo: "", paymentDate: "2026-11-05", paymentTotal: 300, cash: 300, transfer: 0, cheque: 0, card: 0,
+  postDatedCheques: 0, chequeDueOn: null, ...over,
+});
 
 const params = (q: string) => new URLSearchParams(q);
 
@@ -46,16 +55,42 @@ describe("payments", () => {
     expect(paymentMeans({ cash: 100, transfer: 50, cheque: 0, card: 0 })).toBe("Mixed");
     expect(paymentMeans({ cash: 0, transfer: 0, cheque: 0, card: 0 })).toBe("Other");
   });
-  it("shares a payment's post-dated cheques over what it paid", () => {
+  it("shares a payment's post-dated cheques over what it paid, keeping a cancellation's sign", () => {
     expect(postDatedPart(500, 1000, 600)).toBe(300);
     expect(postDatedPart(500, 500, 900)).toBe(500);
     expect(postDatedPart(500, 0, 600)).toBe(0);
+    expect(postDatedPart(-500, 1000, 600)).toBe(-300);
+  });
+});
+
+describe("settlements from SAP reconciliations", () => {
+  it("names the settling document by its journal type", () => {
+    expect(settlementKind(5, "24")).toBe("PAYMENT");
+    expect(settlementKind(5, "14")).toBe("CREDIT_NOTE");
+    expect(settlementKind(5, "30")).toBe("JOURNAL");
+    expect(settlementKind(5, "46")).toBe("OTHER");
+    expect(settlementKind(0, "")).toBe("OTHER");
+  });
+  it("counts an on-account payment matched later by the day it was received", () => {
+    expect(toSettlement(sapRow({}))).toMatchObject({ kind: "PAYMENT", amount: 300, documentDate: "2026-11-05", reconciledOn: "2026-11-20", means: "Cash", postDated: 0 });
+  });
+  it("shares the invoice's amount across the documents on the other side", () => {
+    expect(toSettlement(sapRow({ weight: 750, totalWeight: 1000 })).amount).toBe(225);
+    expect(toSettlement(sapRow({ otherTransId: 0, otherType: "", weight: 0, totalWeight: 0 }))).toMatchObject({ kind: "OTHER", amount: 300, means: "Matched to other invoices only" });
+  });
+  it("marks post-dated cheques, journals and credit notes", () => {
+    expect(toSettlement(sapRow({ cash: 0, cheque: 300, postDatedCheques: 300, chequeDueOn: "2026-12-01" }))).toMatchObject({ postDated: 300, chequeDueOn: "2026-12-01", means: "Post-dated cheque" });
+    expect(toSettlement(sapRow({ otherType: "30", memo: "M-Pesa receipts" }))).toMatchObject({ kind: "JOURNAL", postDated: 0, paymentDate: null, means: "Journal entry", memo: "M-Pesa receipts" });
+    expect(toSettlement(sapRow({ otherType: "14" })).means).toBe("Credit note");
+  });
+  it("keeps a cancelled matching negative so it nets out", () => {
+    expect(toSettlement(sapRow({ reconType: 7, invoiceAmount: -300 }))).toMatchObject({ amount: -300, reconType: 7 });
   });
 });
 
 describe("buildBundles", () => {
   const invoice = { docEntry: 1, docNum: "100", docDate: "2026-11-05", dueDate: null, cardCode: "C1", cardName: "Shop", salesEmployee: "Rep", docTotal: 300, paidToDate: 300, open: false };
-  it("splits an invoice across principals by line gross and attaches its payments", () => {
+  it("splits an invoice across principals by line gross and attaches its settlements", () => {
     const [bundle] = buildBundles(
       [invoice],
       [
@@ -63,26 +98,26 @@ describe("buildBundles", () => {
         { docEntry: 1, itemCode: "M2", itemName: "", whsCode: null, gross: 100 },
         { docEntry: 1, itemCode: "N1", itemName: "", whsCode: null, gross: 100 },
       ],
-      [{ paymentEntry: 7, lineId: 0, docEntry: 1, paymentNo: "9", receivedOn: "2026-11-05", paymentDate: "2026-11-30", applied: 300, paymentTotal: 300, cash: 0, transfer: 0, cheque: 300, card: 0, postDatedCheques: 300, chequeDueOn: "2026-11-30", canceledOn: null }],
+      [sapRow({ cash: 0, cheque: 300, postDatedCheques: 300, chequeDueOn: "2026-11-30" })],
       (line) => (line.itemCode.startsWith("M") ? "Mars-Nairobi" : "Nestle-Nairobi")
     );
     expect(bundle.shares).toEqual([{ principal: "Mars-Nairobi", gross: 200 }, { principal: "Nestle-Nairobi", gross: 100 }]);
-    expect(bundle.payments[0]).toMatchObject({ postDated: 300, chequeDueOn: "2026-11-30", means: "Post-dated cheque" });
+    expect(bundle.settlements[0]).toMatchObject({ postDated: 300, chequeDueOn: "2026-11-30", means: "Post-dated cheque" });
   });
   it("puts an invoice without lines under Unallocated", () => {
     const [bundle] = buildBundles([invoice], [], [], () => "x");
     expect(bundle.shares).toEqual([{ principal: UNALLOCATED_PRINCIPAL, gross: 300 }]);
-    expect(bundle.payments).toEqual([]);
+    expect(bundle.settlements).toEqual([]);
   });
 });
 
 describe("figures", () => {
   it("derives total debts, collected and net debts so sales add up", () => {
-    const f = finishFigures({ ...emptyFigures(), sales: 1000, paidOnDelivery: 400, pdcWithin30: 200, collectedLater: 100, creditsAndAdjustments: 50, uncollected: 250, pdcNotYetDue: 150, unallocatedPayments: 30 });
+    const f = finishFigures({ ...emptyFigures(), sales: 1000, paidOnDelivery: 400, pdcWithin30: 200, collectedLater: 50, creditNotes: 30, journalEntries: 50, otherAdjustments: 20, uncollected: 250, pdcNotYetDue: 150, unallocatedPayments: 30 });
     expect(f.totalDebts).toBe(400);
-    expect(f.collected).toBe(550);
+    expect(f.collected).toBe(500);
     expect(f.netDebts).toBe(370);
-    expect(f.collected + f.creditsAndAdjustments + f.totalDebts).toBe(f.sales);
+    expect(f.collected + f.creditNotes + f.journalEntries + f.otherAdjustments + f.totalDebts).toBe(f.sales);
   });
   it("totals principal rows with distinct counts from the caller", () => {
     const a = finishFigures({ ...emptyFigures(), principal: "A", sales: 100, uncollected: 10 });
