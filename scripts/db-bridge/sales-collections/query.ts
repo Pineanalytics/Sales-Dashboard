@@ -1,9 +1,12 @@
 // SAP reads for the Sales Collection module (lib/salesCollections.ts). Read-only SELECTs, with the provisioned read-only login.
-//   - invoices: OINV, not cancelled, by TaxDate (the date every other sales module uses), with what SAP says is paid today
-//   - lines:    INV1 gross (incl. VAT) per item and warehouse, so the sync can split each invoice across principals
-//   - payments: every incoming-payment application to those invoices (RCT2 on ORCT), cancelled ones included (with the day they
-//               were cancelled: ORCT.UpdateDate, as asAtAgeing.ts found), plus the part paid by post-dated cheques (RCT1 lines whose
-//               due date is after the day the payment was received, ORCT.CreateDate; ORCT.DocDate is the cheque's own date)
+//   - invoices:    OINV, not cancelled, by TaxDate (the date every other sales module uses), with what SAP says is paid today
+//   - lines:       INV1 gross (incl. VAT) per item and warehouse, so the sync can split each invoice across principals
+//   - settlements: what settled each invoice, from SAP's reconciliations (ITR1 on OITR), whatever their type. Checked against SAP
+//                  for November 2026: of the invoices' reconciliations, 249M were manual matches to payments taken on account,
+//                  85M payments applied directly (the only part RCT2 holds), 70M journal entries and 59M credit notes. Each
+//                  reconciliation's invoice amount is shared across the documents on its other side by their reconciled amounts.
+//                  A payment carries the day it was received (ORCT.CreateDate; ORCT.DocDate is a post-dated cheque's own date) and
+//                  the part paid by cheques dated after that day (RCT1).
 import sql from "mssql";
 
 export interface SapCollectionInvoice {
@@ -27,15 +30,24 @@ export interface SapCollectionLine {
   gross: number;
 }
 
-export interface SapCollectionPayment {
-  paymentEntry: number;
-  lineId: number;
+export interface SapCollectionSettlement {
   docEntry: number;
-  paymentNo: string;
-  receivedOn: string;
-  paymentDate: string;
-  applied: number;
-  /** The payment's own total and how it was paid, to share `applied` between the means. */
+  reconNum: number;
+  reconType: number;
+  reconciledOn: string;
+  /** The invoice's reconciled amount in this reconciliation (negative for a cancellation). */
+  invoiceAmount: number;
+  /** The document on the other side: 0 when the reconciliation has only invoices there. */
+  otherTransId: number;
+  otherType: string;
+  /** Its weight in the reconciliation (absolute reconciled amount) and the total of all weights. */
+  weight: number;
+  totalWeight: number;
+  reference: string;
+  documentDate: string | null;
+  memo: string;
+  /** Payment only. */
+  paymentDate: string | null;
   paymentTotal: number;
   cash: number;
   transfer: number;
@@ -43,7 +55,6 @@ export interface SapCollectionPayment {
   card: number;
   postDatedCheques: number;
   chequeDueOn: string | null;
-  canceledOn: string | null;
 }
 
 const ymd = (value: Date | string | null | undefined): string | null => {
@@ -75,8 +86,8 @@ function request(pool: sql.ConnectionPool, selector: InvoiceSelector): sql.Reque
   return req;
 }
 
-export async function fetchCollectionData(pool: sql.ConnectionPool, selector: InvoiceSelector): Promise<{ invoices: SapCollectionInvoice[]; lines: SapCollectionLine[]; payments: SapCollectionPayment[] }> {
-  const [invoiceResult, lineResult, paymentResult] = await Promise.all([
+export async function fetchCollectionData(pool: sql.ConnectionPool, selector: InvoiceSelector): Promise<{ invoices: SapCollectionInvoice[]; lines: SapCollectionLine[]; settlements: SapCollectionSettlement[] }> {
+  const [invoiceResult, lineResult, settlementResult] = await Promise.all([
     request(pool, selector).query(`
       SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
       SELECT T0.DocEntry, T0.DocNum, T0.TaxDate, T0.DocDueDate, T0.CardCode, T0.CardName, T0.DocTotal, T0.PaidToDate, T0.DocStatus, S.SlpName
@@ -94,18 +105,37 @@ export async function fetchCollectionData(pool: sql.ConnectionPool, selector: In
     `),
     request(pool, selector).query(`
       SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-      SELECT A.DocNum AS PaymentEntry, A.InvoiceId AS LineId, A.DocEntry AS InvoiceEntry, A.SumApplied,
-             P.DocNum AS PaymentNo, P.CreateDate, P.DocDate, P.Canceled, P.UpdateDate, P.DocTotal AS PaymentTotal,
-             P.CashSum, P.TrsfrSum, P.CheckSum, P.CreditSum, C.PostDated, C.ChequeDue
-      FROM RCT2 A
-      INNER JOIN ORCT P ON P.DocEntry = A.DocNum
-      INNER JOIN OINV T0 ON T0.DocEntry = A.DocEntry
+      WITH inv AS (SELECT T0.DocEntry, T0.TransId FROM OINV T0 WHERE ${where(selector, "T0")}),
+      ir AS (
+        SELECT inv.DocEntry, I.ReconNum, SUM(I.ReconSum) AS InvoiceAmount
+        FROM ITR1 I INNER JOIN inv ON inv.TransId = I.TransId
+        GROUP BY inv.DocEntry, I.ReconNum
+      ),
+      other AS (
+        SELECT C.ReconNum, C.TransId, J.TransType, SUM(ABS(C.ReconSum)) AS Weight
+        FROM (SELECT DISTINCT ReconNum FROM ir) rn
+        INNER JOIN ITR1 C ON C.ReconNum = rn.ReconNum
+        INNER JOIN OJDT J ON J.TransId = C.TransId
+        WHERE J.TransType <> '13'
+        GROUP BY C.ReconNum, C.TransId, J.TransType
+      ),
+      weights AS (SELECT ReconNum, SUM(Weight) AS TotalWeight FROM other GROUP BY ReconNum)
+      SELECT ir.DocEntry, ir.ReconNum, R.ReconType, R.CreateDate AS ReconciledOn, ir.InvoiceAmount,
+             o.TransId AS OtherTransId, o.TransType AS OtherType, o.Weight, w.TotalWeight,
+             J.BaseRef, J.RefDate, J.Memo,
+             P.DocNum AS PaymentNo, P.CreateDate AS ReceivedOn, P.DocDate AS PaymentDate, P.DocTotal AS PaymentTotal,
+             P.CashSum, P.TrsfrSum, P.CheckSum, P.CreditSum, PD.PostDated, PD.ChequeDue
+      FROM ir
+      INNER JOIN OITR R ON R.ReconNum = ir.ReconNum
+      LEFT JOIN other o ON o.ReconNum = ir.ReconNum
+      LEFT JOIN weights w ON w.ReconNum = ir.ReconNum
+      LEFT JOIN OJDT J ON J.TransId = o.TransId
+      LEFT JOIN ORCT P ON o.TransType = '24' AND P.TransId = o.TransId
       OUTER APPLY (
-        SELECT SUM(R.CheckSum) AS PostDated, MAX(R.DueDate) AS ChequeDue
-        FROM RCT1 R
-        WHERE R.DocNum = P.DocEntry AND R.DueDate > CAST(P.CreateDate AS date)
-      ) C
-      WHERE A.InvType = '13' AND ${where(selector, "T0")}
+        SELECT SUM(C1.CheckSum) AS PostDated, MAX(C1.DueDate) AS ChequeDue
+        FROM RCT1 C1
+        WHERE P.DocEntry IS NOT NULL AND C1.DocNum = P.DocEntry AND C1.DueDate > CAST(P.CreateDate AS date)
+      ) PD
     `),
   ]);
 
@@ -129,36 +159,44 @@ export async function fetchCollectionData(pool: sql.ConnectionPool, selector: In
       whsCode: text(r.WhsCode) || null,
       gross: num(r.Gross),
     })),
-    payments: paymentResult.recordset.map((r) => ({
-      paymentEntry: Number(r.PaymentEntry),
-      lineId: Number(r.LineId),
-      docEntry: Number(r.InvoiceEntry),
-      paymentNo: text(r.PaymentNo),
-      receivedOn: ymd(r.CreateDate)!,
-      paymentDate: ymd(r.DocDate) ?? ymd(r.CreateDate)!,
-      applied: num(r.SumApplied),
-      paymentTotal: num(r.PaymentTotal),
-      cash: num(r.CashSum),
-      transfer: num(r.TrsfrSum),
-      cheque: num(r.CheckSum),
-      card: num(r.CreditSum),
-      postDatedCheques: num(r.PostDated),
-      chequeDueOn: ymd(r.ChequeDue),
-      canceledOn: text(r.Canceled).toUpperCase() === "Y" ? ymd(r.UpdateDate) ?? ymd(r.CreateDate) : null,
-    })),
+    settlements: settlementResult.recordset.map((r) => {
+      const isPayment = r.PaymentNo !== null && r.PaymentNo !== undefined;
+      return {
+        docEntry: Number(r.DocEntry),
+        reconNum: Number(r.ReconNum),
+        reconType: Number(r.ReconType),
+        reconciledOn: ymd(r.ReconciledOn)!,
+        invoiceAmount: num(r.InvoiceAmount),
+        otherTransId: r.OtherTransId === null || r.OtherTransId === undefined ? 0 : Number(r.OtherTransId),
+        otherType: text(r.OtherType),
+        weight: num(r.Weight),
+        totalWeight: num(r.TotalWeight),
+        reference: isPayment ? text(r.PaymentNo) : text(r.BaseRef),
+        documentDate: isPayment ? ymd(r.ReceivedOn) : ymd(r.RefDate),
+        memo: text(r.Memo).slice(0, 200),
+        paymentDate: isPayment ? ymd(r.PaymentDate) : null,
+        paymentTotal: num(r.PaymentTotal),
+        cash: num(r.CashSum),
+        transfer: num(r.TrsfrSum),
+        cheque: num(r.CheckSum),
+        card: num(r.CreditSum),
+        postDatedCheques: num(r.PostDated),
+        chequeDueOn: ymd(r.ChequeDue),
+      };
+    }),
   };
 }
 
-/** Invoices outside the regular window whose payments changed lately (a payment received, applied or cancelled on or after
- *  `since`), or that SAP itself updated (a credit note or reconciliation): their paid amounts are refreshed by DocEntry. */
+/** Invoices outside the regular window that SAP reconciled (or un-reconciled) on or after `since`, or updated itself: their settled
+ *  and outstanding amounts are refreshed by DocEntry. */
 export async function fetchRecentlyChangedInvoices(pool: sql.ConnectionPool, since: Date, before: Date): Promise<number[]> {
   const result = await pool.request().input("Since", sql.Date, since).input("Before", sql.Date, before).query(`
     SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-    SELECT DISTINCT A.DocEntry
-    FROM RCT2 A
-    INNER JOIN ORCT P ON P.DocEntry = A.DocNum
-    INNER JOIN OINV T0 ON T0.DocEntry = A.DocEntry
-    WHERE A.InvType = '13' AND T0.TaxDate < @Before AND (P.CreateDate >= @Since OR P.UpdateDate >= @Since)
+    SELECT DISTINCT T0.DocEntry
+    FROM OITR R
+    INNER JOIN ITR1 I ON I.ReconNum = R.ReconNum
+    INNER JOIN OINV T0 ON T0.TransId = I.TransId
+    WHERE R.CreateDate >= @Since AND T0.TaxDate < @Before
     UNION
     SELECT T0.DocEntry FROM OINV T0 WHERE T0.TaxDate < @Before AND T0.UpdateDate >= @Since
   `);

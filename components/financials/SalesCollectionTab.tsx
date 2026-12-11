@@ -49,7 +49,9 @@ function Row({ label, f, total }: { label: string; f: CollectionFigures; total?:
       <Td align="right"><Cell value={f.pdcWithin30} sales={f.sales} /></Td>
       <Td align="right"><Cell value={f.pdcOver30} sales={f.sales} /></Td>
       <Td align="right"><Cell value={f.collectedLater} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.creditsAndAdjustments} sales={f.sales} /></Td>
+      <Td align="right"><Cell value={f.creditNotes} sales={f.sales} /></Td>
+      <Td align="right"><Cell value={f.journalEntries} sales={f.sales} /></Td>
+      <Td align="right"><Cell value={f.otherAdjustments} sales={f.sales} /></Td>
       <Td align="right"><div className="font-semibold">{formatNumber(f.uncollected)}</div><div className="text-[10px] opacity-70">{pctText(f.uncollected, f.sales)} · {formatNumber(f.uncollectedInvoices)} inv.</div></Td>
       <Td align="right"><Cell value={f.totalDebts} sales={f.sales} emphasis /></Td>
       <Td align="right"><Cell value={f.unallocatedPayments} sales={f.sales} /></Td>
@@ -172,7 +174,7 @@ export function SalesCollectionTab() {
           <a
             href={`/api/receivables/sales-collection/export${query ? `?${query}` : ""}`}
             className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-4 py-2 text-xs font-semibold text-white transition-all duration-300 hover:shadow-cyan-glow"
-            title="Excel report: summary, by principal, every invoice, every payment applied to them and unallocated payments, for the filters below"
+            title="Excel report: summary, by principal, every invoice, everything that settled them and unallocated payments, for the filters below"
           >
             Export to Excel
           </a>
@@ -221,7 +223,7 @@ export function SalesCollectionTab() {
           {updating ? <span className="text-xs text-muted">Updating…</span> : null}
         </div>
         <p className="-mt-2 text-[11px] text-muted">
-          Invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}, with the payments received {f.asAtIsToday ? "up to today" : `up to ${dayLabel(f.asAt)}`}. Paid on delivery is a
+          Invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}, with what SAP matched to them {f.asAtIsToday ? "up to today" : `up to ${dayLabel(f.asAt)}`}. Paid on delivery is a
           payment received within {summary.rules.onDeliveryDays} day of the invoice; a post-dated cheque is one dated after the day it was received, counted within or over {summary.rules.pdcWindowDays} days
           of the invoice date. Every % is of sales.{!f.asAtIsToday ? " Unallocated payments are as of today." : ""}
         </p>
@@ -256,7 +258,9 @@ export function SalesCollectionTab() {
               <Th align="right">PDC ≤ 30 Days</Th>
               <Th align="right">PDC &gt; 30 Days</Th>
               <Th align="right">Collected Later</Th>
-              <Th align="right">Credit Notes &amp; Adj.</Th>
+              <Th align="right">Credit Notes</Th>
+              <Th align="right">Journal Entries</Th>
+              <Th align="right">Other Adj.</Th>
               <Th align="right">Uncollected</Th>
               <Th align="right">Total Debts</Th>
               <Th align="right">Unallocated Payments</Th>
@@ -270,7 +274,7 @@ export function SalesCollectionTab() {
                 </tr>
               ))}
               {summary.byPrincipal.length === 0 ? (
-                <tr><td colSpan={12} className="px-3 py-6 text-center text-muted">No invoices for this selection.</td></tr>
+                <tr><td colSpan={14} className="px-3 py-6 text-center text-muted">No invoices for this selection.</td></tr>
               ) : null}
             </tbody>
             {summary.byPrincipal.length > 0 ? (
@@ -282,8 +286,9 @@ export function SalesCollectionTab() {
             ) : null}
           </TableWrap>
           <p className="mt-2 text-[11px] text-muted">
-            Sales = collected + credit notes &amp; adjustments + total debts. Credit notes &amp; adjustments are what SAP marks paid that is not a payment; unallocated payments are payments dated in
-            the period not yet applied to any invoice, shared across the customer&apos;s principals by what it was invoiced. Net debts = total debts − unallocated payments.
+            Sales = collected + credit notes + journal entries + other adjustments + total debts. Payments count by the day they were received, whether SAP applied them to the
+            invoice directly or they were taken on account and matched later; journal entries are journals matched to the invoice (their memos are in the Excel report). Unallocated
+            payments are payments dated in the period not yet matched to any invoice, shared across the customer&apos;s principals by what it was invoiced. Net debts = total debts − unallocated payments.
           </p>
         </div>
       </div>

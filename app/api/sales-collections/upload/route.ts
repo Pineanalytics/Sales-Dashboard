@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/db";
-import type { CollectionInvoiceBundle, CollectionPaymentRecord, CollectionShare } from "@/lib/salesCollections";
+import type { CollectionInvoiceBundle, CollectionSettlementRecord, CollectionShare } from "@/lib/salesCollections";
 
 export const runtime = "nodejs";
 
-// Receives SAP invoices with their principal split and payment applications from scripts/db-bridge/sales-collections-sync.ts.
-//   { mode: "chunk", syncToken, invoices: [...] }  upsert each invoice and replace its shares and payments
+// Receives SAP invoices with their principal split and what settled them (reconciliations) from scripts/db-bridge/sales-collections-sync.ts.
+//   { mode: "chunk", syncToken, invoices: [...] }  upsert each invoice and replace its shares and settlements
 //   { mode: "finalize", syncToken, period: { year, monthIndex }, invoiceCount }
 //        when every invoice of the month read is stored under the token, delete the month's invoices from older runs (cancelled in
 //        SAP) and mark the month as held
@@ -36,11 +36,14 @@ function isShare(v: unknown): v is CollectionShare {
   return typeof v === "object" && v !== null && isText(r.principal) && isNum(r.gross);
 }
 
-function isPayment(v: unknown): v is CollectionPaymentRecord {
+const KINDS = new Set(["PAYMENT", "CREDIT_NOTE", "JOURNAL", "OTHER"]);
+
+function isSettlement(v: unknown): v is CollectionSettlementRecord {
   const r = v as Record<string, unknown>;
   return (
-    typeof v === "object" && v !== null && isInt(r.paymentEntry) && isInt(r.lineId) && isString(r.paymentNo) && isDay(r.receivedOn) && isDay(r.paymentDate) &&
-    isNum(r.applied) && isNum(r.postDated) && isDayOrNull(r.chequeDueOn) && isDayOrNull(r.canceledOn) && isText(r.means)
+    typeof v === "object" && v !== null && isInt(r.reconNum) && isInt(r.otherTransId) && isInt(r.reconType) && isDay(r.reconciledOn) &&
+    typeof r.kind === "string" && KINDS.has(r.kind) && isNum(r.amount) && isString(r.reference) && isDayOrNull(r.documentDate) &&
+    isDayOrNull(r.paymentDate) && isNum(r.postDated) && isDayOrNull(r.chequeDueOn) && isText(r.means) && isString(r.memo)
   );
 }
 
@@ -49,7 +52,7 @@ function isInvoice(v: unknown): v is CollectionInvoiceBundle {
   return (
     typeof v === "object" && v !== null && isInt(r.docEntry) && isString(r.docNum) && isDay(r.docDate) && isDayOrNull(r.dueDate) && isText(r.cardCode) &&
     isString(r.cardName) && isString(r.salesEmployee) && isNum(r.docTotal) && isNum(r.paidToDate) && typeof r.open === "boolean" &&
-    Array.isArray(r.shares) && r.shares.length > 0 && r.shares.every(isShare) && Array.isArray(r.payments) && r.payments.every(isPayment)
+    Array.isArray(r.shares) && r.shares.length > 0 && r.shares.every(isShare) && Array.isArray(r.settlements) && r.settlements.every(isSettlement)
   );
 }
 
@@ -68,7 +71,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `"docEntries" must be 1-${MAX_REMOVE} integers.` }, { status: 400 });
     }
     const docEntries = ids as number[];
-    const [, , removed] = await prisma.$transaction([
+    const [, , , removed] = await prisma.$transaction([
+      prisma.salesCollectionSettlement.deleteMany({ where: { docEntry: { in: docEntries } } }),
       prisma.salesCollectionPayment.deleteMany({ where: { docEntry: { in: docEntries } } }),
       prisma.salesCollectionShare.deleteMany({ where: { docEntry: { in: docEntries } } }),
       prisma.salesCollectionInvoice.deleteMany({ where: { docEntry: { in: docEntries } } }),
@@ -93,6 +97,7 @@ export async function POST(req: NextRequest) {
     const stale = (await prisma.salesCollectionInvoice.findMany({ where: { docDate: inMonth, syncToken: { not: syncToken } }, select: { docEntry: true } })).map((r) => r.docEntry);
     if (stale.length > 0) {
       await prisma.$transaction([
+        prisma.salesCollectionSettlement.deleteMany({ where: { docEntry: { in: stale } } }),
         prisma.salesCollectionPayment.deleteMany({ where: { docEntry: { in: stale } } }),
         prisma.salesCollectionShare.deleteMany({ where: { docEntry: { in: stale } } }),
         prisma.salesCollectionInvoice.deleteMany({ where: { docEntry: { in: stale } } }),
@@ -111,7 +116,7 @@ export async function POST(req: NextRequest) {
   const docEntries = list.map((i) => i.docEntry);
   const headers = JSON.stringify(list.map((i) => ({ docEntry: i.docEntry, docNum: i.docNum, docDate: i.docDate, dueDate: i.dueDate, cardCode: i.cardCode, cardName: i.cardName, salesEmployee: i.salesEmployee, docTotal: i.docTotal, paidToDate: i.paidToDate, open: i.open })));
   const shares = JSON.stringify(list.flatMap((i) => i.shares.map((s) => ({ docEntry: i.docEntry, ...s }))));
-  const payments = JSON.stringify(list.flatMap((i) => i.payments.map((p) => ({ docEntry: i.docEntry, ...p }))));
+  const settlements = JSON.stringify(list.flatMap((i) => i.settlements.map((p) => ({ docEntry: i.docEntry, ...p }))));
   try {
     await prisma.$transaction(
       async (tx) => {
@@ -124,18 +129,20 @@ export async function POST(req: NextRequest) {
             "open" = EXCLUDED."open", "syncToken" = EXCLUDED."syncToken", "updatedAt" = now()
         `;
         await tx.salesCollectionShare.deleteMany({ where: { docEntry: { in: docEntries } } });
+        await tx.salesCollectionSettlement.deleteMany({ where: { docEntry: { in: docEntries } } });
+        // The superseded per-payment table: cleared as invoices are re-synced.
         await tx.salesCollectionPayment.deleteMany({ where: { docEntry: { in: docEntries } } });
         await tx.$executeRaw`
           INSERT INTO "SalesCollectionShare" ("docEntry", principal, gross)
           SELECT r."docEntry", r.principal, r.gross FROM jsonb_to_recordset(${shares}::jsonb) AS r("docEntry" integer, principal text, gross double precision)
         `;
         await tx.$executeRaw`
-          INSERT INTO "SalesCollectionPayment" ("paymentEntry", "lineId", "docEntry", "paymentNo", "receivedOn", "paymentDate", applied, "postDated", "chequeDueOn", "canceledOn", means)
-          SELECT r."paymentEntry", r."lineId", r."docEntry", r."paymentNo", r."receivedOn", r."paymentDate", r.applied, r."postDated", r."chequeDueOn", r."canceledOn", r.means
-          FROM jsonb_to_recordset(${payments}::jsonb) AS r("paymentEntry" integer, "lineId" integer, "docEntry" integer, "paymentNo" text, "receivedOn" date, "paymentDate" date, applied double precision, "postDated" double precision, "chequeDueOn" date, "canceledOn" date, means text)
-          ON CONFLICT ("paymentEntry", "lineId") DO UPDATE SET "docEntry" = EXCLUDED."docEntry", "paymentNo" = EXCLUDED."paymentNo", "receivedOn" = EXCLUDED."receivedOn",
-            "paymentDate" = EXCLUDED."paymentDate", applied = EXCLUDED.applied, "postDated" = EXCLUDED."postDated", "chequeDueOn" = EXCLUDED."chequeDueOn",
-            "canceledOn" = EXCLUDED."canceledOn", means = EXCLUDED.means
+          INSERT INTO "SalesCollectionSettlement" ("docEntry", "reconNum", "otherTransId", "reconType", "reconciledOn", kind, amount, reference, "documentDate", "paymentDate", "postDated", "chequeDueOn", means, memo)
+          SELECT r."docEntry", r."reconNum", r."otherTransId", r."reconType", r."reconciledOn", r.kind, r.amount, r.reference, r."documentDate", r."paymentDate", r."postDated", r."chequeDueOn", r.means, r.memo
+          FROM jsonb_to_recordset(${settlements}::jsonb) AS r("docEntry" integer, "reconNum" integer, "otherTransId" integer, "reconType" integer, "reconciledOn" date, kind text, amount double precision, reference text, "documentDate" date, "paymentDate" date, "postDated" double precision, "chequeDueOn" date, means text, memo text)
+          ON CONFLICT ("docEntry", "reconNum", "otherTransId") DO UPDATE SET "reconType" = EXCLUDED."reconType", "reconciledOn" = EXCLUDED."reconciledOn", kind = EXCLUDED.kind,
+            amount = EXCLUDED.amount, reference = EXCLUDED.reference, "documentDate" = EXCLUDED."documentDate", "paymentDate" = EXCLUDED."paymentDate",
+            "postDated" = EXCLUDED."postDated", "chequeDueOn" = EXCLUDED."chequeDueOn", means = EXCLUDED.means, memo = EXCLUDED.memo
         `;
       },
       { timeout: 60_000 }
