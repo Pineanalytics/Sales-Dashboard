@@ -8,6 +8,14 @@ import {
   PRODUCT_FEED_COLUMNS,
   PRODUCT_MASTER_FEED,
   PRODUCT_SUPPLIER_COLUMNS,
+  PRINCIPAL_DAILY_COLUMNS,
+  PRINCIPAL_DAILY_FEED,
+  PRINCIPAL_DEBT_COLUMNS,
+  PRINCIPAL_DEBT_FEED,
+  PRINCIPAL_OUTLET_COLUMNS,
+  PRINCIPAL_OUTLETS_FEED,
+  PRINCIPAL_SKU_COLUMNS,
+  PRINCIPAL_SKUS_FEED,
   REP_CALL_COLUMNS,
   REP_CALLS_FEED,
   REP_DAY_COLUMNS,
@@ -27,6 +35,8 @@ import { loadProductMasterData, productMasterCsv, type ProductMasterData } from 
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
 import { callBuilders, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
+import { DAILY_BUILDERS, debtBuilders, OUTLET_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
+import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutlets, loadPrincipalSkus } from "@/lib/principalPerformance/load";
 
 function csvResponse(csv: string, period: string, generatedAt: string, rows: number): NextResponse {
   return new NextResponse(csv, {
@@ -196,6 +206,27 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const data = await loadRepDays(period);
       const csv = toCsv(data.rows, columns, repDayBuilders(data.universe.index));
       return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), data.rows.length);
+    }
+    if (feed.id === PRINCIPAL_DAILY_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DAILY_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalDaily(period);
+      return csvResponse(toCsv(data.rows, columns, DAILY_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), data.rows.length);
+    }
+    if (feed.id === PRINCIPAL_OUTLETS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_OUTLET_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalOutlets(period);
+      return csvResponse(toCsv(data.rows, columns, OUTLET_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), data.rows.length);
+    }
+    if (feed.id === PRINCIPAL_SKUS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_SKU_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalSkus(period);
+      return csvResponse(toCsv(data.rows, columns, skuBuilders(data.period)), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), data.rows.length);
+    }
+    if (feed.id === PRINCIPAL_DEBT_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DEBT_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalDebt();
+      if (!data) return NextResponse.json({ error: "The receivables have not been synced yet." }, { status: 503 });
+      return csvResponse(toCsv(data.rows, columns, debtBuilders(data.asOf, data.monthLabels, data.currentMonthLabel)), `As at ${data.asOf}`, new Date().toISOString(), data.rows.length);
     }
     return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
   } catch (error) {

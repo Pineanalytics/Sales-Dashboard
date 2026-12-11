@@ -493,6 +493,105 @@ export const REP_DAYS_FEED: DataFeedDefinition = {
   servedColumns: REP_DAY_COLUMNS,
 };
 
+// ---- Principal performance (lib/principalPerformance): sales, collections, outlets, SKUs and stock by principal, and the Financials
+// Global Ageing by principal. Principal and Principal Brand join them in a workbook.
+
+export const PRINCIPAL_PERIODS = [
+  { value: "month", label: "This month" },
+  { value: "lastmonth", label: "Last month" },
+  { value: "last30", label: "Last 30 days" },
+  { value: "last90", label: "Last 90 days" },
+  { value: "quarter", label: "This quarter" },
+  { value: "ytd", label: "Year to date" },
+];
+
+export const PRINCIPAL_DAILY_COLUMNS = [
+  "Date", "Week Start", "Month", "Weekday", "Principal", "Principal Brand", "Sales", "COGS", "Gross Profit", "GP %",
+  "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices",
+  "Invoices", "Outlets Bought", "SKUs Sold", "Purchased Qty (Pieces)", "Purchased Value",
+];
+
+export const PRINCIPAL_DAILY_FEED: DataFeedDefinition = {
+  id: "principal-daily",
+  label: "Principal Daily Performance",
+  description:
+    "One row per principal per day: sales, COGS and gross profit as Sales Performance shows them (SAP daily sales); invoiced and credit notes incl. VAT and what has been collected on those invoices so far (SAP's paid amount on each invoice, shared across its lines by value, as of the last daily sync), with collection % and what is still owed; invoices, outlets that bought and SKUs sold (SAP invoice lines); and goods purchased (stock receipts less returns). Filter Date for any range inside the period.",
+  defaultColumns: PRINCIPAL_DAILY_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Sales", "COGS", "Gross Profit", "GP %", "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices", "Invoices", "Outlets Bought", "SKUs Sold", "Purchased Qty (Pieces)", "Purchased Value"],
+  dateColumns: ["Date", "Week Start"],
+  defaultPeriod: "month",
+  periods: PRINCIPAL_PERIODS,
+  servedColumns: PRINCIPAL_DAILY_COLUMNS,
+};
+
+export const PRINCIPAL_OUTLET_COLUMNS = [
+  "Date", "Week Start", "Month", "Principal", "Principal Brand", "Outlet Key", "Outlet", "Account Code", "Account", "Sales Employee",
+  "Invoices", "Sales", "Gross Profit", "SKUs Bought", "Qty (Pieces)",
+];
+
+export const PRINCIPAL_OUTLETS_FEED: DataFeedDefinition = {
+  id: "principal-outlets",
+  label: "Principal Outlet Sales",
+  description:
+    "One row per principal, outlet and day from SAP invoice and credit-note lines: the outlet (the SFA customer name on the invoice, else the billing account; Outlet Key matches it ignoring case and spacing), billing account, sales employee, invoices, net sales, gross profit (lines with a purchase price), SKUs bought and pieces. Outlets sold to so far = distinct Outlet Key with Invoices > 0 over the dates you filter; Invoices = 0 means only a return that day.",
+  defaultColumns: PRINCIPAL_OUTLET_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Invoices", "Sales", "Gross Profit", "SKUs Bought", "Qty (Pieces)"],
+  dateColumns: ["Date", "Week Start"],
+  defaultPeriod: "month",
+  periods: PRINCIPAL_PERIODS,
+  servedColumns: PRINCIPAL_OUTLET_COLUMNS,
+};
+
+export const PRINCIPAL_SKU_COLUMNS = [
+  "Principal", "Principal Brand", "Item Code", "Item Name", "Item Group", "Rank", "ABC Class", "SKU Status", "Status Reason",
+  "Sales", "Share Of Principal %", "Cumulative Share %", "Gross Profit", "GP %", "Sold Qty (Pieces)", "Cases", "Outlets", "Invoices",
+  "Days Sold", "Last Sold", "Comparison Sales", "Growth %", "Purchased Qty (Pieces)", "Purchased Value", "Net Qty Movement (Purchased - Sold)",
+  "Sell-through %", "On Hand Qty (Pieces)", "On Hand Value", "Days Cover", "Stock Action", "Period Start", "Period End", "Comparison Start", "Comparison End",
+];
+
+export const PRINCIPAL_SKUS_FEED: DataFeedDefinition = {
+  id: "principal-skus",
+  label: "Principal SKU Performance & Stock",
+  description:
+    "One row per principal and SKU sold, bought or held: sales, share and ABC class within the principal (A = top 80% of its sales, B = next 15%, C = the rest), gross profit, pieces, cases, outlets, days sold, growth on the comparison period (the same days of the previous month, quarter or year; the days just before for a rolling period), and SKU Status: Bad when not selling while stock is held or was bought, selling at a loss, or down 30%+; Good when a class-A seller holding up, or up 20%+; Average otherwise. Stock: purchased (pieces and value) vs sold, net movement, sell-through, and on hand now with days cover and the Stock module's action.",
+  defaultColumns: PRINCIPAL_SKU_COLUMNS,
+  defaultRenames: {},
+  numberColumns: [
+    "Rank", "Sales", "Share Of Principal %", "Cumulative Share %", "Gross Profit", "GP %", "Sold Qty (Pieces)", "Cases", "Outlets", "Invoices", "Days Sold",
+    "Comparison Sales", "Growth %", "Purchased Qty (Pieces)", "Purchased Value", "Net Qty Movement (Purchased - Sold)", "Sell-through %", "On Hand Qty (Pieces)",
+    "On Hand Value", "Days Cover",
+  ],
+  dateColumns: ["Last Sold", "Period Start", "Period End", "Comparison Start", "Comparison End"],
+  defaultPeriod: "month",
+  periods: PRINCIPAL_PERIODS,
+  servedColumns: PRINCIPAL_SKU_COLUMNS,
+};
+
+const AGEING_MONTH_COLUMNS = Array.from({ length: 12 }, (_, i) => `${i + 1} Month${i === 0 ? "" : "s"} Ago`);
+
+export const PRINCIPAL_DEBT_COLUMNS = [
+  "As Of", "Principal", "Principal Brand", "Total Debts", "Balance Due", "PDQ Cheques", "Future", "Current Month", "Current Month Label",
+  ...AGEING_MONTH_COLUMNS.flatMap((c) => [c, `${c} Label`]),
+  "Over 12 Months", "Over 3 Months Share %",
+];
+
+export const PRINCIPAL_DEBT_FEED: DataFeedDefinition = {
+  id: "principal-debt",
+  label: "Principal Debt (Global Ageing)",
+  description:
+    "The Financials module's Global Ageing report by principal, as at the last receivables sync: Total Debts (Balance Due + PDQ cheques held), Balance Due, PDQ Cheques, and the debt by the month of the invoice (Future, Current Month, 1 to 12 months ago, Over 12 months), each month column with its label, plus a Total row. The principal is SAP's customer Property, inferred from what the customer buys where SAP has none, as on the Financials page. No period: always today's position.",
+  defaultColumns: PRINCIPAL_DEBT_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Total Debts", "Balance Due", "PDQ Cheques", "Future", "Current Month", ...AGEING_MONTH_COLUMNS, "Over 12 Months", "Over 3 Months Share %"],
+  dateColumns: ["As Of"],
+  defaultPeriod: "",
+  periods: [],
+  servedColumns: PRINCIPAL_DEBT_COLUMNS,
+  noPeriodNote: "No period: always the debt as at the last receivables sync (every 30 minutes).",
+};
+
 export const DATA_FEEDS: DataFeedDefinition[] = [
   OUTLET_MASTER_FEED,
   PRODUCT_MASTER_FEED,
@@ -501,6 +600,10 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,
+  PRINCIPAL_DAILY_FEED,
+  PRINCIPAL_OUTLETS_FEED,
+  PRINCIPAL_SKUS_FEED,
+  PRINCIPAL_DEBT_FEED,
 ];
 
 export function dataFeedById(id: string): DataFeedDefinition | null {
