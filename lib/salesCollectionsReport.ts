@@ -44,11 +44,35 @@ function invoiceFiguresCte(filters: SalesCollectionFilters): Prisma.Sql {
       SELECT i.* FROM "SalesCollectionInvoice" i
       WHERE i."docDate" BETWEEN ${filters.from}::date AND ${filters.to}::date AND i."docDate" <= ${filters.asAt}::date
     ),
+    -- Each reconciliation of each invoice, shared across the documents on its other side by weight (a reconciliation with only
+    -- invoices there counts whole as OTHER). The documents are stored once per reconciliation, so this is where they multiply out.
+    pay_raw AS (
+      SELECT r."docEntry", inv."docDate" AS "invoiceDate", r."reconNum", r."reconType", r."reconciledOn", r.amount AS "reconAmount",
+        d."otherTransId", d.kind, d.weight, d.reference, d.means, d.memo, d."documentDate", d."paymentDate", d."postDatedShare", d."chequeDueOn",
+        SUM(d.weight) OVER (PARTITION BY r."docEntry", r."reconNum") AS "totalWeight",
+        ROW_NUMBER() OVER (PARTITION BY r."docEntry", r."reconNum" ORDER BY d."otherTransId") AS rn
+      FROM "SalesCollectionRecon" r
+      JOIN inv ON inv."docEntry" = r."docEntry"
+      LEFT JOIN "SalesCollectionReconDoc" d ON d."reconNum" = r."reconNum"
+    ),
+    pay_amount AS (
+      SELECT p.*,
+        CASE WHEN p."otherTransId" IS NULL OR NOT (p."totalWeight" > 0) THEN p."reconAmount" ELSE p."reconAmount" * p.weight / p."totalWeight" END AS amount
+      FROM pay_raw p
+      -- With documents but a zero total weight, keep a single row so the amount is not counted once per document.
+      WHERE p."totalWeight" > 0 OR p.rn = 1
+    ),
     pay AS (
-      SELECT st.*, inv."docDate" AS "invoiceDate", COALESCE(st."documentDate", st."reconciledOn") AS "receivedOn",
-        (st."reconciledOn" <= ${filters.asAt}::date) AS counted
-      FROM "SalesCollectionSettlement" st
-      JOIN inv ON inv."docEntry" = st."docEntry"
+      SELECT p."docEntry", p."invoiceDate", p."reconNum", p."reconType", p."reconciledOn", p.amount,
+        CASE WHEN p."otherTransId" IS NOT NULL AND p."totalWeight" > 0 THEN p.kind ELSE 'OTHER' END AS kind,
+        COALESCE(p."otherTransId", 0) AS "otherTransId",
+        COALESCE(p.reference, '') AS reference,
+        CASE WHEN p."otherTransId" IS NULL THEN 'Matched to other invoices only' ELSE p.means END AS means,
+        COALESCE(p.memo, '') AS memo, p."paymentDate", p."chequeDueOn",
+        p.amount * COALESCE(p."postDatedShare", 0) AS "postDated",
+        COALESCE(p."documentDate", p."reconciledOn") AS "receivedOn",
+        (p."reconciledOn" <= ${filters.asAt}::date) AS counted
+      FROM pay_amount p
     ),
     pay_by_invoice AS (
       SELECT "docEntry",

@@ -24,17 +24,24 @@ export interface CollectionShare {
 
 export type SettlementKind = "PAYMENT" | "CREDIT_NOTE" | "JOURNAL" | "OTHER";
 
-export interface CollectionSettlementRecord {
+/** An invoice's amount in one SAP reconciliation (negative for a cancellation, ReconType 7). */
+export interface CollectionReconRecord {
   reconNum: number;
-  otherTransId: number;
   reconType: number;
   reconciledOn: string;
-  kind: SettlementKind;
   amount: number;
+}
+
+/** A document on the other side of a reconciliation, stored once per reconciliation (see SalesCollectionReconDoc). */
+export interface CollectionReconDocRecord {
+  reconNum: number;
+  otherTransId: number;
+  kind: SettlementKind;
+  weight: number;
   reference: string;
   documentDate: string | null;
   paymentDate: string | null;
-  postDated: number;
+  postDatedShare: number;
   chequeDueOn: string | null;
   means: string;
   memo: string;
@@ -52,7 +59,7 @@ export interface CollectionInvoiceBundle {
   paidToDate: number;
   open: boolean;
   shares: CollectionShare[];
-  settlements: CollectionSettlementRecord[];
+  recons: CollectionReconRecord[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -71,31 +78,25 @@ export function paymentMeans(payment: { cash: number; transfer: number; cheque: 
   return used.length === 1 ? used[0][0] : "Mixed";
 }
 
-/** The part of a settlement paid by post-dated cheques: the payment's post-dated cheques shared pro rata over everything it paid. */
-export function postDatedPart(amount: number, paymentTotal: number, postDatedCheques: number): number {
-  if (!(paymentTotal > 0) || !(postDatedCheques > 0) || amount === 0) return 0;
-  return round2(amount * Math.min(1, postDatedCheques / paymentTotal));
+/** The fraction of a payment paid by post-dated cheques (0 to 1). */
+export function postDatedShare(paymentTotal: number, postDatedCheques: number): number {
+  if (!(paymentTotal > 0) || !(postDatedCheques > 0)) return 0;
+  return Math.min(1, Math.round((postDatedCheques / paymentTotal) * 1e6) / 1e6);
 }
 
 /** What kind of document settled the invoice, from its journal transaction type. */
-export function settlementKind(otherTransId: number, otherType: string): SettlementKind {
-  if (!otherTransId) return "OTHER";
+export function settlementKind(otherType: string): SettlementKind {
   if (otherType === "24") return "PAYMENT";
   if (otherType === "14") return "CREDIT_NOTE";
   if (otherType === "30") return "JOURNAL";
   return "OTHER";
 }
 
-export interface SapSettlementRow {
-  docEntry: number;
+export interface SapReconDocRow {
   reconNum: number;
-  reconType: number;
-  reconciledOn: string;
-  invoiceAmount: number;
   otherTransId: number;
   otherType: string;
   weight: number;
-  totalWeight: number;
   reference: string;
   documentDate: string | null;
   memo: string;
@@ -109,46 +110,54 @@ export interface SapSettlementRow {
   chequeDueOn: string | null;
 }
 
-/** One settlement from a SAP reconciliation row: the invoice's reconciled amount shared to this document by its weight. */
-export function toSettlement(row: SapSettlementRow): CollectionSettlementRecord {
-  const kind = settlementKind(row.otherTransId, row.otherType);
-  const amount = round2(row.otherTransId && row.totalWeight > 0 ? (row.invoiceAmount * row.weight) / row.totalWeight : row.invoiceAmount);
-  const postDated = kind === "PAYMENT" ? postDatedPart(amount, row.paymentTotal, row.postDatedCheques) : 0;
+export function toReconDoc(row: SapReconDocRow): CollectionReconDocRecord {
+  const kind = settlementKind(row.otherType);
+  const share = kind === "PAYMENT" ? postDatedShare(row.paymentTotal, row.postDatedCheques) : 0;
   const means =
-    kind === "PAYMENT"
-      ? postDated !== 0 && Math.abs(postDated) >= Math.abs(amount) - 0.005
-        ? "Post-dated cheque"
-        : paymentMeans(row)
-      : kind === "CREDIT_NOTE"
-        ? "Credit note"
-        : kind === "JOURNAL"
-          ? "Journal entry"
-          : row.otherTransId
-            ? `SAP document type ${row.otherType || "?"}`
-            : "Matched to other invoices only";
+    kind === "PAYMENT" ? (share >= 0.9999 ? "Post-dated cheque" : paymentMeans(row)) : kind === "CREDIT_NOTE" ? "Credit note" : kind === "JOURNAL" ? "Journal entry" : `SAP document type ${row.otherType || "?"}`;
   return {
     reconNum: row.reconNum,
     otherTransId: row.otherTransId,
-    reconType: row.reconType,
-    reconciledOn: row.reconciledOn,
     kind,
-    amount,
+    weight: round2(row.weight),
     reference: row.reference,
     documentDate: row.documentDate,
     paymentDate: kind === "PAYMENT" ? row.paymentDate : null,
-    postDated,
-    chequeDueOn: postDated !== 0 ? row.chequeDueOn : null,
+    postDatedShare: share,
+    chequeDueOn: share > 0 ? row.chequeDueOn : null,
     means,
     memo: row.memo,
   };
 }
 
+/** Shares each invoice's reconciled amounts across the documents on the other side by weight (a reconciliation with nothing but
+ *  invoices there counts as OTHER), totalled by kind, with the post-dated part. The same rule the report's SQL applies. */
+export function allocateRecons(recons: CollectionReconRecord[], docs: CollectionReconDocRecord[]): Record<SettlementKind, number> & { postDated: number } {
+  const byRecon = new Map<number, CollectionReconDocRecord[]>();
+  for (const doc of docs) byRecon.set(doc.reconNum, [...(byRecon.get(doc.reconNum) ?? []), doc]);
+  const out = { PAYMENT: 0, CREDIT_NOTE: 0, JOURNAL: 0, OTHER: 0, postDated: 0 };
+  for (const recon of recons) {
+    const list = byRecon.get(recon.reconNum) ?? [];
+    const total = list.reduce((sum, doc) => sum + doc.weight, 0);
+    if (list.length === 0 || !(total > 0)) {
+      out.OTHER += recon.amount;
+      continue;
+    }
+    for (const doc of list) {
+      const amount = (recon.amount * doc.weight) / total;
+      out[doc.kind] += amount;
+      out.postDated += amount * doc.postDatedShare;
+    }
+  }
+  return out;
+}
+
 /** Groups SAP's rows into one bundle per invoice; `principalOf` resolves a line's principal (the SalesLine rule). An invoice with
  *  no lines, or lines that net to nothing, goes to "Unallocated" whole. */
 export function buildBundles(
-  invoices: Omit<CollectionInvoiceBundle, "shares" | "settlements">[],
+  invoices: Omit<CollectionInvoiceBundle, "shares" | "recons">[],
   lines: { docEntry: number; itemCode: string; itemName: string; whsCode: string | null; gross: number }[],
-  settlements: SapSettlementRow[],
+  recons: (CollectionReconRecord & { docEntry: number })[],
   principalOf: (line: { itemCode: string; itemName: string; whsCode: string | null }) => string
 ): CollectionInvoiceBundle[] {
   const sharesByDoc = new Map<number, Map<string, number>>();
@@ -158,16 +167,16 @@ export function buildBundles(
     shares.set(principal, (shares.get(principal) ?? 0) + line.gross);
     sharesByDoc.set(line.docEntry, shares);
   }
-  const settlementsByDoc = new Map<number, CollectionSettlementRecord[]>();
-  for (const row of settlements) {
-    const list = settlementsByDoc.get(row.docEntry) ?? [];
-    list.push(toSettlement(row));
-    settlementsByDoc.set(row.docEntry, list);
+  const reconsByDoc = new Map<number, CollectionReconRecord[]>();
+  for (const { docEntry, ...recon } of recons) {
+    const list = reconsByDoc.get(docEntry) ?? [];
+    list.push({ ...recon, amount: round2(recon.amount) });
+    reconsByDoc.set(docEntry, list);
   }
   return invoices.map((invoice) => {
     const raw = [...(sharesByDoc.get(invoice.docEntry) ?? new Map()).entries()].filter(([, gross]) => gross > 0.005);
     const shares = raw.length > 0 ? raw.map(([principal, gross]) => ({ principal, gross: round2(gross) })) : [{ principal: UNALLOCATED_PRINCIPAL, gross: round2(invoice.docTotal) }];
-    return { ...invoice, docTotal: round2(invoice.docTotal), paidToDate: round2(invoice.paidToDate), shares, settlements: settlementsByDoc.get(invoice.docEntry) ?? [] };
+    return { ...invoice, docTotal: round2(invoice.docTotal), paidToDate: round2(invoice.paidToDate), shares, recons: reconsByDoc.get(invoice.docEntry) ?? [] };
   });
 }
 
