@@ -14,6 +14,8 @@ import {
   PRINCIPAL_DEBT_FEED,
   PRINCIPAL_OUTLET_COLUMNS,
   PRINCIPAL_OUTLETS_FEED,
+  PRINCIPAL_OUTLET_ITEM_COLUMNS,
+  PRINCIPAL_OUTLET_ITEMS_FEED,
   PRINCIPAL_SKU_COLUMNS,
   PRINCIPAL_SKUS_FEED,
   PRINCIPAL_SUMMARY_COLUMNS,
@@ -38,8 +40,8 @@ import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/fee
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
 import { callBuilders, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
-import { DAILY_BUILDERS, debtBuilders, OUTLET_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
-import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutlets, loadPrincipalSkus, loadPrincipalSummary } from "@/lib/principalPerformance/load";
+import { DAILY_BUILDERS, debtBuilders, OUTLET_BUILDERS, OUTLET_ITEM_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
+import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutletItems, loadPrincipalOutlets, loadPrincipalSkus, loadPrincipalSummary } from "@/lib/principalPerformance/load";
 import { summaryBuilders, withTotal } from "@/lib/principalPerformance/build";
 
 function csvResponse(csv: string, period: string, generatedAt: string, rows: number, principals: Set<string> | null = null): NextResponse {
@@ -229,6 +231,12 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const data = await loadPrincipalOutlets(period);
       const rows = keep(data.rows, (r) => [r.principal]);
       return csvResponse(toCsv(rows, columns, OUTLET_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_OUTLET_ITEMS_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_OUTLET_ITEM_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalOutletItems(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      return csvResponse(toCsv(rows, columns, OUTLET_ITEM_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
     }
     if (feed.id === PRINCIPAL_SKUS_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_SKU_COLUMNS, feed.defaultColumns);
