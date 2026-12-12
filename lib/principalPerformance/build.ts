@@ -240,25 +240,7 @@ export interface OutletRow {
   qty: number;
 }
 
-export const OUTLET_BUILDERS: Record<string, (r: OutletRow) => Cell> = {
-  Date: (r) => r.date,
-  "Week Start": (r) => weekStart(r.date),
-  Month: (r) => r.date.slice(0, 7),
-  Principal: (r) => r.principal,
-  "Principal Brand": (r) => brandOf(r.principal),
-  "Outlet Key": (r) => r.outletKey,
-  Outlet: (r) => r.outlet,
-  "Account Code": (r) => r.accountCode,
-  Account: (r) => r.account,
-  "Sales Employee": (r) => r.salesEmployee,
-  Invoices: (r) => r.invoices,
-  Sales: (r) => round(r.sales),
-  "Gross Profit": (r) => round(r.grossProfit),
-  "SKUs Bought": (r) => r.skus,
-  "Qty (Pieces)": (r) => round(r.qty),
-};
-
-/** One row per principal, outlet, day and item: Principal Outlet Sales with the products bought. */
+/** One row per principal, outlet, day and item: what the Principal Outlet Sales feed serves (with the products bought). */
 export interface OutletItemRow {
   date: string;
   principal: string;
@@ -294,6 +276,8 @@ export const OUTLET_ITEM_BUILDERS: Record<string, (r: OutletItemRow) => Cell> = 
   Invoices: (r) => r.invoices,
   Sales: (r) => round(r.sales),
   "Gross Profit": (r) => round(r.grossProfit),
+  // 1 for a product bought (on an invoice) that day, so it adds up per outlet and day to the distinct SKUs the feed used to give.
+  "SKUs Bought": (r) => (r.invoices > 0 ? 1 : 0),
   "Qty (Pieces)": (r) => round(r.qty),
   "Qty (Cases)": (r) => (r.cases === null ? null : Math.round(r.cases * 100) / 100),
 };
