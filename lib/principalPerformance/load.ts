@@ -168,8 +168,9 @@ export function loadPrincipalOutlets(periodValue: string | null): Promise<FeedRe
 
 const outletItemCache = cached<FeedResult<OutletItemRow>>(new Map());
 
-/** Principal Outlet Sales one level down: a row per principal, outlet, day and item, with pieces and cases (quantity / pack size; blank
- *  when SAP has no pack size for the item). Invoices counts that item's invoices, so it does not add up across items. */
+/** What the Principal Outlet Sales feed serves: a row per principal, outlet, day and item, with pieces and cases (quantity / pack size;
+ *  blank when SAP has no pack size for the item). Invoices counts that item's invoices, so it does not add up across items. The
+ *  summary keeps counting outlets from loadPrincipalOutlets (one row per outlet and day). */
 export function loadPrincipalOutletItems(periodValue: string | null): Promise<FeedResult<OutletItemRow>> {
   const period = resolvePrincipalPeriod(periodValue);
   return outletItemCache(period.value, async () => {
