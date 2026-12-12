@@ -29,6 +29,7 @@ import {
 } from "@/lib/dataFeedScript";
 import { eablTimestampCsv, loadEablTimestampRows, resolveEablTimestampPeriod } from "@/lib/eablTimestampFeed";
 import { verifyFeedKey } from "@/lib/dataFeeds";
+import { parseSince, sinceWindow } from "@/lib/feedSince";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { loadFrequencyReport, resolveFrequencyPeriod, type FrequencyReport } from "@/lib/outletUniverse/frequency";
 import { frequencyCsvColumns, OUTLET_COLUMNS } from "@/lib/outletUniverse/frequencyExport";
@@ -141,6 +142,11 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
     return NextResponse.json({ error: `period must be one of: ${feed.periods.map((option) => option.value).join(", ")}.` }, { status: 400 });
   }
 
+  // An incremental refresh (?since=yyyy-mm-dd, day-level feeds only): the days from then to today, in place of the period.
+  const { since, error: sinceError } = parseSince(params.get("since"));
+  if (sinceError) return NextResponse.json({ error: sinceError }, { status: 400 });
+  if (since && !feed.incremental) return NextResponse.json({ error: "This feed has no incremental refresh: drop since." }, { status: 400 });
+
   // The key's principal limit (set by an admin) caps the script's Principals step (?principals=); null = every principal.
   const allowed = allowedPrincipalKeys(holder.principals, principalKeys(params.get("principals")));
   const keep = <T,>(rows: T[], principalOf: (row: T) => (string | null | undefined)[]): T[] => (allowed ? rows.filter((row) => principalAllowed(allowed, ...principalOf(row))) : rows);
@@ -186,7 +192,8 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const refused = singlePrincipal("eabl");
       if (refused) return refused;
       const columns = parseFeedColumns(params.get("columns"), EABL_TIMESTAMP_COLUMNS, feed.defaultColumns);
-      const resolved = resolveEablTimestampPeriod(period);
+      const window = since ? sinceWindow(since) : null;
+      const resolved = window ? { value: window.value, start: window.start, endExclusive: window.end, label: window.label } : resolveEablTimestampPeriod(period);
       const data = await eablTimestampData(resolved);
       return new NextResponse(eablTimestampCsv(data.rows, columns), {
         headers: {
@@ -206,28 +213,28 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
     }
     if (feed.id === REP_CALLS_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), REP_CALL_COLUMNS, feed.defaultColumns);
-      const data = await loadCalls(period);
+      const data = await loadCalls(period, new Date(), since);
       const calls = keep(data.calls, (c) => [c.principal]);
       const csv = toCsv(calls, columns, callBuilders(data.universe.index, data.universe.outlets));
       return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), calls.length, allowed);
     }
     if (feed.id === REP_DAYS_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), REP_DAY_COLUMNS, feed.defaultColumns);
-      const data = await loadRepDays(period);
+      const data = await loadRepDays(period, new Date(), since);
       const rows = keep(data.rows, (r) => [r.principal]);
       const csv = toCsv(rows, columns, repDayBuilders(data.universe.index));
       return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), rows.length, allowed);
     }
     if (feed.id === PRINCIPAL_DAILY_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DAILY_COLUMNS, feed.defaultColumns);
-      const data = await loadPrincipalDaily(period);
+      const data = await loadPrincipalDaily(period, since);
       const rows = keep(data.rows, (r) => [r.principal]);
       return csvResponse(toCsv(rows, columns, DAILY_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
     }
     if (feed.id === PRINCIPAL_OUTLETS_FEED.id) {
       // One row per outlet, day and product; the summary still counts outlets from the per-outlet rows (loadPrincipalOutlets).
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_OUTLET_COLUMNS, feed.defaultColumns);
-      const data = await loadPrincipalOutletItems(period);
+      const data = await loadPrincipalOutletItems(period, since);
       const rows = keep(data.rows, (r) => [r.principal]);
       return csvResponse(toCsv(rows, columns, OUTLET_ITEM_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
     }

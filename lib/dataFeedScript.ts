@@ -1,6 +1,8 @@
 // The read-only data feeds an outside workbook can pull (see app/api/feeds/[feed]/route.ts), and the Power Query script that pulls one.
 // Pure and client-safe: no keys are made or checked here (lib/dataFeeds.ts does that on the server).
 
+import { MAX_SINCE_DAYS } from "./feedSince";
+
 export interface DataFeedDefinition {
   id: string;
   label: string;
@@ -27,6 +29,10 @@ export interface DataFeedDefinition {
   noPeriodNote?: string;
   /** Empty for a feed with no period. */
   periods: { value: string; label: string }[];
+  /** A day-level feed whose script can refresh incrementally: it keeps the rows the workbook already holds and asks only for the days
+   *  since its latest `dateColumn` less `repullDays` (?since=, lib/feedSince.ts), re-reading those last days because late documents and
+   *  corrections still land on them. */
+  incremental?: { dateColumn: string; repullDays: number };
   /** Every column the server can serve, when the list is client-safe (the outlet feed's lives with its extract). */
   servedColumns?: string[];
   /** Product Master only: supplier codes by item-code prefix, written into the script as an editable table. The script works out
@@ -272,6 +278,7 @@ export const EABL_TIMESTAMPS_FEED: DataFeedDefinition = {
   defaultPeriod: "last30",
   periods: EABL_TIMESTAMP_PERIODS,
   servedColumns: EABL_TIMESTAMP_COLUMNS,
+  incremental: { dateColumn: "Call Date", repullDays: 7 },
 };
 
 /** Every column the Unilever product list serves, in its default order (the server builds them in lib/unileverProductList.ts). */
@@ -434,6 +441,7 @@ export const REP_CALLS_FEED: DataFeedDefinition = {
   defaultPeriod: "month",
   periods: REP_ACTIVITY_PERIODS,
   servedColumns: REP_CALL_COLUMNS,
+  incremental: { dateColumn: "Date", repullDays: 7 },
 };
 
 export const REP_DAY_COLUMNS = [
@@ -499,6 +507,7 @@ export const REP_DAYS_FEED: DataFeedDefinition = {
   defaultPeriod: "month",
   periods: REP_ACTIVITY_PERIODS,
   servedColumns: REP_DAY_COLUMNS,
+  incremental: { dateColumn: "Date", repullDays: 7 },
 };
 
 // ---- Principal performance (lib/principalPerformance): sales, collections, outlets, SKUs and stock by principal, and the Financials
@@ -531,6 +540,7 @@ export const PRINCIPAL_DAILY_FEED: DataFeedDefinition = {
   defaultPeriod: "month",
   periods: PRINCIPAL_PERIODS,
   servedColumns: PRINCIPAL_DAILY_COLUMNS,
+  incremental: { dateColumn: "Date", repullDays: 62 },
 };
 
 export const PRINCIPAL_OUTLET_COLUMNS = [
@@ -550,6 +560,7 @@ export const PRINCIPAL_OUTLETS_FEED: DataFeedDefinition = {
   defaultPeriod: "month",
   periods: PRINCIPAL_PERIODS,
   servedColumns: PRINCIPAL_OUTLET_COLUMNS,
+  incremental: { dateColumn: "Date", repullDays: 7 },
 };
 
 export const PRINCIPAL_SKU_COLUMNS = [
@@ -748,6 +759,8 @@ export function powerQueryScript(input: {
     byPrincipal ? `principals = Text.Combine(Principals, "|")` : null,
   ].filter(Boolean).join(", ");
   const editable = [hasPeriod ? "Period" : null, byPrincipal ? "Principals" : null, "Columns", "Renames", suppliers ? "SupplierCodes" : null].filter(Boolean).join(", ");
+  const inc = feed.incremental;
+  const typedList = `{${typed.join(", ")}}`;
   return [
     `// ${feed.label} — live from the Pinefrost dashboard (${base}).`,
     `// Refresh: Data > Refresh All. To change what comes in, edit ${editable} below.`,
@@ -763,13 +776,14 @@ export function powerQueryScript(input: {
     ...(byPrincipal ? [`    Principals = {${(input.principals ?? []).map(mText).join(", ")}},`] : []),
     `    Columns = {${columns.map(mText).join(", ")}},`,
     `    Renames = {${renamePairs.map(([from, to]) => `{${mText(from)}, ${mText(to)}}`).join(", ")}},`,
+    ...(inc ? incrementalSettings(feed, inc, byPrincipal) : []),
     ...(suppliers
       ? [`    Requested = List.Distinct(List.RemoveItems(Columns, {${PRODUCT_SUPPLIER_COLUMNS.map(mText).join(", ")}}) & {${PRODUCT_SUPPLIER_INPUTS.map(mText).join(", ")}}),`]
       : []),
     `    Source = Csv.Document(`,
     `        Web.Contents(${mText(base)}, [`,
     `            RelativePath = ${mText(`api/feeds/${feed.id}`)},`,
-    `            Query = [${query}],`,
+    `            Query = [${query}]${inc ? ` & (if Since = null then [] else [since = SinceText])` : ""},`,
     `            Headers = [${mField("X-Feed-Key")} = FeedKey],`,
     `            Timeout = #duration(0, 0, 10, 0)`,
     `        ]),`,
@@ -781,10 +795,56 @@ export function powerQueryScript(input: {
     ...(suppliers ? supplierSteps(suppliers) : []),
     `    Renamed = Table.RenameColumns(${suppliers ? "Selected" : "Promoted"}, Renames, MissingField.Ignore),`,
     ...(nonText.length > 0 ? [`    Blanks = Table.ReplaceValue(Renamed, "", null, Replacer.ReplaceValue, {${nonText.join(", ")}}),`] : []),
-    `    Typed = Table.TransformColumnTypes(${nonText.length > 0 ? "Blanks" : "Renamed"}, {${typed.join(", ")}}, "en-US")`,
+    `    Typed = Table.TransformColumnTypes(${nonText.length > 0 ? "Blanks" : "Renamed"}, ${typedList}, "en-US")${inc ? "," : ""}`,
+    ...(inc ? incrementalSteps(typedList) : []),
     `in`,
-    `    Typed`,
+    `    ${inc ? "Result" : "Typed"}`,
   ].join("\n");
+}
+
+/** The settings and history steps of an incremental script, placed before Source: the rows the sheet already holds (read back from its
+ *  own table), and the day to ask from (their latest date less RepullDays). No history, an unreadable one, or one older than the feed
+ *  serves (lib/feedSince.ts MAX_SINCE_DAYS) means a full pull of Period. */
+function incrementalSettings(feed: DataFeedDefinition, inc: NonNullable<DataFeedDefinition["incremental"]>, byPrincipal: boolean): string[] {
+  const table = feed.label.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return [
+    `    // Incremental refresh: keeps the rows this sheet already holds and asks only for the days since its latest ${inc.dateColumn} less`,
+    `    // RepullDays (late documents and corrections still land on recent days), then drops rows older than KeepMonths. Period decides`,
+    `    // the first, full load; after that the sheet keeps growing. Incremental = false: a full refresh of Period (do one after changing`,
+    `    // Columns, Renames${byPrincipal ? " or Principals" : ""}, and now and then to pick up older corrections).`,
+    `    // HistoryTable must be the name of the table this query loads to (click in it: Table Design > Table Name); a wrong name only`,
+    `    // means a full pull every time. Once per workbook: Data > Get Data > Query Options > Current Workbook > Privacy >`,
+    `    // "Ignore the Privacy Levels", or Excel refuses to combine the sheet with the feed (Formula.Firewall).`,
+    `    Incremental = true,`,
+    `    RepullDays = ${inc.repullDays},`,
+    `    KeepMonths = 12,`,
+    `    HistoryTable = ${mText(table)},`,
+    `    DateColumn = List.Last({${mText(inc.dateColumn)}} & List.Transform(List.Select(Renames, each _{0} = ${mText(inc.dateColumn)}), each _{1})),`,
+    `    History = if Incremental then (try Excel.CurrentWorkbook(){[Name = HistoryTable]}[Content] otherwise null) else null,`,
+    `    HistoryDates = if History = null or not Table.HasColumns(History, DateColumn) then {}`,
+    `        else List.RemoveNulls(List.Transform(Table.Column(History, DateColumn), each try Date.From(_) otherwise null)),`,
+    `    Today = Date.From(DateTime.LocalNow()),`,
+    `    Since = if List.IsEmpty(HistoryDates) then null`,
+    `        else let From = Date.AddDays(List.Max(HistoryDates), -RepullDays) in if From < Date.AddDays(Today, -${MAX_SINCE_DAYS - 10}) or From > Today then null else From,`,
+    `    SinceText = if Since = null then null`,
+    `        else Text.From(Date.Year(Since)) & "-" & Text.PadStart(Text.From(Date.Month(Since)), 2, "0") & "-" & Text.PadStart(Text.From(Date.Day(Since)), 2, "0"),`,
+  ];
+}
+
+/** The steps after Typed: the kept history (rows before Since, in this script's columns and types) with the new rows appended, cut to
+ *  KeepMonths. A full pull (Since = null) is just the new rows, cut the same way. */
+function incrementalSteps(typedList: string): string[] {
+  return [
+    `    Kept = if Since = null then null`,
+    `        else Table.SelectRows(History, each let D = try Date.From(Record.Field(_, DateColumn)) otherwise null in D <> null and D < Since),`,
+    `    KeptTyped = if Kept = null then null`,
+    `        else Table.TransformColumnTypes(Table.SelectColumns(Kept, Table.ColumnNames(Typed), MissingField.UseNull), ${typedList}, "en-US"),`,
+    `    Combined = if KeptTyped = null then Typed else Table.Combine({KeptTyped, Typed}),`,
+    `    Cutoff = Date.AddMonths(Today, -KeepMonths),`,
+    `    Result = if Incremental and Table.HasColumns(Combined, DateColumn)`,
+    `        then Table.SelectRows(Combined, each Record.Field(_, DateColumn) = null or Record.Field(_, DateColumn) >= Cutoff)`,
+    `        else Typed`,
+  ];
 }
 
 /** Parses a feed request's column list ("A|B|C"): known columns only, in the order asked, no repeats; the defaults when none is asked. */

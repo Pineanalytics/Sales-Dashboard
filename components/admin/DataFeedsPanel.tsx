@@ -120,6 +120,13 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
             </fieldset>
           ) : null}
           <p className="text-xs text-muted">{feed.description} Columns: {feed.defaultColumns.map((column) => feed.defaultRenames[column] ?? column).join(", ")}.</p>
+          {feed.incremental ? (
+            <p className="text-xs text-muted">
+              Incremental refresh: after the first load, the script keeps the rows already on the sheet and fetches only the last {feed.incremental.repullDays} days again,
+              keeping 12 months. Once per workbook, set Data &gt; Get Data &gt; Query Options &gt; Current Workbook &gt; Privacy to &quot;Ignore the Privacy Levels&quot;, and check
+              that HistoryTable in the script is the name of the table the query loads to. Set Incremental = false in the script for a full refresh.
+            </p>
+          ) : null}
           <div>
             <button type="button" onClick={create} disabled={pending} className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-5 py-2.5 text-sm font-semibold text-white transition-all duration-300 hover:shadow-cyan-glow disabled:opacity-60">
               {pending ? "Creating…" : "Create key and script"}

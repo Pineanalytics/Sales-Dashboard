@@ -6,6 +6,7 @@
 //     sale above zero. Time In and Out are the first and last transaction.
 //   - Unilever Leverage (SalesReturnLine, invoice types 01 and 06): sales only, by delivery day, so every call is productive and has no time.
 // Server only.
+import { sinceWindow } from "@/lib/feedSince";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { loadRepDayFacts, loadTeamLeaderNames } from "@/lib/callAnalysis/facts";
@@ -208,8 +209,8 @@ const callCache = new Map<string, { at: number; day: string; data: CallData }>()
 /** Every call in the period, each with the outlet's previous purchase of the principal in the rep's sales profile (any rep of that profile,
  *  within the look-back) for the win-back flag,
  *  and the default universe (last three full months) it is measured against. */
-export async function loadCalls(periodValue: string | null, now: Date = new Date()): Promise<CallData> {
-  const period = resolveActivityPeriod(periodValue, now);
+export async function loadCalls(periodValue: string | null, now: Date = new Date(), since: Date | null = null): Promise<CallData> {
+  const period = since ? sinceWindow(since, now) : resolveActivityPeriod(periodValue, now);
   const day = nairobiToday(now).toISOString().slice(0, 10);
   const hit = callCache.get(period.value);
   if (hit && hit.day === day && Date.now() - hit.at < ACTIVITY_CACHE_MS) return hit.data;
@@ -251,8 +252,8 @@ export interface RepDayData {
 const repDayCache = new Map<string, { at: number; day: string; data: RepDayData }>();
 
 /** The dashboard's own rep-day figures (lib/callAnalysis) for the period, with Pine Team Leaders read from the roster's home Team Leader. */
-export async function loadRepDays(periodValue: string | null, now: Date = new Date()): Promise<RepDayData> {
-  const period = resolveActivityPeriod(periodValue, now);
+export async function loadRepDays(periodValue: string | null, now: Date = new Date(), since: Date | null = null): Promise<RepDayData> {
+  const period = since ? sinceWindow(since, now) : resolveActivityPeriod(periodValue, now);
   const day = nairobiToday(now).toISOString().slice(0, 10);
   const hit = repDayCache.get(period.value);
   if (hit && hit.day === day && Date.now() - hit.at < ACTIVITY_CACHE_MS) return hit.data;

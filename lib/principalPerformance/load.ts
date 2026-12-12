@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getGlobalAgeingReport, NO_FILTERS } from "@/lib/globalAgeing";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
+import { sinceWindow } from "@/lib/feedSince";
 import {
   buildSummary,
   nairobiToday,
@@ -60,6 +61,12 @@ function linesCte(start: Date, end: Date): Prisma.Sql {
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
+/** An incremental pull (?since=): from that day to today, in place of the period. The comparison start is unused by the day-level feeds. */
+function principalSincePeriod(since: Date): PrincipalPeriod {
+  const window = sinceWindow(since);
+  return { value: window.value, start: window.start, end: window.end, previousStart: window.start, label: window.label };
+}
+
 /** Months of the period the invoice-line sync does not hold in full, to say so in the feed's header. */
 async function missingLineMonths(period: PrincipalPeriod): Promise<string[]> {
   const held = await prisma.salesLineMonth.findMany({ select: { year: true, monthIndex: true } });
@@ -94,8 +101,8 @@ const noteFor = (missing: string[]) => (missing.length ? `SAP invoice lines not 
 
 const dailyCache = cached<FeedResult<DailyRow>>(new Map());
 
-export function loadPrincipalDaily(periodValue: string | null): Promise<FeedResult<DailyRow>> {
-  const period = resolvePrincipalPeriod(periodValue);
+export function loadPrincipalDaily(periodValue: string | null, since: Date | null = null): Promise<FeedResult<DailyRow>> {
+  const period = since ? principalSincePeriod(since) : resolvePrincipalPeriod(periodValue);
   return dailyCache(period.value, async () => {
     const [sales, lines, purchases, missing] = await Promise.all([
       prisma.$queryRaw<{ date: string; principal: string; sales: number; cogs: number; gp: number }[]>(Prisma.sql`
@@ -171,8 +178,8 @@ const outletItemCache = cached<FeedResult<OutletItemRow>>(new Map());
 /** What the Principal Outlet Sales feed serves: a row per principal, outlet, day and item, with pieces and cases (quantity / pack size;
  *  blank when SAP has no pack size for the item). Invoices counts that item's invoices, so it does not add up across items. The
  *  summary keeps counting outlets from loadPrincipalOutlets (one row per outlet and day). */
-export function loadPrincipalOutletItems(periodValue: string | null): Promise<FeedResult<OutletItemRow>> {
-  const period = resolvePrincipalPeriod(periodValue);
+export function loadPrincipalOutletItems(periodValue: string | null, since: Date | null = null): Promise<FeedResult<OutletItemRow>> {
+  const period = since ? principalSincePeriod(since) : resolvePrincipalPeriod(periodValue);
   return outletItemCache(period.value, async () => {
     const [rows, missing] = await Promise.all([
       prisma.$queryRaw<OutletItemRow[]>(Prisma.sql`
