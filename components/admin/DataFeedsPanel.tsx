@@ -2,7 +2,10 @@
 
 import { useState, useTransition } from "react";
 import { createFeedKeyAction, revokeFeedKeyAction } from "@/app/(protected)/admin/dataset/actions";
-import { DATA_FEEDS } from "@/lib/dataFeedScript";
+import { DATA_FEEDS, dataFeedById, powerQueryScript } from "@/lib/dataFeedScript";
+
+/** Stands in for the key in a script made for a key that already exists (keys are stored hashed, so the dashboard cannot show it again). */
+export const EXISTING_KEY_PLACEHOLDER = "PASTE-YOUR-EXISTING-KEY-HERE";
 import { AdminBadge, AdminCard } from "@/components/admin/AdminPage";
 import { ConfirmSubmitButton } from "@/components/ui/ConfirmSubmitButton";
 
@@ -23,7 +26,7 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-KE",
 
 /** Live data feeds: keys that let an Excel workbook (Power Query, e.g. on SharePoint) pull a feed straight from the dashboard, and the ready-made
  *  script for each. A key is shown once, when it is made. */
-export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[]; principalOptions: { key: string; label: string }[] }) {
+export function DataFeedsPanel({ keys, principalOptions, baseUrl }: { keys: FeedKeyRow[]; principalOptions: { key: string; label: string }[]; baseUrl: string }) {
   const [name, setName] = useState(`SharePoint ${DATA_FEEDS[0].label}`);
   const [feedId, setFeedId] = useState(DATA_FEEDS[0].id);
   const feed = DATA_FEEDS.find((item) => item.id === feedId) ?? DATA_FEEDS[0];
@@ -31,7 +34,7 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
   const [principals, setPrincipals] = useState<string[]>([]);
   const byPrincipal = feed.principalFilter !== false;
   const labelOf = (key: string) => principalOptions.find((option) => option.key === key)?.label ?? key;
-  const [created, setCreated] = useState<{ key: string; script: string; feedLabel: string; scripts: { label: string; script: string }[] } | null>(null);
+  const [created, setCreated] = useState<{ key: string; script: string; feedLabel: string; scripts: { label: string; script: string }[]; existingKey?: boolean } | null>(null);
   const [copiedPart, setCopiedPart] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -45,6 +48,23 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
       if (result.ok) setCreated({ key: result.key, script: result.script, feedLabel: result.feedLabel, scripts: result.scripts });
       else setError(result.error);
     });
+
+  // The latest script for a key already in use, without making a new key: the workbook's own key goes back on its FeedKey line.
+  const scriptForExistingKey = () => {
+    setError(null);
+    setCopied(false);
+    setCopiedPart(null);
+    const labels = byPrincipal ? principals.map(labelOf) : [];
+    const parts = (feed.bundle ?? [feed.id])
+      .map((id) => dataFeedById(id))
+      .filter((part): part is NonNullable<typeof part> => part !== null)
+      .map((part) => ({
+        label: part.label,
+        script: powerQueryScript({ baseUrl, feed: part, key: EXISTING_KEY_PLACEHOLDER, period: part.periods.some((p) => p.value === period) ? period : part.defaultPeriod, principals: labels }),
+      }));
+    const script = parts.length === 1 ? parts[0].script : parts.map((part) => `// ===== Query: ${part.label} =====\n${part.script}`).join("\n\n");
+    setCreated({ key: "", script, feedLabel: feed.label, scripts: parts, existingKey: true });
+  };
 
   const download = () => {
     if (!created) return;
@@ -131,6 +151,10 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
             <button type="button" onClick={create} disabled={pending} className="rounded-full bg-gradient-to-r from-primary-blue to-secondary-blue px-5 py-2.5 text-sm font-semibold text-white transition-all duration-300 hover:shadow-cyan-glow disabled:opacity-60">
               {pending ? "Creating…" : "Create key and script"}
             </button>
+            <button type="button" onClick={scriptForExistingKey} className="ml-2 rounded-full border border-secondary-blue/30 px-5 py-2.5 text-sm font-semibold text-primary-blue hover:bg-accent-blue-soft">
+              Script for a key I already have
+            </button>
+            <p className="mt-1 text-[11px] text-muted">For a workbook that already has a key for this feed (or for its pack): the latest script, no new key.</p>
           </div>
           {error ? <p className="text-sm text-accent-red">{error}</p> : null}
 
@@ -179,9 +203,17 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
         <div className="flex min-w-0 flex-col gap-3">
           {created ? (
             <>
-              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                <strong>Copy this now: the key is shown only once.</strong> It is inside the script below. Anyone holding a workbook with this script can read the feed, so share the workbook, not the script, and revoke the key if it leaks.
-              </p>
+              {created.existingKey ? (
+                <p className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                  <strong>No new key: keep the one your workbook already uses.</strong> In Excel, open the query&apos;s <strong>Advanced Editor</strong> and copy the text between the quotes on its
+                  <code> FeedKey = &quot;…&quot;</code> line. Then select everything, paste this script, and replace <code>{EXISTING_KEY_PLACEHOLDER}</code> with that key. A key made for the
+                  Principal Performance pack works for every one of its scripts.
+                </p>
+              ) : (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <strong>Copy this now: the key is shown only once.</strong> It is inside the script below. Anyone holding a workbook with this script can read the feed, so share the workbook, not the script, and revoke the key if it leaks.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -197,7 +229,7 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
               {created.scripts.length > 1 ? (
                 <div className="flex flex-col gap-2">
                   <p className="text-xs text-muted-strong">
-                    One key, {created.scripts.length} tables: paste each script into its own Blank Query, named as shown, and load each to its own sheet.
+                    {created.existingKey ? `${created.scripts.length} tables, all on your existing pack key: paste each script into its own query, named as shown.` : `One key, ${created.scripts.length} tables: paste each script into its own Blank Query, named as shown, and load each to its own sheet.`}
                   </p>
                   {created.scripts.map((part, index) => (
                     <div key={part.label} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2">
@@ -218,7 +250,7 @@ export function DataFeedsPanel({ keys, principalOptions }: { keys: FeedKeyRow[];
               <textarea readOnly value={created.script} aria-label="Power Query script" className="h-72 w-full rounded-xl border border-border bg-background-elevated p-3 font-mono text-[11px] leading-relaxed text-foreground" />
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted">Create a key to get its ready-made Power Query script here.</div>
+            <div className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted">Create a key to get its ready-made Power Query script here, or get the latest script for a key you already have.</div>
           )}
           <details className="rounded-xl border border-border/70 bg-background-elevated/40 px-4 py-3 text-xs text-muted-strong">
             <summary className="cursor-pointer font-semibold text-primary-blue">Set up the workbook (about 2 minutes, once)</summary>

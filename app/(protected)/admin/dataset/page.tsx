@@ -8,6 +8,7 @@ import { getDirectStockSyncStatus } from "@/lib/stockSync";
 import { getDeploymentInfo } from "@/lib/deployment";
 import { AdminPage } from "@/components/admin/AdminPage";
 import { DataFeedsPanel } from "@/components/admin/DataFeedsPanel";
+import { feedBaseUrl } from "@/lib/dataFeeds";
 import { prisma } from "@/lib/db";
 import { getKnownPrincipals } from "@/lib/adminReference";
 import { principalBrandOptions } from "@/lib/feedPrincipals";
@@ -32,6 +33,7 @@ export default async function AdminDatasetPage() {
       <SyncHealthPanel rows={syncHealth} deployment={getDeploymentInfo()} />
       <DirectStockSyncPanel status={stockSyncStatus} />
       <DataFeedsPanel
+        baseUrl={feedBaseUrl()}
         keys={feedKeys.map((key) => ({
           id: key.id,
           name: key.name,
