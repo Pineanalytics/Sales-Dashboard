@@ -552,6 +552,25 @@ export const PRINCIPAL_OUTLETS_FEED: DataFeedDefinition = {
   servedColumns: PRINCIPAL_OUTLET_COLUMNS,
 };
 
+export const PRINCIPAL_OUTLET_ITEM_COLUMNS = [
+  "Date", "Week Start", "Month", "Principal", "Principal Brand", "Outlet Key", "Outlet", "Account Code", "Account", "Sales Employee",
+  "Item Code", "Item Name", "Item Group", "Invoices", "Sales", "Gross Profit", "Qty (Pieces)", "Qty (Cases)",
+];
+
+export const PRINCIPAL_OUTLET_ITEMS_FEED: DataFeedDefinition = {
+  id: "principal-outlet-items",
+  label: "Principal Outlet Item Sales",
+  description:
+    "Principal Outlet Sales one level down: one row per principal, outlet, day and product, from the same SAP invoice and credit-note lines, with the item, its group, net sales, gross profit and the quantity in pieces and in cases (quantity / pack size; blank when SAP has no pack size). Sales, gross profit, pieces and cases add up to the outlet feed's figures; Invoices counts that product's invoices, so count invoices from Principal Outlet Sales instead. Credit notes show as negative quantities.",
+  defaultColumns: PRINCIPAL_OUTLET_ITEM_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Invoices", "Sales", "Gross Profit", "Qty (Pieces)", "Qty (Cases)"],
+  dateColumns: ["Date", "Week Start"],
+  defaultPeriod: "month",
+  periods: PRINCIPAL_PERIODS,
+  servedColumns: PRINCIPAL_OUTLET_ITEM_COLUMNS,
+};
+
 export const PRINCIPAL_SKU_COLUMNS = [
   "Principal", "Principal Brand", "Item Code", "Item Name", "Item Group", "Rank", "ABC Class", "SKU Status", "Status Reason",
   "Sales", "Share Of Principal %", "Cumulative Share %", "Gross Profit", "GP %", "Sold Qty (Pieces)", "Cases", "Outlets", "Invoices",
@@ -629,15 +648,15 @@ export const PRINCIPAL_SUMMARY_FEED: DataFeedDefinition = {
 /** One key for the whole principal performance report: the summary and the four detail tables. */
 export const PRINCIPAL_PACK: DataFeedDefinition = {
   id: "principal-pack",
-  label: "Principal Performance (one key: summary + 4 detail tables)",
+  label: "Principal Performance (one key: summary + 5 detail tables)",
   description:
-    "One key for the whole principal performance report. Creating it gives five scripts, one per sheet: Principal Performance Summary (one row per principal), Principal Daily Performance, Principal Outlet Sales, Principal SKU Performance & Stock and Principal Debt. Paste each into its own query; revoking the key stops all five.",
+    "One key for the whole principal performance report. Creating it gives six scripts, one per sheet: Principal Performance Summary (one row per principal), Principal Daily Performance, Principal Outlet Sales, Principal Outlet Item Sales, Principal SKU Performance & Stock and Principal Debt. Paste each into its own query; revoking the key stops all six.",
   defaultColumns: [],
   defaultRenames: {},
   numberColumns: [],
   defaultPeriod: "month",
   periods: PRINCIPAL_PERIODS,
-  bundle: ["principal-summary", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"],
+  bundle: ["principal-summary", "principal-daily", "principal-outlets", "principal-outlet-items", "principal-skus", "principal-debt"],
 };
 
 /** The feeds a key made for `keyFeed` may read: the feed itself, or every feed of a pack. */
@@ -658,6 +677,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   PRINCIPAL_SUMMARY_FEED,
   PRINCIPAL_DAILY_FEED,
   PRINCIPAL_OUTLETS_FEED,
+  PRINCIPAL_OUTLET_ITEMS_FEED,
   PRINCIPAL_SKUS_FEED,
   PRINCIPAL_DEBT_FEED,
 ];

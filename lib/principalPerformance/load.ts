@@ -18,6 +18,7 @@ import {
   resolvePrincipalPeriod,
   type DailyRow,
   type DebtRow,
+  type OutletItemRow,
   type OutletRow,
   type PrincipalPeriod,
   type RankedSku,
@@ -158,6 +159,34 @@ export function loadPrincipalOutlets(periodValue: string | null): Promise<FeedRe
           SUM(qty)::float8 AS qty
         FROM priced GROUP BY 1, 2, 3
         ORDER BY 1, 2, 4
+      `),
+      missingLineMonths(period),
+    ]);
+    return { period, rows, note: noteFor(missing) };
+  });
+}
+
+const outletItemCache = cached<FeedResult<OutletItemRow>>(new Map());
+
+/** Principal Outlet Sales one level down: a row per principal, outlet, day and item, with pieces and cases (quantity / pack size; blank
+ *  when SAP has no pack size for the item). Invoices counts that item's invoices, so it does not add up across items. */
+export function loadPrincipalOutletItems(periodValue: string | null): Promise<FeedResult<OutletItemRow>> {
+  const period = resolvePrincipalPeriod(periodValue);
+  return outletItemCache(period.value, async () => {
+    const [rows, missing] = await Promise.all([
+      prisma.$queryRaw<OutletItemRow[]>(Prisma.sql`
+        WITH ${linesCte(period.start, period.end)}
+        SELECT to_char(p.day, 'YYYY-MM-DD') AS date, p.principal, p.outlet_key AS "outletKey", MAX(p.outlet) AS outlet,
+          MAX(p.account_code) AS "accountCode", MAX(p.account) AS account, MAX(p.sales_employee) AS "salesEmployee",
+          p.item_code AS "itemCode", MAX(p.item_name) AS "itemName", MAX(i."itemGroup") AS "itemGroup",
+          COUNT(DISTINCT p.doc_entry) FILTER (WHERE p.doc_type = 'INVOICE')::int AS invoices,
+          SUM(p.sales)::float8 AS sales,
+          SUM(p.sales - p.cogs)::float8 AS "grossProfit",
+          SUM(p.qty)::float8 AS qty,
+          SUM(p.cases)::float8 AS cases
+        FROM priced p LEFT JOIN "SapItem" i ON i."itemCode" = p.item_code
+        GROUP BY p.day, p.principal, p.outlet_key, p.item_code
+        ORDER BY 1, 2, 4, 9
       `),
       missingLineMonths(period),
     ]);

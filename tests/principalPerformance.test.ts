@@ -121,8 +121,18 @@ describe("principal summary", () => {
   });
 
   it("makes one pack key work on its five tables and nothing else", () => {
-    expect(feedsForKey(PRINCIPAL_PACK.id)).toEqual(["principal-summary", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"]);
+    expect(feedsForKey(PRINCIPAL_PACK.id)).toEqual(["principal-summary", "principal-daily", "principal-outlets", "principal-outlet-items", "principal-skus", "principal-debt"]);
     expect(PRINCIPAL_PACK.bundle!.every((id) => DATA_FEEDS.some((feed) => feed.id === id && !feed.bundle))).toBe(true);
     expect(feedsForKey("principal-daily")).toEqual(["principal-daily"]);
+  });
+});
+
+describe("Principal Outlet Item Sales columns", () => {
+  it("gives the item, pieces and cases, blank cases without a pack size", async () => {
+    const { OUTLET_ITEM_BUILDERS } = await import("@/lib/principalPerformance/build");
+    const row: import("@/lib/principalPerformance/build").OutletItemRow = { date: "2026-11-03", principal: "Mars-Nairobi", outletKey: "SHOP A", outlet: "Shop A", accountCode: "C1", account: "Acc", salesEmployee: "Rep", itemCode: "M1", itemName: "Snickers 50g", itemGroup: "Chocolate", invoices: 2, sales: 1234.567, grossProfit: 100.444, qty: 48, cases: 2.0004 };
+    const cell = (name: string, r = row) => OUTLET_ITEM_BUILDERS[name](r);
+    expect([cell("Item Code"), cell("Item Name"), cell("Item Group"), cell("Qty (Pieces)"), cell("Qty (Cases)"), cell("Week Start"), cell("Principal Brand")]).toEqual(["M1", "Snickers 50g", "Chocolate", 48, 2, "2026-11-02", "Mars"]);
+    expect(cell("Qty (Cases)", { ...row, cases: null })).toBeNull();
   });
 });
