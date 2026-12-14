@@ -7,6 +7,7 @@ import { TableWrap, Thead, Th, Td, TotalRow } from "@/components/ui/Table";
 import { formatNumber } from "@/lib/format";
 import { pctOfSales, type CollectionFigures } from "@/lib/salesCollections";
 import type { SalesCollectionSummary } from "@/lib/salesCollectionsReport";
+import type { CollectionReportRow } from "@/lib/salesCollections";
 
 type PeriodMode = "month" | "range";
 
@@ -37,6 +38,34 @@ function Cell({ value, sales, emphasis }: { value: number; sales: number; emphas
       <div className={emphasis ? "font-semibold" : undefined}>{formatNumber(value)}</div>
       <div className="text-[10px] opacity-70">{pctText(value, sales)}</div>
     </div>
+  );
+}
+
+const PCT_CELL = "!pl-1 !pr-2 text-xs text-muted";
+
+/** An amount and its share of sales, side by side as on Finance's printed report. Plain text, no spans: the total row styles spans as pills. */
+function AmountPct({ value, sales, bold }: { value: number; sales: number; bold?: boolean }) {
+  return (
+    <>
+      <Td align="right" className={`!px-2 ${bold ? "font-semibold" : ""}`}>{formatNumber(value)}</Td>
+      <Td align="right" className={PCT_CELL}>{pctText(value, sales)}</Td>
+    </>
+  );
+}
+
+/** One line of the Sales Collection Report. */
+function ReportRow({ r, total }: { r: CollectionReportRow; total?: boolean }) {
+  return (
+    <>
+      <Td className={total ? "font-semibold" : "font-medium"}>{r.principal}</Td>
+      <Td align="right" className="!px-2 font-semibold">{formatNumber(r.totalDebts)}</Td>
+      <Td align="right" className="!px-2 font-semibold">{formatNumber(r.sales)}</Td>
+      <Td align="right" className={PCT_CELL} title="Total debts as a % of the period's sales">{pctText(r.totalDebts, r.sales)}</Td>
+      <AmountPct value={r.paidOnDelivery} sales={r.sales} />
+      <AmountPct value={r.pdcDue30} sales={r.sales} />
+      <AmountPct value={r.uncollected} sales={r.sales} />
+      <AmountPct value={r.unallocatedPayments} sales={r.sales} />
+    </>
   );
 }
 
@@ -159,6 +188,8 @@ export function SalesCollectionTab() {
   if (!summary) return null;
 
   const t = summary.total;
+  const rt = summary.report.total;
+  const debtsAsOf = summary.report.debtsAsOf ? `as of ${new Date(summary.report.debtsAsOf).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}` : "not synced yet";
   const f = summary.filters;
   const filtered = principals.length > 0 || mode !== "month" || month !== thisMonth() || Boolean(asAt);
   const principalLabel = principals.length === 0 ? "All principals" : principals.length === 1 ? principals[0] : `${principals.length} principals`;
@@ -237,15 +268,62 @@ export function SalesCollectionTab() {
         ) : null}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <KpiCard size="md" accent="revenue" label="Sales invoiced" value={kes(t.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s), ${formatNumber(t.customers)} customer(s)`} />
-          <KpiCard size="md" accent="growth" label="Paid on delivery" value={kes(t.paidOnDelivery)} sublabel={`${pctText(t.paidOnDelivery, t.sales)} of sales`} />
-          <KpiCard size="md" accent="quarter" label="PDC within 30 days" value={kes(t.pdcWithin30)} sublabel={`${pctText(t.pdcWithin30, t.sales)} of sales · over 30 days ${kes(t.pdcOver30)}`} />
-          <KpiCard size="md" accent="mission" label="Uncollected" value={kes(t.uncollected)} sublabel={`${pctText(t.uncollected, t.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s)`} />
-          <KpiCard size="md" accent="mission" label="Total debts" value={kes(t.totalDebts)} sublabel={`Uncollected + PDC not yet due (${kes(t.pdcNotYetDue)})`} />
-          <KpiCard size="md" accent="coverage" label="Unallocated payments" value={kes(t.unallocatedPayments)} sublabel={`${pctText(t.unallocatedPayments, t.sales)} of sales · net debts ${kes(t.netDebts)}`} />
+          <KpiCard size="md" accent="mission" label="Total debts (Global Ageing)" value={kes(rt.totalDebts)} sublabel={`${debtsAsOf}, all invoice dates · ${pctText(rt.totalDebts, rt.sales)} of the period's sales`} />
+          <KpiCard size="md" accent="revenue" label="Total sales" value={kes(rt.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s) dated ${dayLabel(f.from)} to ${dayLabel(f.to)}`} />
+          <KpiCard size="md" accent="growth" label="Paid on delivery" value={kes(rt.paidOnDelivery)} sublabel={`${pctText(rt.paidOnDelivery, rt.sales)} of sales`} />
+          <KpiCard size="md" accent="quarter" label={`PDC due in the next ${summary.rules.pdcWindowDays} days`} value={kes(rt.pdcDue30)} sublabel={`${pctText(rt.pdcDue30, rt.sales)} of sales · cheques dated ${dayLabel(f.asAt)} + ${summary.rules.pdcWindowDays} days`} />
+          <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s)`} />
+          <KpiCard size="md" accent="coverage" label="Unallocated payments" value={kes(rt.unallocatedPayments)} sublabel={`${pctText(rt.unallocatedPayments, rt.sales)} of sales`} />
         </div>
 
         <div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-foreground">Sales Collection Report · invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}</h3>
+            <span className="text-xs text-muted">KES · every % is of the principal&apos;s sales · Total debts: Global Ageing {debtsAsOf}</span>
+          </div>
+          <TableWrap>
+            <Thead>
+              <Th>Principal</Th>
+              <Th align="right" className="!px-2">Total Debts</Th>
+              <Th align="right" className="!px-2">Total Sales</Th>
+              <Th align="right" className="!pl-1 !pr-2">%</Th>
+              <Th align="right" className="!px-2">POD</Th>
+              <Th align="right" className="!pl-1 !pr-2">%</Th>
+              <Th align="right" className="!px-2">PDC {summary.rules.pdcWindowDays} Days</Th>
+              <Th align="right" className="!pl-1 !pr-2">%</Th>
+              <Th align="right" className="!px-2">Uncollected</Th>
+              <Th align="right" className="!pl-1 !pr-2">%</Th>
+              <Th align="right" className="!px-2">Unallocated</Th>
+              <Th align="right" className="!pl-1 !pr-2">%</Th>
+            </Thead>
+            <tbody>
+              {summary.report.rows.map((r) => (
+                <tr key={r.principal}>
+                  <ReportRow r={r} />
+                </tr>
+              ))}
+              {summary.report.rows.length === 0 ? (
+                <tr><td colSpan={12} className="px-3 py-6 text-center text-muted">No debts or invoices for this selection.</td></tr>
+              ) : null}
+            </tbody>
+            {summary.report.rows.length > 0 ? (
+              <tfoot>
+                <TotalRow>
+                  <ReportRow r={summary.report.total} total />
+                </TotalRow>
+              </tfoot>
+            ) : null}
+          </TableWrap>
+          <p className="mt-2 text-[11px] text-muted">
+            Total Debts is Global Ageing&apos;s balance due plus post-dated cheques held, today and for all invoice dates; the % beside Total Sales is total debts as a % of the period&apos;s sales.
+            POD: payments received within {summary.rules.onDeliveryDays} day of the invoice. PDC {summary.rules.pdcWindowDays} Days: post-dated cheques on the period&apos;s invoices dated between{" "}
+            {`${dayLabel(f.asAt)} and ${summary.rules.pdcWindowDays} days later (the as-at day, today unless you pick one).`} Uncollected: what is still owed on the period&apos;s invoices. Unallocated: payments dated in the period not yet matched to an invoice.
+          </p>
+        </div>
+
+        <details className="rounded-xl border border-border/70 px-3 py-2">
+          <summary className="cursor-pointer text-sm font-semibold text-primary-blue">Full breakdown by principal and branch</summary>
+        <div className="mt-3">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold text-foreground">By Principal (KES; % of sales underneath)</h3>
             <span className="text-xs text-muted">{summary.byPrincipal.length} principal(s) · collected {pctText(t.collected, t.sales)} · invoice detail is in the Excel report</span>
@@ -291,6 +369,7 @@ export function SalesCollectionTab() {
             payments are payments dated in the period not yet matched to any invoice, shared across the customer&apos;s principals by what it was invoiced. Net debts = total debts − unallocated payments.
           </p>
         </div>
+        </details>
       </div>
     </SectionCard>
   );

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { DETAIL_ROW_LIMIT, describeSalesCollectionFilters, invoiceStatus, parseSalesCollectionFilters, pctOfSales, type CollectionFigures } from "@/lib/salesCollections";
+import { DETAIL_ROW_LIMIT, describeSalesCollectionFilters, invoiceStatus, parseSalesCollectionFilters, pctOfSales, type CollectionFigures, type CollectionReportRow } from "@/lib/salesCollections";
 import { loadSalesCollectionDetail, loadSalesCollectionSummary } from "@/lib/salesCollectionsReport";
 import { extractToXlsxBuffer } from "@/lib/extractWorkbook";
 import type { ExtractSheet } from "@/lib/brandCustomerExtract";
@@ -18,6 +18,12 @@ const PRINCIPAL_COLUMNS = [
   "Uncollected", "Uncollected %", "Uncollected Invoices", "PDC Not Yet Due", "Total Debts", "Total Debts %",
   "Collected", "Collected %", "Unallocated Payments", "Unallocated Payments %", "Net Debts", "Net Debts %",
 ];
+
+const REPORT_COLUMNS = ["Principal", "Total Debts", "Total Sales", "Debts % Of Sales", "POD", "POD %", "PDC 30 Days", "PDC 30 Days %", "Uncollected", "Uncollected %", "Unallocated", "Unallocated %"];
+
+function reportCells(r: CollectionReportRow): (string | number)[] {
+  return [r.principal, r.totalDebts, r.sales, pct(r.totalDebts, r.sales), r.paidOnDelivery, pct(r.paidOnDelivery, r.sales), r.pdcDue30, pct(r.pdcDue30, r.sales), r.uncollected, pct(r.uncollected, r.sales), r.unallocatedPayments, pct(r.unallocatedPayments, r.sales)];
+}
 
 function principalCells(label: string, f: CollectionFigures): (string | number)[] {
   return [
@@ -51,6 +57,8 @@ export async function GET(request: NextRequest) {
       columns: ["Item", "Value"],
       rows: [
         ["Report", "Sales Collection"],
+        ["Total Debts (Collection Report)", `Global Ageing total debts ${summary.report.debtsAsOf ? `as of ${summary.report.debtsAsOf.slice(0, 10)}` : "(not synced yet)"}, all invoice dates: ${Math.round(summary.report.total.totalDebts).toLocaleString("en-KE")}`],
+        ["PDC 30 Days", `Post-dated cheques on the period's invoices dated after ${filters.asAt} and up to ${summary.rules.pdcWindowDays} days later`],
         ["Principals", described.principals],
         ["Invoice dates", described.period],
         ["Collections counted up to", described.asAt],
@@ -69,6 +77,7 @@ export async function GET(request: NextRequest) {
         ["Uncollected", t.uncollected],
         ["Uncollected Invoices", t.uncollectedInvoices],
         ["PDC Not Yet Due", t.pdcNotYetDue],
+        ["PDC Due In 30 Days", t.pdcDue30],
         ["Total Debts", t.totalDebts],
         ["Collected", t.collected],
         ["Collected %", pct(t.collected, t.sales)],
@@ -98,6 +107,12 @@ export async function GET(request: NextRequest) {
       ],
     };
 
+    const reportSheet: ExtractSheet = {
+      name: "Collection Report",
+      columns: REPORT_COLUMNS,
+      rows: [...summary.report.rows.map(reportCells), reportCells(summary.report.total)],
+    };
+
     const principalSheet: ExtractSheet = {
       name: "By Principal",
       columns: PRINCIPAL_COLUMNS,
@@ -122,7 +137,7 @@ export async function GET(request: NextRequest) {
       rows: detail.unallocated.map((r) => [r.cardCode, r.cardName, r.paymentRef, r.paymentDate, r.principal, r.sharePct, r.amount, r.principalAmount]),
     };
 
-    const buffer = extractToXlsxBuffer([summarySheet, principalSheet, invoiceSheet, settlementSheet, unallocatedSheet]);
+    const buffer = extractToXlsxBuffer([summarySheet, reportSheet, principalSheet, invoiceSheet, settlementSheet, unallocatedSheet]);
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
