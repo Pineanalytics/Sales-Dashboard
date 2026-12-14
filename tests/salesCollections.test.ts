@@ -10,7 +10,9 @@ import {
   paymentMeans,
   pctOfSales,
   allocateRecons,
+  buildCollectionReport,
   postDatedShare,
+  reportLabel,
   readWindows,
   settlementKind,
   toReconDoc,
@@ -147,5 +149,35 @@ describe("readWindows", () => {
   it("handles a part month and a single day", () => {
     expect(iso(readWindows(d("2026-12-01"), d("2026-12-11"), 7))).toEqual(["2026-12-01..2026-12-07", "2026-12-08..2026-12-11"]);
     expect(iso(readWindows(d("2026-12-01"), d("2026-12-01"), 7))).toEqual(["2026-12-01..2026-12-01"]);
+  });
+});
+
+describe("Sales Collection Report", () => {
+  const labels = ["EABL", "UPFIELD", "Mars", "UKL", "Promasdar", "Reckitt"];
+  it("names principals as Global Ageing does", () => {
+    expect(reportLabel("Mars-Nairobi", labels)).toBe("Mars");
+    expect(reportLabel("Mars-Mombasa", labels)).toBe("Mars");
+    expect(reportLabel("Upfield-Nairobi", labels)).toBe("UPFIELD");
+    expect(reportLabel("Ukl-Intl-Nairobi", labels)).toBe("UKL");
+    expect(reportLabel("Unilever-Nyeri", labels)).toBe("UKL");
+    expect(reportLabel("Promasidor-Nairobi", labels)).toBe("Promasdar");
+    expect(reportLabel("Suntory-Nairobi", labels)).toBe("Suntory");
+    expect(reportLabel("Acme-Nairobi", labels)).toBe("Acme");
+  });
+  it("groups branches, adds Global Ageing debt and keeps Finance's order", () => {
+    const row = (principal: string, over: Partial<ReturnType<typeof emptyFigures>>) => finishFigures({ ...emptyFigures(), principal, ...over });
+    const report = buildCollectionReport(
+      [
+        row("Suntory-Nairobi", { sales: 500, paidOnDelivery: 100, uncollected: 50 }),
+        row("Mars-Nairobi", { sales: 1000, paidOnDelivery: 400, pdcDue30: 200, uncollected: 300, uncollectedInvoices: 2, unallocatedPayments: 10 }),
+        row("Mars-Mombasa", { sales: 200, uncollected: 200, uncollectedInvoices: 1 }),
+        row("Acme-Nairobi", { sales: 0 }),
+      ],
+      [{ principal: "Mars", totalDebts: 900 }, { principal: "EABL", totalDebts: 700 }, { principal: "Reckitt", totalDebts: 0 }]
+    );
+    expect(report.rows.map((r) => r.principal)).toEqual(["EABL", "Mars", "Suntory"]);
+    expect(report.rows[1]).toMatchObject({ totalDebts: 900, sales: 1200, paidOnDelivery: 400, pdcDue30: 200, uncollected: 500, uncollectedInvoices: 3, unallocatedPayments: 10 });
+    expect(report.rows[0]).toMatchObject({ totalDebts: 700, sales: 0 });
+    expect(report.total).toMatchObject({ principal: "Grand Total", totalDebts: 1600, sales: 1700, uncollected: 550 });
   });
 });

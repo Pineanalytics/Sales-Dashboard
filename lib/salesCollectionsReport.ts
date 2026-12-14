@@ -2,14 +2,17 @@
 // then shared across the invoice's principals by their gross, in one SQL pass, so a year of invoices never loads into memory.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { getGlobalAgeingReport, NO_FILTERS } from "@/lib/globalAgeing";
 import {
   DETAIL_ROW_LIMIT,
   NO_SALES_PRINCIPAL,
   ON_DELIVERY_DAYS,
   PDC_WINDOW_DAYS,
   UNALLOCATED_PRINCIPAL,
+  buildCollectionReport,
   emptyFigures,
   finishFigures,
+  type CollectionReportRow,
   type CollectionFigures,
   type CollectionPrincipalRow,
   type SalesCollectionFilters,
@@ -29,6 +32,8 @@ export interface SalesCollectionSummary {
   availablePrincipals: string[];
   coverage: SalesCollectionCoverage;
   rules: { onDeliveryDays: number; pdcWindowDays: number };
+  /** The Sales Collection Report: one row per principal as Global Ageing names it, with its total debts today. */
+  report: { rows: CollectionReportRow[]; total: CollectionReportRow; debtsAsOf: string | null };
 }
 
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
@@ -83,6 +88,7 @@ function invoiceFiguresCte(filters: SalesCollectionFilters): Prisma.Sql {
         COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" <= "invoiceDate" + ${PDC_WINDOW_DAYS}::int), 0) AS "pdcWithin",
         COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND ("chequeDueOn" IS NULL OR "chequeDueOn" > "invoiceDate" + ${PDC_WINDOW_DAYS}::int)), 0) AS "pdcOver",
         COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" > ${filters.asAt}::date), 0) AS "pdcPending",
+        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" > ${filters.asAt}::date AND "chequeDueOn" <= ${filters.asAt}::date + ${PDC_WINDOW_DAYS}::int), 0) AS "pdcDue30",
         COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'CREDIT_NOTE'), 0) AS "creditNotes",
         COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'JOURNAL'), 0) AS journals,
         COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'OTHER'), 0) AS other
@@ -91,7 +97,7 @@ function invoiceFiguresCte(filters: SalesCollectionFilters): Prisma.Sql {
     figures AS (
       SELECT inv."docEntry", inv."docNum", inv."docDate", inv."dueDate", inv."cardCode", inv."cardName", inv."salesEmployee", inv."docTotal",
         COALESCE(b."onDelivery", 0) AS "onDelivery", COALESCE(b.later, 0) AS later,
-        COALESCE(b."pdcWithin", 0) AS "pdcWithin", COALESCE(b."pdcOver", 0) AS "pdcOver", COALESCE(b."pdcPending", 0) AS "pdcPending",
+        COALESCE(b."pdcWithin", 0) AS "pdcWithin", COALESCE(b."pdcOver", 0) AS "pdcOver", COALESCE(b."pdcPending", 0) AS "pdcPending", COALESCE(b."pdcDue30", 0) AS "pdcDue30",
         COALESCE(b."creditNotes", 0) AS "creditNotes", COALESCE(b.journals, 0) AS journals,
         -- Anything else matched, plus any gap between what SAP marks paid and its reconciliations (dated today, so always counted).
         COALESCE(b.other, 0) + (inv."paidToDate" - COALESCE(b."settledLive", 0)) AS other,
@@ -124,10 +130,20 @@ function unallocatedCte(filters: SalesCollectionFilters): Prisma.Sql {
       GROUP BY i."cardCode", s.principal
     ),
     ua_split AS (
-      SELECT ua.*, COALESCE(mix.principal, ${NO_SALES_PRINCIPAL}) AS principal, COALESCE(mix.share, 1) AS share
+      -- A customer with no synced invoices goes under its SAP Property, as Global Ageing places it.
+      SELECT ua.*, COALESCE(mix.principal, NULLIF(BTRIM(c.principal), ''), ${NO_SALES_PRINCIPAL}) AS principal, COALESCE(mix.share, 1) AS share
       FROM ua LEFT JOIN mix ON mix."cardCode" = ua."customerCode"
+      LEFT JOIN "CustomerCreditProfile" c ON c."customerCode" = ua."customerCode"
     )`;
 }
+
+/** A principal's brand key ("Mars-Nairobi" and "MARS" are both "mars"), to apply the principal filter to Global Ageing's labels. */
+const principalBrand = (name: string) => name.trim().split("-")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Global Ageing spells Unilever "UKL" and Promasidor "Promasdar". */
+const wantedByAlias = (wanted: Set<string>, label: string) => {
+  const key = principalBrand(label);
+  return (key === "ukl" && wanted.has("unilever")) || (key === "promasdar" && wanted.has("promasidor"));
+};
 
 function figuresFrom(row: Record<string, unknown>): CollectionFigures {
   const f = emptyFigures();
@@ -144,6 +160,7 @@ function figuresFrom(row: Record<string, unknown>): CollectionFigures {
   f.uncollected = num(row.uncollected);
   f.uncollectedInvoices = num(row.uncollectedInvoices);
   f.pdcNotYetDue = num(row.pdcPending);
+  f.pdcDue30 = num(row.pdcDue30);
   return f;
 }
 
@@ -172,14 +189,14 @@ async function coverage(filters: SalesCollectionFilters): Promise<SalesCollectio
 
 export async function loadSalesCollectionSummary(filters: SalesCollectionFilters): Promise<SalesCollectionSummary> {
   const pf = principalFilter(filters, "principal");
-  const [rows, unallocated, principals, cover] = await Promise.all([
+  const [rows, unallocated, principals, cover, ageing] = await Promise.all([
     prisma.$queryRaw<Record<string, unknown>[]>`
       WITH ${invoiceFiguresCte(filters)}
       SELECT CASE WHEN GROUPING(principal) = 1 THEN NULL ELSE principal END AS principal,
         COUNT(DISTINCT "docEntry") AS invoices, COUNT(DISTINCT "cardCode") AS customers,
         COUNT(DISTINCT "docEntry") FILTER (WHERE uncollected > 1) AS "uncollectedInvoices",
         SUM("docTotal" * share) AS sales, SUM("onDelivery" * share) AS "onDelivery", SUM(later * share) AS later,
-        SUM("pdcWithin" * share) AS "pdcWithin", SUM("pdcOver" * share) AS "pdcOver", SUM("pdcPending" * share) AS "pdcPending",
+        SUM("pdcWithin" * share) AS "pdcWithin", SUM("pdcOver" * share) AS "pdcOver", SUM("pdcPending" * share) AS "pdcPending", SUM("pdcDue30" * share) AS "pdcDue30",
         SUM("creditNotes" * share) AS "creditNotes", SUM(journals * share) AS journals, SUM(other * share) AS other,
         SUM(uncollected * share) AS uncollected
       FROM split WHERE true ${pf}
@@ -191,6 +208,11 @@ export async function loadSalesCollectionSummary(filters: SalesCollectionFilters
     `,
     prisma.$queryRaw<{ principal: string }[]>`SELECT DISTINCT principal FROM "SalesCollectionShare" ORDER BY principal`,
     coverage(filters),
+    // Total debts as Global Ageing has them today, whatever the invoice dates (the report's first column).
+    getGlobalAgeingReport(NO_FILTERS).catch((err) => {
+      console.error("Sales Collection: Global Ageing unavailable", err);
+      return null;
+    }),
   ]);
 
   const unallocatedBy = new Map(unallocated.map((r) => [r.principal, num(r.amount)]));
@@ -208,8 +230,12 @@ export async function loadSalesCollectionSummary(filters: SalesCollectionFilters
     total.unallocatedPayments += amount;
   }
   const list = [...byPrincipal.values()].map(finishFigures).sort((a, b) => b.sales - a.sales || a.principal.localeCompare(b.principal));
+  const ageingRows = (ageing?.byPrincipal ?? []).map((r) => ({ principal: r.principal, totalDebts: r.totalDebts }));
+  const wanted = filters.principals.length > 0 ? new Set(filters.principals.map(principalBrand)) : null;
+  const report = buildCollectionReport(list, wanted ? ageingRows.filter((r) => wanted.has(principalBrand(r.principal)) || wantedByAlias(wanted, r.principal)) : ageingRows);
   return {
     filters,
+    report: { ...report, debtsAsOf: ageing?.asOf ?? null },
     byPrincipal: list,
     total: finishFigures(total),
     availablePrincipals: principals.map((p) => p.principal),

@@ -11,8 +11,8 @@ export const PDC_WINDOW_DAYS = 30;
 /** Detail sheets of the Excel report stop at this many rows; the totals always cover everything. */
 export const DETAIL_ROW_LIMIT = 150_000;
 export const UNALLOCATED_PRINCIPAL = "Unallocated";
-/** Unallocated payments of a customer with no invoices in the synced data. */
-export const NO_SALES_PRINCIPAL = "Customer with no synced invoices";
+/** Unallocated payments of a customer with no synced invoices and no SAP Property: Global Ageing's name for such customers, so the rows merge. */
+export const NO_SALES_PRINCIPAL = "Unclassified";
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // What the sync uploads: one bundle per invoice.
@@ -290,6 +290,8 @@ export interface CollectionFigures {
   uncollected: number;
   uncollectedInvoices: number;
   pdcNotYetDue: number;
+  /** Post-dated cheques falling due within PDC_WINDOW_DAYS after the as-at day (today by default): the cheques coming in next. */
+  pdcDue30: number;
   totalDebts: number;
   collected: number;
   unallocatedPayments: number;
@@ -300,10 +302,10 @@ export interface CollectionPrincipalRow extends CollectionFigures {
   principal: string;
 }
 
-export const MONEY_FIELDS = ["sales", "paidOnDelivery", "pdcWithin30", "pdcOver30", "collectedLater", "creditNotes", "journalEntries", "otherAdjustments", "uncollected", "pdcNotYetDue", "totalDebts", "collected", "unallocatedPayments", "netDebts"] as const;
+export const MONEY_FIELDS = ["sales", "paidOnDelivery", "pdcWithin30", "pdcOver30", "collectedLater", "creditNotes", "journalEntries", "otherAdjustments", "uncollected", "pdcNotYetDue", "pdcDue30", "totalDebts", "collected", "unallocatedPayments", "netDebts"] as const;
 
 export function emptyFigures(): CollectionFigures {
-  return { invoices: 0, customers: 0, sales: 0, paidOnDelivery: 0, pdcWithin30: 0, pdcOver30: 0, collectedLater: 0, creditNotes: 0, journalEntries: 0, otherAdjustments: 0, uncollected: 0, uncollectedInvoices: 0, pdcNotYetDue: 0, totalDebts: 0, collected: 0, unallocatedPayments: 0, netDebts: 0 };
+  return { invoices: 0, customers: 0, sales: 0, paidOnDelivery: 0, pdcWithin30: 0, pdcOver30: 0, collectedLater: 0, creditNotes: 0, journalEntries: 0, otherAdjustments: 0, uncollected: 0, uncollectedInvoices: 0, pdcNotYetDue: 0, pdcDue30: 0, totalDebts: 0, collected: 0, unallocatedPayments: 0, netDebts: 0 };
 }
 
 /** Fills the derived figures (total debts, collected, net debts) and rounds the money. */
@@ -339,4 +341,87 @@ export function invoiceStatus(sales: number, uncollected: number, pdcNotYetDue: 
   if (uncollected <= 1) return "Covered by post-dated cheque";
   if (uncollected >= sales - 1) return "Not collected";
   return "Part collected";
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// The Sales Collection Report (the summary Finance reads): one row per principal as SAP's customer Property names it (the Global
+// Ageing labels: EABL, UPFIELD, Mars, UKL...), with the debt as Global Ageing has it today and the period's collections.
+
+/** Sales brands whose SAP Property label is spelled differently. */
+const PROPERTY_ALIASES: Record<string, string> = { unilever: "ukl", promasidor: "promasdar" };
+
+/** Finance's own order of principals on the report; any other comes after, by name. */
+export const REPORT_ORDER = ["EABL", "UPFIELD", "Mars", "Weetabix", "Suntory", "UKL", "Tropikal", "Movit", "Signify", "Bennet", "Nestle", "Godrej", "Reckitt", "Jumra", "EFL", "Energia", "Highchem", "Premier", "BIC", "Promasdar"];
+
+const keyOf = (name: string) => name.trim().split("-")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** The report label of a sales principal ("Mars-Nairobi", "Ukl-Intl-Nairobi", "Unilever-Nyeri"): the Global Ageing label of the same
+ *  brand when there is one, else the brand as sales spell it. */
+export function reportLabel(principal: string, ageingLabels: string[]): string {
+  const raw = keyOf(principal);
+  const key = PROPERTY_ALIASES[raw] ?? raw;
+  const match = ageingLabels.find((label) => keyOf(label) === key);
+  if (match) return match;
+  const fromOrder = REPORT_ORDER.find((label) => keyOf(label) === key);
+  return fromOrder ?? (principal.split("-")[0].trim() || principal);
+}
+
+export interface CollectionReportRow {
+  principal: string;
+  /** Global Ageing total debts today (balance due + post-dated cheques held), whatever the invoice dates. */
+  totalDebts: number;
+  sales: number;
+  paidOnDelivery: number;
+  pdcDue30: number;
+  uncollected: number;
+  uncollectedInvoices: number;
+  unallocatedPayments: number;
+}
+
+/** Groups the per-principal figures under their report label, adds the Global Ageing debt and orders the rows as Finance lists them.
+ *  A principal with debt but no sales in the period keeps its row; rows that are all zero are left out. */
+export function buildCollectionReport(
+  rows: CollectionPrincipalRow[],
+  ageing: { principal: string; totalDebts: number }[]
+): { rows: CollectionReportRow[]; total: CollectionReportRow } {
+  const labels = ageing.map((a) => a.principal);
+  const byLabel = new Map<string, CollectionReportRow>();
+  const row = (label: string) => {
+    let r = byLabel.get(label);
+    if (!r) {
+      r = { principal: label, totalDebts: 0, sales: 0, paidOnDelivery: 0, pdcDue30: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
+      byLabel.set(label, r);
+    }
+    return r;
+  };
+  for (const r of rows) {
+    const target = row(reportLabel(r.principal, labels));
+    target.sales += r.sales;
+    target.paidOnDelivery += r.paidOnDelivery;
+    target.pdcDue30 += r.pdcDue30;
+    target.uncollected += r.uncollected;
+    target.uncollectedInvoices += r.uncollectedInvoices;
+    target.unallocatedPayments += r.unallocatedPayments;
+  }
+  for (const a of ageing) row(a.principal).totalDebts += a.totalDebts;
+  const rank = (label: string) => {
+    const i = REPORT_ORDER.findIndex((name) => keyOf(name) === keyOf(label));
+    return i < 0 ? REPORT_ORDER.length : i;
+  };
+  const list = [...byLabel.values()]
+    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), paidOnDelivery: round2(r.paidOnDelivery), pdcDue30: round2(r.pdcDue30), uncollected: round2(r.uncollected), unallocatedPayments: round2(r.unallocatedPayments) }))
+    .filter((r) => [r.totalDebts, r.sales, r.paidOnDelivery, r.pdcDue30, r.uncollected, r.unallocatedPayments].some((v) => Math.abs(v) >= 0.5))
+    .sort((a, b) => rank(a.principal) - rank(b.principal) || a.principal.localeCompare(b.principal));
+  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, paidOnDelivery: 0, pdcDue30: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
+  for (const r of list) {
+    total.totalDebts += r.totalDebts;
+    total.sales += r.sales;
+    total.paidOnDelivery += r.paidOnDelivery;
+    total.pdcDue30 += r.pdcDue30;
+    total.uncollected += r.uncollected;
+    total.uncollectedInvoices += r.uncollectedInvoices;
+    total.unallocatedPayments += r.unallocatedPayments;
+  }
+  for (const k of ["totalDebts", "sales", "paidOnDelivery", "pdcDue30", "uncollected", "unallocatedPayments"] as const) total[k] = round2(total[k]);
+  return { rows: list, total };
 }
