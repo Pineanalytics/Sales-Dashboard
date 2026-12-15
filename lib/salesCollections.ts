@@ -4,10 +4,9 @@
 // the day it was received. Pure helpers here; the database reads are in lib/salesCollectionsReport.ts, the SAP reads in
 // scripts/db-bridge/sales-collections.
 
-/** A payment received no later than this many days after the invoice date counts as paid on delivery. */
-export const ON_DELIVERY_DAYS = 1;
-/** A post-dated cheque dated no later than this many days after the invoice date is a "PDC within 30 days". */
-export const PDC_WINDOW_DAYS = 30;
+/** Proof of payment (a payment received, or a post-dated cheque dated) no later than this many days after the invoice date is "Current";
+ *  a post-dated cheque dated later than that is "PDC". */
+export const CURRENT_DAYS = 30;
 /** Detail sheets of the Excel report stop at this many rows; the totals always cover everything. */
 export const DETAIL_ROW_LIMIT = 150_000;
 export const UNALLOCATED_PRINCIPAL = "Unallocated";
@@ -263,15 +262,17 @@ export function describeSalesCollectionFilters(filters: SalesCollectionFilters):
 // ---------------------------------------------------------------------------------------------------------------------------
 // The figures. For each invoice, counting the reconciliations SAP made up to the as-at day:
 //   sales            = the invoice total (incl. VAT)
-//   paid on delivery = payments received within ON_DELIVERY_DAYS of the invoice date (applied directly or matched later), except their
-//                      post-dated cheques
-//   PDC <= 30 days   = post-dated cheques dated within PDC_WINDOW_DAYS of the invoice date; PDC > 30 days the rest
-//   collected later  = other payments received later, except their post-dated cheques
+//   current          = proof of payment within CURRENT_DAYS of the invoice date: payments received by then (applied directly or matched
+//                      later, except their post-dated cheques) plus post-dated cheques dated by then
+//   PDC              = post-dated cheques dated more than CURRENT_DAYS after the invoice date (or with no date)
+//   collected later  = other payments received after that, except their post-dated cheques
 //   credit notes     = credit notes matched to the invoice
 //   journal entries  = journal entries matched to the invoice
 //   other adjustments = anything else matched to it, plus any gap between SAP's paid amount and the reconciliations (counted always)
 //   uncollected      = sales - all of the above
 //   PDC not yet due  = post-dated cheques dated after the as-at day (held, not money yet)
+// What the report calls Uncollected and Unallocated is what has no defined payment details: an invoice nothing in SAP has settled, and a
+// payment nobody has matched to an invoice.
 //   total debts      = uncollected + PDC not yet due
 //   collected        = sales - credit notes - journal entries - other adjustments - total debts
 // so: sales = collected + credit notes + journal entries + other adjustments + total debts.
@@ -280,9 +281,8 @@ export interface CollectionFigures {
   invoices: number;
   customers: number;
   sales: number;
-  paidOnDelivery: number;
-  pdcWithin30: number;
-  pdcOver30: number;
+  current: number;
+  pdc: number;
   collectedLater: number;
   creditNotes: number;
   journalEntries: number;
@@ -290,8 +290,6 @@ export interface CollectionFigures {
   uncollected: number;
   uncollectedInvoices: number;
   pdcNotYetDue: number;
-  /** Post-dated cheques falling due within PDC_WINDOW_DAYS after the as-at day (today by default): the cheques coming in next. */
-  pdcDue30: number;
   totalDebts: number;
   collected: number;
   unallocatedPayments: number;
@@ -302,10 +300,10 @@ export interface CollectionPrincipalRow extends CollectionFigures {
   principal: string;
 }
 
-export const MONEY_FIELDS = ["sales", "paidOnDelivery", "pdcWithin30", "pdcOver30", "collectedLater", "creditNotes", "journalEntries", "otherAdjustments", "uncollected", "pdcNotYetDue", "pdcDue30", "totalDebts", "collected", "unallocatedPayments", "netDebts"] as const;
+export const MONEY_FIELDS = ["sales", "current", "pdc", "collectedLater", "creditNotes", "journalEntries", "otherAdjustments", "uncollected", "pdcNotYetDue", "totalDebts", "collected", "unallocatedPayments", "netDebts"] as const;
 
 export function emptyFigures(): CollectionFigures {
-  return { invoices: 0, customers: 0, sales: 0, paidOnDelivery: 0, pdcWithin30: 0, pdcOver30: 0, collectedLater: 0, creditNotes: 0, journalEntries: 0, otherAdjustments: 0, uncollected: 0, uncollectedInvoices: 0, pdcNotYetDue: 0, pdcDue30: 0, totalDebts: 0, collected: 0, unallocatedPayments: 0, netDebts: 0 };
+  return { invoices: 0, customers: 0, sales: 0, current: 0, pdc: 0, collectedLater: 0, creditNotes: 0, journalEntries: 0, otherAdjustments: 0, uncollected: 0, uncollectedInvoices: 0, pdcNotYetDue: 0, totalDebts: 0, collected: 0, unallocatedPayments: 0, netDebts: 0 };
 }
 
 /** Fills the derived figures (total debts, collected, net debts) and rounds the money. */
@@ -371,8 +369,8 @@ export interface CollectionReportRow {
   /** Global Ageing total debts today (balance due + post-dated cheques held), whatever the invoice dates. */
   totalDebts: number;
   sales: number;
-  paidOnDelivery: number;
-  pdcDue30: number;
+  current: number;
+  pdc: number;
   uncollected: number;
   uncollectedInvoices: number;
   unallocatedPayments: number;
@@ -389,7 +387,7 @@ export function buildCollectionReport(
   const row = (label: string) => {
     let r = byLabel.get(label);
     if (!r) {
-      r = { principal: label, totalDebts: 0, sales: 0, paidOnDelivery: 0, pdcDue30: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
+      r = { principal: label, totalDebts: 0, sales: 0, current: 0, pdc: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
       byLabel.set(label, r);
     }
     return r;
@@ -397,8 +395,8 @@ export function buildCollectionReport(
   for (const r of rows) {
     const target = row(reportLabel(r.principal, labels));
     target.sales += r.sales;
-    target.paidOnDelivery += r.paidOnDelivery;
-    target.pdcDue30 += r.pdcDue30;
+    target.current += r.current;
+    target.pdc += r.pdc;
     target.uncollected += r.uncollected;
     target.uncollectedInvoices += r.uncollectedInvoices;
     target.unallocatedPayments += r.unallocatedPayments;
@@ -409,19 +407,19 @@ export function buildCollectionReport(
     return i < 0 ? REPORT_ORDER.length : i;
   };
   const list = [...byLabel.values()]
-    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), paidOnDelivery: round2(r.paidOnDelivery), pdcDue30: round2(r.pdcDue30), uncollected: round2(r.uncollected), unallocatedPayments: round2(r.unallocatedPayments) }))
-    .filter((r) => [r.totalDebts, r.sales, r.paidOnDelivery, r.pdcDue30, r.uncollected, r.unallocatedPayments].some((v) => Math.abs(v) >= 0.5))
+    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), current: round2(r.current), pdc: round2(r.pdc), uncollected: round2(r.uncollected), unallocatedPayments: round2(r.unallocatedPayments) }))
+    .filter((r) => [r.totalDebts, r.sales, r.current, r.pdc, r.uncollected, r.unallocatedPayments].some((v) => Math.abs(v) >= 0.5))
     .sort((a, b) => rank(a.principal) - rank(b.principal) || a.principal.localeCompare(b.principal));
-  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, paidOnDelivery: 0, pdcDue30: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
+  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, current: 0, pdc: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
   for (const r of list) {
     total.totalDebts += r.totalDebts;
     total.sales += r.sales;
-    total.paidOnDelivery += r.paidOnDelivery;
-    total.pdcDue30 += r.pdcDue30;
+    total.current += r.current;
+    total.pdc += r.pdc;
     total.uncollected += r.uncollected;
     total.uncollectedInvoices += r.uncollectedInvoices;
     total.unallocatedPayments += r.unallocatedPayments;
   }
-  for (const k of ["totalDebts", "sales", "paidOnDelivery", "pdcDue30", "uncollected", "unallocatedPayments"] as const) total[k] = round2(total[k]);
+  for (const k of ["totalDebts", "sales", "current", "pdc", "uncollected", "unallocatedPayments"] as const) total[k] = round2(total[k]);
   return { rows: list, total };
 }

@@ -6,8 +6,7 @@ import { getGlobalAgeingReport, NO_FILTERS } from "@/lib/globalAgeing";
 import {
   DETAIL_ROW_LIMIT,
   NO_SALES_PRINCIPAL,
-  ON_DELIVERY_DAYS,
-  PDC_WINDOW_DAYS,
+  CURRENT_DAYS,
   UNALLOCATED_PRINCIPAL,
   buildCollectionReport,
   emptyFigures,
@@ -31,7 +30,7 @@ export interface SalesCollectionSummary {
   total: CollectionFigures;
   availablePrincipals: string[];
   coverage: SalesCollectionCoverage;
-  rules: { onDeliveryDays: number; pdcWindowDays: number };
+  rules: { currentDays: number };
   /** The Sales Collection Report: one row per principal as Global Ageing names it, with its total debts today. */
   report: { rows: CollectionReportRow[]; total: CollectionReportRow; debtsAsOf: string | null };
 }
@@ -83,12 +82,13 @@ function invoiceFiguresCte(filters: SalesCollectionFilters): Prisma.Sql {
       SELECT "docEntry",
         COALESCE(SUM(amount), 0) AS "settledLive",
         COALESCE(SUM(amount) FILTER (WHERE counted), 0) AS settled,
-        COALESCE(SUM(amount - "postDated") FILTER (WHERE counted AND kind = 'PAYMENT' AND "receivedOn" <= "invoiceDate" + ${ON_DELIVERY_DAYS}::int), 0) AS "onDelivery",
-        COALESCE(SUM(amount - "postDated") FILTER (WHERE counted AND kind = 'PAYMENT' AND "receivedOn" > "invoiceDate" + ${ON_DELIVERY_DAYS}::int), 0) AS later,
-        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" <= "invoiceDate" + ${PDC_WINDOW_DAYS}::int), 0) AS "pdcWithin",
-        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND ("chequeDueOn" IS NULL OR "chequeDueOn" > "invoiceDate" + ${PDC_WINDOW_DAYS}::int)), 0) AS "pdcOver",
+        -- Current: proof of payment within CURRENT_DAYS of the invoice date: a payment received by then, or a post-dated cheque dated by then.
+        COALESCE(SUM(amount - "postDated") FILTER (WHERE counted AND kind = 'PAYMENT' AND "receivedOn" <= "invoiceDate" + ${CURRENT_DAYS}::int), 0)
+          + COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" <= "invoiceDate" + ${CURRENT_DAYS}::int), 0) AS "current",
+        COALESCE(SUM(amount - "postDated") FILTER (WHERE counted AND kind = 'PAYMENT' AND "receivedOn" > "invoiceDate" + ${CURRENT_DAYS}::int), 0) AS later,
+        -- PDC: post-dated cheques dated beyond that (or with no date).
+        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND ("chequeDueOn" IS NULL OR "chequeDueOn" > "invoiceDate" + ${CURRENT_DAYS}::int)), 0) AS pdc,
         COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" > ${filters.asAt}::date), 0) AS "pdcPending",
-        COALESCE(SUM("postDated") FILTER (WHERE counted AND "postDated" <> 0 AND "chequeDueOn" > ${filters.asAt}::date AND "chequeDueOn" <= ${filters.asAt}::date + ${PDC_WINDOW_DAYS}::int), 0) AS "pdcDue30",
         COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'CREDIT_NOTE'), 0) AS "creditNotes",
         COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'JOURNAL'), 0) AS journals,
         COALESCE(SUM(amount) FILTER (WHERE counted AND kind = 'OTHER'), 0) AS other
@@ -96,8 +96,8 @@ function invoiceFiguresCte(filters: SalesCollectionFilters): Prisma.Sql {
     ),
     figures AS (
       SELECT inv."docEntry", inv."docNum", inv."docDate", inv."dueDate", inv."cardCode", inv."cardName", inv."salesEmployee", inv."docTotal",
-        COALESCE(b."onDelivery", 0) AS "onDelivery", COALESCE(b.later, 0) AS later,
-        COALESCE(b."pdcWithin", 0) AS "pdcWithin", COALESCE(b."pdcOver", 0) AS "pdcOver", COALESCE(b."pdcPending", 0) AS "pdcPending", COALESCE(b."pdcDue30", 0) AS "pdcDue30",
+        COALESCE(b."current", 0) AS "current", COALESCE(b.later, 0) AS later,
+        COALESCE(b.pdc, 0) AS pdc, COALESCE(b."pdcPending", 0) AS "pdcPending",
         COALESCE(b."creditNotes", 0) AS "creditNotes", COALESCE(b.journals, 0) AS journals,
         -- Anything else matched, plus any gap between what SAP marks paid and its reconciliations (dated today, so always counted).
         COALESCE(b.other, 0) + (inv."paidToDate" - COALESCE(b."settledLive", 0)) AS other,
@@ -150,9 +150,8 @@ function figuresFrom(row: Record<string, unknown>): CollectionFigures {
   f.invoices = num(row.invoices);
   f.customers = num(row.customers);
   f.sales = num(row.sales);
-  f.paidOnDelivery = num(row.onDelivery);
-  f.pdcWithin30 = num(row.pdcWithin);
-  f.pdcOver30 = num(row.pdcOver);
+  f.current = num(row.current);
+  f.pdc = num(row.pdc);
   f.collectedLater = num(row.later);
   f.creditNotes = num(row.creditNotes);
   f.journalEntries = num(row.journals);
@@ -160,7 +159,6 @@ function figuresFrom(row: Record<string, unknown>): CollectionFigures {
   f.uncollected = num(row.uncollected);
   f.uncollectedInvoices = num(row.uncollectedInvoices);
   f.pdcNotYetDue = num(row.pdcPending);
-  f.pdcDue30 = num(row.pdcDue30);
   return f;
 }
 
@@ -195,8 +193,8 @@ export async function loadSalesCollectionSummary(filters: SalesCollectionFilters
       SELECT CASE WHEN GROUPING(principal) = 1 THEN NULL ELSE principal END AS principal,
         COUNT(DISTINCT "docEntry") AS invoices, COUNT(DISTINCT "cardCode") AS customers,
         COUNT(DISTINCT "docEntry") FILTER (WHERE uncollected > 1) AS "uncollectedInvoices",
-        SUM("docTotal" * share) AS sales, SUM("onDelivery" * share) AS "onDelivery", SUM(later * share) AS later,
-        SUM("pdcWithin" * share) AS "pdcWithin", SUM("pdcOver" * share) AS "pdcOver", SUM("pdcPending" * share) AS "pdcPending", SUM("pdcDue30" * share) AS "pdcDue30",
+        SUM("docTotal" * share) AS sales, SUM("current" * share) AS "current", SUM(later * share) AS later,
+        SUM(pdc * share) AS pdc, SUM("pdcPending" * share) AS "pdcPending",
         SUM("creditNotes" * share) AS "creditNotes", SUM(journals * share) AS journals, SUM(other * share) AS other,
         SUM(uncollected * share) AS uncollected
       FROM split WHERE true ${pf}
@@ -240,7 +238,7 @@ export async function loadSalesCollectionSummary(filters: SalesCollectionFilters
     total: finishFigures(total),
     availablePrincipals: principals.map((p) => p.principal),
     coverage: cover,
-    rules: { onDeliveryDays: ON_DELIVERY_DAYS, pdcWindowDays: PDC_WINDOW_DAYS },
+    rules: { currentDays: CURRENT_DAYS },
   };
 }
 
@@ -254,9 +252,8 @@ export interface CollectionInvoiceRow {
   principal: string;
   sharePct: number;
   sales: number;
-  paidOnDelivery: number;
-  pdcWithin30: number;
-  pdcOver30: number;
+  current: number;
+  pdc: number;
   collectedLater: number;
   creditNotes: number;
   journalEntries: number;
@@ -329,11 +326,11 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
           WHEN p.kind = 'CREDIT_NOTE' THEN 'Credit note'
           WHEN p.kind = 'JOURNAL' THEN 'Journal entry'
           WHEN p.kind = 'OTHER' THEN 'Other adjustment'
-          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 AND p."chequeDueOn" <= inv."docDate" + ${PDC_WINDOW_DAYS}::int THEN 'Post-dated cheque within ${Prisma.raw(String(PDC_WINDOW_DAYS))} days'
-          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 THEN 'Post-dated cheque over ${Prisma.raw(String(PDC_WINDOW_DAYS))} days'
+          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 AND p."chequeDueOn" <= inv."docDate" + ${CURRENT_DAYS}::int THEN 'Current: post-dated cheque dated within ${Prisma.raw(String(CURRENT_DAYS))} days'
+          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 THEN 'PDC: post-dated cheque dated over ${Prisma.raw(String(CURRENT_DAYS))} days'
           WHEN p."postDated" <> 0 THEN 'Part post-dated cheque'
-          WHEN p."receivedOn" <= inv."docDate" + ${ON_DELIVERY_DAYS}::int THEN 'Paid on delivery'
-          ELSE 'Collected later'
+          WHEN p."receivedOn" <= inv."docDate" + ${CURRENT_DAYS}::int THEN 'Current: paid within ${Prisma.raw(String(CURRENT_DAYS))} days'
+          ELSE 'Collected after ${Prisma.raw(String(CURRENT_DAYS))} days'
         END AS "treatedAs"
       FROM pay p
       JOIN inv ON inv."docEntry" = p."docEntry"
@@ -367,9 +364,8 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
       principal: String(r.principal),
       sharePct: Math.round(share * 1000) / 10,
       sales: r2(num(r.docTotal) * share),
-      paidOnDelivery: r2(num(r.onDelivery) * share),
-      pdcWithin30: r2(num(r.pdcWithin) * share),
-      pdcOver30: r2(num(r.pdcOver) * share),
+      current: r2(num(r.current) * share),
+      pdc: r2(num(r.pdc) * share),
       collectedLater: r2(num(r.later) * share),
       creditNotes: r2(num(r.creditNotes) * share),
       journalEntries: r2(num(r.journals) * share),
