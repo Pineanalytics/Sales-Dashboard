@@ -13,6 +13,7 @@ import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { sinceWindow } from "@/lib/feedSince";
 import {
   buildSummary,
+  monthWindows,
   nairobiToday,
   previousEnd,
   rankSkus,
@@ -173,17 +174,25 @@ export function loadPrincipalOutlets(periodValue: string | null): Promise<FeedRe
   });
 }
 
-const outletItemCache = cached<FeedResult<OutletItemRow>>(new Map());
-
 /** What the Principal Outlet Sales feed serves: a row per principal, outlet, day and item, with pieces and cases (quantity / pack size;
  *  blank when SAP has no pack size for the item). Invoices counts that item's invoices, so it does not add up across items. The
- *  summary keeps counting outlets from loadPrincipalOutlets (one row per outlet and day). */
-export function loadPrincipalOutletItems(periodValue: string | null, since: Date | null = null): Promise<FeedResult<OutletItemRow>> {
+ *  summary keeps counting outlets from loadPrincipalOutlets (one row per outlet and day).
+ *
+ *  A year holds over half a million of these rows, more than the app can keep in memory at once (it ran out of heap and restarted), so
+ *  they are read one calendar month at a time, in date order, and handed over as they come. Nothing is cached: each pull streams. */
+export interface OutletItemStream {
+  period: PrincipalPeriod;
+  note: string;
+  months: () => AsyncGenerator<OutletItemRow[]>;
+}
+
+export async function openPrincipalOutletItems(periodValue: string | null, since: Date | null = null): Promise<OutletItemStream> {
   const period = since ? principalSincePeriod(since) : resolvePrincipalPeriod(periodValue);
-  return outletItemCache(period.value, async () => {
-    const [rows, missing] = await Promise.all([
-      prisma.$queryRaw<OutletItemRow[]>(Prisma.sql`
-        WITH ${linesCte(period.start, period.end)}
+  const missing = await missingLineMonths(period);
+  async function* months(): AsyncGenerator<OutletItemRow[]> {
+    for (const window of monthWindows(period.start, period.end)) {
+      yield await prisma.$queryRaw<OutletItemRow[]>(Prisma.sql`
+        WITH ${linesCte(window.start, window.end)}
         SELECT to_char(p.day, 'YYYY-MM-DD') AS date, p.principal, p.outlet_key AS "outletKey", MAX(p.outlet) AS outlet,
           MAX(p.account_code) AS "accountCode", MAX(p.account) AS account, MAX(p.sales_employee) AS "salesEmployee",
           p.item_code AS "itemCode", MAX(p.item_name) AS "itemName", MAX(i."itemGroup") AS "itemGroup",
@@ -195,11 +204,10 @@ export function loadPrincipalOutletItems(periodValue: string | null, since: Date
         FROM priced p LEFT JOIN "SapItem" i ON i."itemCode" = p.item_code
         GROUP BY p.day, p.principal, p.outlet_key, p.item_code
         ORDER BY 1, 2, 4, 9
-      `),
-      missingLineMonths(period),
-    ]);
-    return { period, rows, note: noteFor(missing) };
-  });
+      `);
+    }
+  }
+  return { period, note: noteFor(missing), months };
 }
 
 const skuCache = cached<FeedResult<RankedSku>>(new Map());

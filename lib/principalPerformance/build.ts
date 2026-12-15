@@ -24,6 +24,20 @@ export function nairobiToday(now: Date = new Date()): Date {
   return utc(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
 }
 
+/** A period cut at calendar-month boundaries, oldest first: [start, end) as UTC midnights. A feed too big to hold in memory is read one
+ *  of these at a time. A document has one date, so no document straddles two windows. */
+export function monthWindows(start: Date, end: Date): { start: Date; end: Date }[] {
+  const windows: { start: Date; end: Date }[] = [];
+  let from = start;
+  while (from < end) {
+    const next = utc(from.getUTCFullYear(), from.getUTCMonth() + 1, 1);
+    const to = next < end ? next : end;
+    windows.push({ start: from, end: to });
+    from = to;
+  }
+  return windows;
+}
+
 /** The days a period covers, up to and including today. Unknown values fall back to this month. */
 export function resolvePrincipalPeriod(value: string | null | undefined, now: Date = new Date()): PrincipalPeriod {
   const today = nairobiToday(now);

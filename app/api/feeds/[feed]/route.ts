@@ -37,11 +37,24 @@ import { parseOutletFilters } from "@/lib/outletUniverse/query";
 import { itemPrincipal, loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
 import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/feedPrincipals";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
-import { callBuilders, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
+import { callBuilders, csvHeader, csvRows, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
 import { DAILY_BUILDERS, debtBuilders, OUTLET_ITEM_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
-import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalOutletItems, loadPrincipalSkus, loadPrincipalSummary } from "@/lib/principalPerformance/load";
+import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalSkus, loadPrincipalSummary, openPrincipalOutletItems } from "@/lib/principalPerformance/load";
 import { summaryBuilders, withTotal } from "@/lib/principalPerformance/build";
+
+/** A CSV sent as it is produced, for a feed too big to build whole. The row count is not known up front, so there is no X-Feed-Rows. */
+function csvStreamResponse(body: ReadableStream<Uint8Array>, period: string, generatedAt: string, principals: Set<string> | null = null): NextResponse {
+  return new NextResponse(body, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Feed-Principals": principals ? [...principals].sort().join("|") || "(none allowed)" : "all",
+      "X-Feed-Period": period,
+      "X-Feed-Generated-At": generatedAt,
+    },
+  });
+}
 
 function csvResponse(csv: string, period: string, generatedAt: string, rows: number, principals: Set<string> | null = null): NextResponse {
   return new NextResponse(csv, {
@@ -234,9 +247,37 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
     if (feed.id === PRINCIPAL_OUTLETS_FEED.id) {
       // One row per outlet, day and product; the summary still counts outlets from the per-outlet rows (loadPrincipalOutlets).
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_OUTLET_COLUMNS, feed.defaultColumns);
-      const data = await loadPrincipalOutletItems(period, since);
-      const rows = keep(data.rows, (r) => [r.principal]);
-      return csvResponse(toCsv(rows, columns, OUTLET_ITEM_BUILDERS), [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), rows.length, allowed);
+      // Over half a million rows for a year: written month by month as they are read, never held whole (the app ran out of memory doing that).
+      const data = await openPrincipalOutletItems(period, since);
+      const months = data.months();
+      const encoder = new TextEncoder();
+      let sentHeader = false;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            if (!sentHeader) {
+              sentHeader = true;
+              controller.enqueue(encoder.encode(csvHeader(columns, OUTLET_ITEM_BUILDERS)));
+              return;
+            }
+            const next = await months.next();
+            if (next.done) {
+              controller.close();
+              return;
+            }
+            const text = csvRows(keep(next.value, (r) => [r.principal]), columns, OUTLET_ITEM_BUILDERS);
+            if (text) controller.enqueue(encoder.encode(text));
+          } catch (error) {
+            // Fail the download, never end it quietly short: a workbook would keep a partial year as if it were whole.
+            console.error("[feeds] principal-outlets stream failed", error);
+            controller.error(error);
+          }
+        },
+        cancel() {
+          void months.return(undefined);
+        },
+      });
+      return csvStreamResponse(body, [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), allowed);
     }
     if (feed.id === PRINCIPAL_SKUS_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_SKU_COLUMNS, feed.defaultColumns);
