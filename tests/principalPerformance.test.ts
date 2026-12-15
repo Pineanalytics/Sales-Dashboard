@@ -7,8 +7,8 @@ import {
   PRINCIPAL_SKUS_FEED,
   powerQueryScript,
 } from "@/lib/dataFeedScript";
-import { DAILY_BUILDERS, debtBuilders, OUTLET_ITEM_BUILDERS, previousEnd, rankSkus, resolvePrincipalPeriod, skuBuilders, type SkuRow } from "@/lib/principalPerformance/build";
-import { toCsv } from "@/lib/repUniverse/build";
+import { DAILY_BUILDERS, debtBuilders, monthWindows, OUTLET_ITEM_BUILDERS, previousEnd, rankSkus, resolvePrincipalPeriod, skuBuilders, type SkuRow } from "@/lib/principalPerformance/build";
+import { csvHeader, csvRows, toCsv } from "@/lib/repUniverse/build";
 
 const now = new Date("2026-12-11T09:00:00Z");
 const d = (x: Date) => x.toISOString().slice(0, 10);
@@ -135,5 +135,32 @@ describe("Principal Outlet Sales item columns", () => {
     expect([cell("Item Code"), cell("Item Name"), cell("Item Group"), cell("Qty (Pieces)"), cell("Qty (Cases)"), cell("Week Start"), cell("Principal Brand")]).toEqual(["M1", "Snickers 50g", "Chocolate", 48, 2, "2026-11-02", "Mars"]);
     expect(cell("Qty (Cases)", { ...row, cases: null })).toBeNull();
     expect([cell("SKUs Bought"), cell("SKUs Bought", { ...row, invoices: 0 })]).toEqual([1, 0]);
+  });
+});
+
+describe("feeds read a month at a time", () => {
+  const span = (v: string) => { const p = resolvePrincipalPeriod(v, now); return monthWindows(p.start, p.end).map((w) => [d(w.start), d(w.end)]); };
+
+  it("cuts a year to date at month boundaries, the last month ending tomorrow", () => {
+    const windows = span("ytd");
+    expect(windows).toHaveLength(12);
+    expect(windows[0]).toEqual(["2026-01-01", "2026-02-01"]);
+    expect(windows[11]).toEqual(["2026-12-01", "2026-12-12"]);
+  });
+
+  it("keeps a short pull in one piece and covers every day once", () => {
+    expect(span("month")).toEqual([["2026-12-01", "2026-12-12"]]);
+    const mid = monthWindows(new Date("2026-11-20T00:00:00Z"), new Date("2026-12-03T00:00:00Z")).map((w) => [d(w.start), d(w.end)]);
+    expect(mid).toEqual([["2026-11-20", "2026-12-01"], ["2026-12-01", "2026-12-03"]]);
+  });
+
+  it("writes the same CSV in pieces as in one go", () => {
+    const row = (date: string, sales: number) => ({ date, principal: "MARS", outletKey: "K", outlet: "Shop, A", accountCode: "C1", account: "A", salesEmployee: "E", itemCode: "I1", itemName: "Item", itemGroup: null, invoices: 1, sales, grossProfit: null, qty: 2, cases: null });
+    const rows = [row("2026-11-30", 10), row("2026-12-01", 20)];
+    const columns = ["Date", "Outlet", "Sales"];
+    const whole = toCsv(rows, columns, OUTLET_ITEM_BUILDERS);
+    expect(csvHeader(columns, OUTLET_ITEM_BUILDERS) + csvRows(rows.slice(0, 1), columns, OUTLET_ITEM_BUILDERS) + csvRows(rows.slice(1), columns, OUTLET_ITEM_BUILDERS)).toBe(whole);
+    expect(csvRows([], columns, OUTLET_ITEM_BUILDERS)).toBe("");
+    expect(whole).toBe("Date,Outlet,Sales\r\n2026-11-30,\"Shop, A\",10\r\n2026-12-01,\"Shop, A\",20\r\n");
   });
 });

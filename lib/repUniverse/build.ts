@@ -293,10 +293,20 @@ const round = (value: number, places = 2) => Math.round(value * 10 ** places) / 
 const pct = (part: number, whole: number) => (whole > 0 ? round((100 * part) / whole, 1) : null);
 
 export function toCsv<T>(rows: T[], columns: string[], builders: Record<string, (row: T) => Cell>): string {
+  return csvHeader(columns, builders) + csvRows(rows, columns, builders);
+}
+
+/** The header line of a CSV (the columns that have a builder), with its line break. */
+export function csvHeader<T>(columns: string[], builders: Record<string, (row: T) => Cell>): string {
+  return columns.filter((c) => builders[c]).map(csvCell).join(",") + "\r\n";
+}
+
+/** The data lines of a CSV, each with its line break; empty for no rows. A big feed is written a batch of rows at a time. */
+export function csvRows<T>(rows: T[], columns: string[], builders: Record<string, (row: T) => Cell>): string {
   const chosen = columns.filter((c) => builders[c]);
-  const lines = [chosen.map(csvCell).join(",")];
-  for (const row of rows) lines.push(chosen.map((c) => { const v = builders[c](row); return v === null ? "" : csvCell(v); }).join(","));
-  return lines.join("\r\n") + "\r\n";
+  let text = "";
+  for (const row of rows) text += chosen.map((c) => { const v = builders[c](row); return v === null ? "" : csvCell(v); }).join(",") + "\r\n";
+  return text;
 }
 
 export function universeBuilders(window: FeedPeriod): Record<string, (r: UniverseRow) => Cell> {
