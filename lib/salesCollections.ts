@@ -266,13 +266,13 @@ export function describeSalesCollectionFilters(filters: SalesCollectionFilters):
 //                      later, except their post-dated cheques) plus post-dated cheques dated by then
 //   PDC              = post-dated cheques dated more than CURRENT_DAYS after the invoice date (or with no date)
 //   collected later  = other payments received after that, except their post-dated cheques
+//   PDP (the report's "Post Dated Payments") = PDC + collected later: every payment made past CURRENT_DAYS of its invoice
 //   credit notes     = credit notes matched to the invoice
 //   journal entries  = journal entries matched to the invoice
 //   other adjustments = anything else matched to it, plus any gap between SAP's paid amount and the reconciliations (counted always)
 //   uncollected      = sales - all of the above
 //   PDC not yet due  = post-dated cheques dated after the as-at day (held, not money yet)
-// What the report calls Uncollected and Unallocated is what has no defined payment details: an invoice nothing in SAP has settled, and a
-// payment nobody has matched to an invoice.
+// What the report calls Uncollected is what has no defined payment details: an invoice nothing in SAP has settled.
 //   total debts      = uncollected + PDC not yet due
 //   collected        = sales - credit notes - journal entries - other adjustments - total debts
 // so: sales = collected + credit notes + journal entries + other adjustments + total debts.
@@ -295,6 +295,9 @@ export interface CollectionFigures {
   unallocatedPayments: number;
   netDebts: number;
 }
+
+/** Post Dated Payments (PDP): everything paid past CURRENT_DAYS of its invoice date, whether a post-dated cheque or a later payment. */
+export const postDatedPayments = (f: { pdc: number; collectedLater: number }) => Math.round((f.pdc + f.collectedLater) * 100) / 100;
 
 export interface CollectionPrincipalRow extends CollectionFigures {
   principal: string;
@@ -370,10 +373,10 @@ export interface CollectionReportRow {
   totalDebts: number;
   sales: number;
   current: number;
-  pdc: number;
+  /** Post Dated Payments: paid past 30 days of the invoice. */
+  pdp: number;
   uncollected: number;
   uncollectedInvoices: number;
-  unallocatedPayments: number;
 }
 
 /** Groups the per-principal figures under their report label, adds the Global Ageing debt and orders the rows as Finance lists them.
@@ -387,7 +390,7 @@ export function buildCollectionReport(
   const row = (label: string) => {
     let r = byLabel.get(label);
     if (!r) {
-      r = { principal: label, totalDebts: 0, sales: 0, current: 0, pdc: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
+      r = { principal: label, totalDebts: 0, sales: 0, current: 0, pdp: 0, uncollected: 0, uncollectedInvoices: 0 };
       byLabel.set(label, r);
     }
     return r;
@@ -396,10 +399,9 @@ export function buildCollectionReport(
     const target = row(reportLabel(r.principal, labels));
     target.sales += r.sales;
     target.current += r.current;
-    target.pdc += r.pdc;
+    target.pdp += postDatedPayments(r);
     target.uncollected += r.uncollected;
     target.uncollectedInvoices += r.uncollectedInvoices;
-    target.unallocatedPayments += r.unallocatedPayments;
   }
   for (const a of ageing) row(a.principal).totalDebts += a.totalDebts;
   const rank = (label: string) => {
@@ -407,19 +409,18 @@ export function buildCollectionReport(
     return i < 0 ? REPORT_ORDER.length : i;
   };
   const list = [...byLabel.values()]
-    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), current: round2(r.current), pdc: round2(r.pdc), uncollected: round2(r.uncollected), unallocatedPayments: round2(r.unallocatedPayments) }))
-    .filter((r) => [r.totalDebts, r.sales, r.current, r.pdc, r.uncollected, r.unallocatedPayments].some((v) => Math.abs(v) >= 0.5))
+    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), current: round2(r.current), pdp: round2(r.pdp), uncollected: round2(r.uncollected) }))
+    .filter((r) => [r.totalDebts, r.sales, r.current, r.pdp, r.uncollected].some((v) => Math.abs(v) >= 0.5))
     .sort((a, b) => rank(a.principal) - rank(b.principal) || a.principal.localeCompare(b.principal));
-  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, current: 0, pdc: 0, uncollected: 0, uncollectedInvoices: 0, unallocatedPayments: 0 };
+  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, current: 0, pdp: 0, uncollected: 0, uncollectedInvoices: 0 };
   for (const r of list) {
     total.totalDebts += r.totalDebts;
     total.sales += r.sales;
     total.current += r.current;
-    total.pdc += r.pdc;
+    total.pdp += r.pdp;
     total.uncollected += r.uncollected;
     total.uncollectedInvoices += r.uncollectedInvoices;
-    total.unallocatedPayments += r.unallocatedPayments;
   }
-  for (const k of ["totalDebts", "sales", "current", "pdc", "uncollected", "unallocatedPayments"] as const) total[k] = round2(total[k]);
+  for (const k of ["totalDebts", "sales", "current", "pdp", "uncollected"] as const) total[k] = round2(total[k]);
   return { rows: list, total };
 }

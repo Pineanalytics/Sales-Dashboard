@@ -17,8 +17,7 @@ import {
   settlementKind,
   toReconDoc,
   totalRow,
-  type SapReconDocRow,
-} from "@/lib/salesCollections";
+  type SapReconDocRow, postDatedPayments } from "@/lib/salesCollections";
 
 const docRow = (over: Partial<SapReconDocRow>): SapReconDocRow => ({
   reconNum: 10, otherTransId: 500, otherType: "24", weight: 300, reference: "9001", documentDate: "2026-11-05", memo: "", paymentDate: "2026-11-05",
@@ -169,15 +168,18 @@ describe("Sales Collection Report", () => {
     const report = buildCollectionReport(
       [
         row("Suntory-Nairobi", { sales: 500, current: 100, uncollected: 50 }),
-        row("Mars-Nairobi", { sales: 1000, current: 400, pdc: 200, uncollected: 300, uncollectedInvoices: 2, unallocatedPayments: 10 }),
+        row("Mars-Nairobi", { sales: 1000, current: 400, collectedLater: 50, pdc: 200, uncollected: 300, uncollectedInvoices: 2, unallocatedPayments: 10 }),
         row("Mars-Mombasa", { sales: 200, uncollected: 200, uncollectedInvoices: 1 }),
         row("Acme-Nairobi", { sales: 0 }),
       ],
       [{ principal: "Mars", totalDebts: 900 }, { principal: "EABL", totalDebts: 700 }, { principal: "Reckitt", totalDebts: 0 }]
     );
     expect(report.rows.map((r) => r.principal)).toEqual(["EABL", "Mars", "Suntory"]);
-    expect(report.rows[1]).toMatchObject({ totalDebts: 900, sales: 1200, current: 400, pdc: 200, uncollected: 500, uncollectedInvoices: 3, unallocatedPayments: 10 });
+    expect(report.rows[1]).toMatchObject({ totalDebts: 900, sales: 1200, current: 400, pdp: 250, uncollected: 500, uncollectedInvoices: 3 });
     expect(report.rows[0]).toMatchObject({ totalDebts: 700, sales: 0 });
+    expect(report.rows[1]).not.toHaveProperty("unallocatedPayments");
+    expect(report.total.pdp).toBe(250);
+    expect(postDatedPayments({ pdc: 200, collectedLater: 50.004 })).toBe(250);
     expect(report.total).toMatchObject({ principal: "Grand Total", totalDebts: 1600, sales: 1700, uncollected: 550 });
   });
 });
