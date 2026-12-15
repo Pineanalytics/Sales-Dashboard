@@ -119,7 +119,7 @@ describe("buildBundles", () => {
 
 describe("figures", () => {
   it("derives total debts, collected and net debts so sales add up", () => {
-    const f = finishFigures({ ...emptyFigures(), sales: 1000, paidOnDelivery: 400, pdcWithin30: 200, collectedLater: 50, creditNotes: 30, journalEntries: 50, otherAdjustments: 20, uncollected: 250, pdcNotYetDue: 150, unallocatedPayments: 30 });
+    const f = finishFigures({ ...emptyFigures(), sales: 1000, current: 600, collectedLater: 50, creditNotes: 30, journalEntries: 50, otherAdjustments: 20, uncollected: 250, pdcNotYetDue: 150, unallocatedPayments: 30 });
     expect(f.totalDebts).toBe(400);
     expect(f.collected).toBe(500);
     expect(f.netDebts).toBe(370);
@@ -168,15 +168,15 @@ describe("Sales Collection Report", () => {
     const row = (principal: string, over: Partial<ReturnType<typeof emptyFigures>>) => finishFigures({ ...emptyFigures(), principal, ...over });
     const report = buildCollectionReport(
       [
-        row("Suntory-Nairobi", { sales: 500, paidOnDelivery: 100, uncollected: 50 }),
-        row("Mars-Nairobi", { sales: 1000, paidOnDelivery: 400, pdcDue30: 200, uncollected: 300, uncollectedInvoices: 2, unallocatedPayments: 10 }),
+        row("Suntory-Nairobi", { sales: 500, current: 100, uncollected: 50 }),
+        row("Mars-Nairobi", { sales: 1000, current: 400, pdc: 200, uncollected: 300, uncollectedInvoices: 2, unallocatedPayments: 10 }),
         row("Mars-Mombasa", { sales: 200, uncollected: 200, uncollectedInvoices: 1 }),
         row("Acme-Nairobi", { sales: 0 }),
       ],
       [{ principal: "Mars", totalDebts: 900 }, { principal: "EABL", totalDebts: 700 }, { principal: "Reckitt", totalDebts: 0 }]
     );
     expect(report.rows.map((r) => r.principal)).toEqual(["EABL", "Mars", "Suntory"]);
-    expect(report.rows[1]).toMatchObject({ totalDebts: 900, sales: 1200, paidOnDelivery: 400, pdcDue30: 200, uncollected: 500, uncollectedInvoices: 3, unallocatedPayments: 10 });
+    expect(report.rows[1]).toMatchObject({ totalDebts: 900, sales: 1200, current: 400, pdc: 200, uncollected: 500, uncollectedInvoices: 3, unallocatedPayments: 10 });
     expect(report.rows[0]).toMatchObject({ totalDebts: 700, sales: 0 });
     expect(report.total).toMatchObject({ principal: "Grand Total", totalDebts: 1600, sales: 1700, uncollected: 550 });
   });

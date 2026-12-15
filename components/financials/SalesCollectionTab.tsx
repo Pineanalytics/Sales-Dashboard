@@ -61,8 +61,8 @@ function ReportRow({ r, total }: { r: CollectionReportRow; total?: boolean }) {
       <Td align="right" className="!px-2 font-semibold">{formatNumber(r.totalDebts)}</Td>
       <Td align="right" className="!px-2 font-semibold">{formatNumber(r.sales)}</Td>
       <Td align="right" className={PCT_CELL} title="Total debts as a % of the period's sales">{pctText(r.totalDebts, r.sales)}</Td>
-      <AmountPct value={r.paidOnDelivery} sales={r.sales} />
-      <AmountPct value={r.pdcDue30} sales={r.sales} />
+      <AmountPct value={r.current} sales={r.sales} />
+      <AmountPct value={r.pdc} sales={r.sales} />
       <AmountPct value={r.uncollected} sales={r.sales} />
       <AmountPct value={r.unallocatedPayments} sales={r.sales} />
     </>
@@ -74,9 +74,8 @@ function Row({ label, f, total }: { label: string; f: CollectionFigures; total?:
     <>
       <Td><span className={total ? "font-semibold" : "font-medium"}>{label}</span></Td>
       <Td align="right"><div className="font-semibold">{formatNumber(f.sales)}</div><div className="text-[10px] opacity-70">{formatNumber(f.invoices)} inv.</div></Td>
-      <Td align="right"><Cell value={f.paidOnDelivery} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.pdcWithin30} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.pdcOver30} sales={f.sales} /></Td>
+      <Td align="right"><Cell value={f.current} sales={f.sales} /></Td>
+      <Td align="right"><Cell value={f.pdc} sales={f.sales} /></Td>
       <Td align="right"><Cell value={f.collectedLater} sales={f.sales} /></Td>
       <Td align="right"><Cell value={f.creditNotes} sales={f.sales} /></Td>
       <Td align="right"><Cell value={f.journalEntries} sales={f.sales} /></Td>
@@ -254,9 +253,9 @@ export function SalesCollectionTab() {
           {updating ? <span className="text-xs text-muted">Updating…</span> : null}
         </div>
         <p className="-mt-2 text-[11px] text-muted">
-          Invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}, with what SAP matched to them {f.asAtIsToday ? "up to today" : `up to ${dayLabel(f.asAt)}`}. Paid on delivery is a
-          payment received within {summary.rules.onDeliveryDays} day of the invoice; a post-dated cheque is one dated after the day it was received, counted within or over {summary.rules.pdcWindowDays} days
-          of the invoice date. Every % is of sales.{!f.asAtIsToday ? " Unallocated payments are as of today." : ""}
+          Invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}, with what SAP matched to them {f.asAtIsToday ? "up to today" : `up to ${dayLabel(f.asAt)}`}. Payment status is as SAP shows
+          it for each invoice. Current is proof of payment within {summary.rules.currentDays} days of the invoice date (a payment received, or a post-dated cheque dated, by then); PDC is a post-dated
+          cheque dated later than that. What has no defined payment details is Uncollected (the invoice) and Unallocated (a payment). Every % is of sales.{!f.asAtIsToday ? " Unallocated payments are as of today." : ""}
         </p>
         {error ? <p className="text-xs text-accent-red">{error}</p> : null}
         {neverSynced ? (
@@ -270,8 +269,8 @@ export function SalesCollectionTab() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <KpiCard size="md" accent="mission" label="Total debts (Global Ageing)" value={kes(rt.totalDebts)} sublabel={`${debtsAsOf}, all invoice dates · ${pctText(rt.totalDebts, rt.sales)} of the period's sales`} />
           <KpiCard size="md" accent="revenue" label="Total sales" value={kes(rt.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s) dated ${dayLabel(f.from)} to ${dayLabel(f.to)}`} />
-          <KpiCard size="md" accent="growth" label="Paid on delivery" value={kes(rt.paidOnDelivery)} sublabel={`${pctText(rt.paidOnDelivery, rt.sales)} of sales`} />
-          <KpiCard size="md" accent="quarter" label={`PDC due in the next ${summary.rules.pdcWindowDays} days`} value={kes(rt.pdcDue30)} sublabel={`${pctText(rt.pdcDue30, rt.sales)} of sales · cheques dated ${dayLabel(f.asAt)} + ${summary.rules.pdcWindowDays} days`} />
+          <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · proof within ${summary.rules.currentDays} days of the invoice`} />
+          <KpiCard size="md" accent="quarter" label="PDC" value={kes(rt.pdc)} sublabel={`${pctText(rt.pdc, rt.sales)} of sales · cheques dated over ${summary.rules.currentDays} days after the invoice`} />
           <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s)`} />
           <KpiCard size="md" accent="coverage" label="Unallocated payments" value={kes(rt.unallocatedPayments)} sublabel={`${pctText(rt.unallocatedPayments, rt.sales)} of sales`} />
         </div>
@@ -287,9 +286,9 @@ export function SalesCollectionTab() {
               <Th align="right" className="!px-2">Total Debts</Th>
               <Th align="right" className="!px-2">Total Sales</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
-              <Th align="right" className="!px-2">POD</Th>
+              <Th align="right" className="!px-2">Current</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
-              <Th align="right" className="!px-2">PDC {summary.rules.pdcWindowDays} Days</Th>
+              <Th align="right" className="!px-2">PDC</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
               <Th align="right" className="!px-2">Uncollected</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
@@ -316,8 +315,8 @@ export function SalesCollectionTab() {
           </TableWrap>
           <p className="mt-2 text-[11px] text-muted">
             Total Debts is Global Ageing&apos;s balance due plus post-dated cheques held, today and for all invoice dates; the % beside Total Sales is total debts as a % of the period&apos;s sales.
-            POD: payments received within {summary.rules.onDeliveryDays} day of the invoice. PDC {summary.rules.pdcWindowDays} Days: post-dated cheques on the period&apos;s invoices dated between{" "}
-            {`${dayLabel(f.asAt)} and ${summary.rules.pdcWindowDays} days later (the as-at day, today unless you pick one).`} Uncollected: what is still owed on the period&apos;s invoices. Unallocated: payments dated in the period not yet matched to an invoice.
+            Current: proof of payment within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice (payments received and post-dated cheques dated by then).
+            PDC: post-dated cheques dated more than {summary.rules.currentDays} days after the invoice date. Uncollected: invoices with no defined payment details. Unallocated: payments dated in the period not yet matched to an invoice.
           </p>
         </div>
 
@@ -332,10 +331,9 @@ export function SalesCollectionTab() {
             <Thead>
               <Th>Principal</Th>
               <Th align="right">Sales</Th>
-              <Th align="right">Paid on Delivery</Th>
-              <Th align="right">PDC ≤ 30 Days</Th>
-              <Th align="right">PDC &gt; 30 Days</Th>
-              <Th align="right">Collected Later</Th>
+              <Th align="right">Current</Th>
+              <Th align="right">PDC</Th>
+              <Th align="right">Collected After 30 Days</Th>
               <Th align="right">Credit Notes</Th>
               <Th align="right">Journal Entries</Th>
               <Th align="right">Other Adj.</Th>
@@ -352,7 +350,7 @@ export function SalesCollectionTab() {
                 </tr>
               ))}
               {summary.byPrincipal.length === 0 ? (
-                <tr><td colSpan={14} className="px-3 py-6 text-center text-muted">No invoices for this selection.</td></tr>
+                <tr><td colSpan={13} className="px-3 py-6 text-center text-muted">No invoices for this selection.</td></tr>
               ) : null}
             </tbody>
             {summary.byPrincipal.length > 0 ? (
