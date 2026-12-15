@@ -327,10 +327,10 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
           WHEN p.kind = 'JOURNAL' THEN 'Journal entry'
           WHEN p.kind = 'OTHER' THEN 'Other adjustment'
           WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 AND p."chequeDueOn" <= inv."docDate" + ${CURRENT_DAYS}::int THEN 'Current: post-dated cheque dated within ${Prisma.raw(String(CURRENT_DAYS))} days'
-          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 THEN 'PDC: post-dated cheque dated over ${Prisma.raw(String(CURRENT_DAYS))} days'
+          WHEN p."postDated" <> 0 AND abs(p."postDated") >= abs(p.amount) - 0.005 THEN 'PDP: post-dated cheque dated over ${Prisma.raw(String(CURRENT_DAYS))} days'
           WHEN p."postDated" <> 0 THEN 'Part post-dated cheque'
           WHEN p."receivedOn" <= inv."docDate" + ${CURRENT_DAYS}::int THEN 'Current: paid within ${Prisma.raw(String(CURRENT_DAYS))} days'
-          ELSE 'Collected after ${Prisma.raw(String(CURRENT_DAYS))} days'
+          ELSE 'PDP: paid after ${Prisma.raw(String(CURRENT_DAYS))} days'
         END AS "treatedAs"
       FROM pay p
       JOIN inv ON inv."docEntry" = p."docEntry"

@@ -5,7 +5,7 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import { SectionCard } from "@/components/ui/KpiGrid";
 import { TableWrap, Thead, Th, Td, TotalRow } from "@/components/ui/Table";
 import { formatNumber } from "@/lib/format";
-import { pctOfSales, type CollectionFigures } from "@/lib/salesCollections";
+import { pctOfSales } from "@/lib/salesCollections";
 import type { SalesCollectionSummary } from "@/lib/salesCollectionsReport";
 import type { CollectionReportRow } from "@/lib/salesCollections";
 
@@ -31,16 +31,6 @@ function thisMonth(): string {
 
 const controlClass = "rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-foreground outline-none focus:border-secondary-blue";
 
-/** An amount with its share of sales underneath. */
-function Cell({ value, sales, emphasis }: { value: number; sales: number; emphasis?: boolean }) {
-  return (
-    <div className="leading-tight">
-      <div className={emphasis ? "font-semibold" : undefined}>{formatNumber(value)}</div>
-      <div className="text-[10px] opacity-70">{pctText(value, sales)}</div>
-    </div>
-  );
-}
-
 const PCT_CELL = "!pl-1 !pr-2 text-xs text-muted";
 
 /** An amount and its share of sales, side by side as on Finance's printed report. Plain text, no spans: the total row styles spans as pills. */
@@ -62,29 +52,8 @@ function ReportRow({ r, total }: { r: CollectionReportRow; total?: boolean }) {
       <Td align="right" className="!px-2 font-semibold">{formatNumber(r.sales)}</Td>
       <Td align="right" className={PCT_CELL} title="Total debts as a % of the period's sales">{pctText(r.totalDebts, r.sales)}</Td>
       <AmountPct value={r.current} sales={r.sales} />
-      <AmountPct value={r.pdc} sales={r.sales} />
+      <AmountPct value={r.pdp} sales={r.sales} />
       <AmountPct value={r.uncollected} sales={r.sales} />
-      <AmountPct value={r.unallocatedPayments} sales={r.sales} />
-    </>
-  );
-}
-
-function Row({ label, f, total }: { label: string; f: CollectionFigures; total?: boolean }) {
-  return (
-    <>
-      <Td><span className={total ? "font-semibold" : "font-medium"}>{label}</span></Td>
-      <Td align="right"><div className="font-semibold">{formatNumber(f.sales)}</div><div className="text-[10px] opacity-70">{formatNumber(f.invoices)} inv.</div></Td>
-      <Td align="right"><Cell value={f.current} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.pdc} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.collectedLater} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.creditNotes} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.journalEntries} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.otherAdjustments} sales={f.sales} /></Td>
-      <Td align="right"><div className="font-semibold">{formatNumber(f.uncollected)}</div><div className="text-[10px] opacity-70">{pctText(f.uncollected, f.sales)} · {formatNumber(f.uncollectedInvoices)} inv.</div></Td>
-      <Td align="right"><Cell value={f.totalDebts} sales={f.sales} emphasis /></Td>
-      <Td align="right"><Cell value={f.unallocatedPayments} sales={f.sales} /></Td>
-      <Td align="right"><Cell value={f.netDebts} sales={f.sales} /></Td>
-      <Td align="right"><span className="font-semibold">{pctText(f.collected, f.sales)}</span></Td>
     </>
   );
 }
@@ -254,8 +223,8 @@ export function SalesCollectionTab() {
         </div>
         <p className="-mt-2 text-[11px] text-muted">
           Invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}, with what SAP matched to them {f.asAtIsToday ? "up to today" : `up to ${dayLabel(f.asAt)}`}. Payment status is as SAP shows
-          it for each invoice. Current is proof of payment within {summary.rules.currentDays} days of the invoice date (a payment received, or a post-dated cheque dated, by then); PDC is a post-dated
-          cheque dated later than that. What has no defined payment details is Uncollected (the invoice) and Unallocated (a payment). Every % is of sales.{!f.asAtIsToday ? " Unallocated payments are as of today." : ""}
+          it for each invoice. Current is every payment made within {summary.rules.currentDays} days of its invoice date; PDP (Post Dated Payments) is every payment made past {summary.rules.currentDays} days of
+          its invoice date, post-dated cheques included. Uncollected is what nothing in SAP has settled. Every % is of sales. Invoice, payment and unallocated-payment detail is in the Excel report.
         </p>
         {error ? <p className="text-xs text-accent-red">{error}</p> : null}
         {neverSynced ? (
@@ -266,13 +235,12 @@ export function SalesCollectionTab() {
           </p>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <KpiCard size="md" accent="mission" label="Total debts (Global Ageing)" value={kes(rt.totalDebts)} sublabel={`${debtsAsOf}, all invoice dates · ${pctText(rt.totalDebts, rt.sales)} of the period's sales`} />
           <KpiCard size="md" accent="revenue" label="Total sales" value={kes(rt.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s) dated ${dayLabel(f.from)} to ${dayLabel(f.to)}`} />
-          <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · proof within ${summary.rules.currentDays} days of the invoice`} />
-          <KpiCard size="md" accent="quarter" label="PDC" value={kes(rt.pdc)} sublabel={`${pctText(rt.pdc, rt.sales)} of sales · cheques dated over ${summary.rules.currentDays} days after the invoice`} />
+          <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · paid within ${summary.rules.currentDays} days of the invoice`} />
+          <KpiCard size="md" accent="quarter" label="Post Dated Payments (PDP)" value={kes(rt.pdp)} sublabel={`${pctText(rt.pdp, rt.sales)} of sales · paid past ${summary.rules.currentDays} days of the invoice`} />
           <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s)`} />
-          <KpiCard size="md" accent="coverage" label="Unallocated payments" value={kes(rt.unallocatedPayments)} sublabel={`${pctText(rt.unallocatedPayments, rt.sales)} of sales`} />
         </div>
 
         <div>
@@ -288,11 +256,9 @@ export function SalesCollectionTab() {
               <Th align="right" className="!pl-1 !pr-2">%</Th>
               <Th align="right" className="!px-2">Current</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
-              <Th align="right" className="!px-2">PDC</Th>
+              <Th align="right" className="!px-2">PDP</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
               <Th align="right" className="!px-2">Uncollected</Th>
-              <Th align="right" className="!pl-1 !pr-2">%</Th>
-              <Th align="right" className="!px-2">Unallocated</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
             </Thead>
             <tbody>
@@ -302,7 +268,7 @@ export function SalesCollectionTab() {
                 </tr>
               ))}
               {summary.report.rows.length === 0 ? (
-                <tr><td colSpan={12} className="px-3 py-6 text-center text-muted">No debts or invoices for this selection.</td></tr>
+                <tr><td colSpan={10} className="px-3 py-6 text-center text-muted">No debts or invoices for this selection.</td></tr>
               ) : null}
             </tbody>
             {summary.report.rows.length > 0 ? (
@@ -315,59 +281,10 @@ export function SalesCollectionTab() {
           </TableWrap>
           <p className="mt-2 text-[11px] text-muted">
             Total Debts is Global Ageing&apos;s balance due plus post-dated cheques held, today and for all invoice dates; the % beside Total Sales is total debts as a % of the period&apos;s sales.
-            Current: proof of payment within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice (payments received and post-dated cheques dated by then).
-            PDC: post-dated cheques dated more than {summary.rules.currentDays} days after the invoice date. Uncollected: invoices with no defined payment details. Unallocated: payments dated in the period not yet matched to an invoice.
+            Current: payments made within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice. PDP (Post Dated Payments): payments made past {summary.rules.currentDays} days of the invoice date,
+            post-dated cheques included. Uncollected: invoices with no defined payment details.
           </p>
         </div>
-
-        <details className="rounded-xl border border-border/70 px-3 py-2">
-          <summary className="cursor-pointer text-sm font-semibold text-primary-blue">Full breakdown by principal and branch</summary>
-        <div className="mt-3">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-foreground">By Principal (KES; % of sales underneath)</h3>
-            <span className="text-xs text-muted">{summary.byPrincipal.length} principal(s) · collected {pctText(t.collected, t.sales)} · invoice detail is in the Excel report</span>
-          </div>
-          <TableWrap>
-            <Thead>
-              <Th>Principal</Th>
-              <Th align="right">Sales</Th>
-              <Th align="right">Current</Th>
-              <Th align="right">PDC</Th>
-              <Th align="right">Collected After 30 Days</Th>
-              <Th align="right">Credit Notes</Th>
-              <Th align="right">Journal Entries</Th>
-              <Th align="right">Other Adj.</Th>
-              <Th align="right">Uncollected</Th>
-              <Th align="right">Total Debts</Th>
-              <Th align="right">Unallocated Payments</Th>
-              <Th align="right">Net Debts</Th>
-              <Th align="right">Collected %</Th>
-            </Thead>
-            <tbody>
-              {summary.byPrincipal.map((row) => (
-                <tr key={row.principal}>
-                  <Row label={row.principal} f={row} />
-                </tr>
-              ))}
-              {summary.byPrincipal.length === 0 ? (
-                <tr><td colSpan={13} className="px-3 py-6 text-center text-muted">No invoices for this selection.</td></tr>
-              ) : null}
-            </tbody>
-            {summary.byPrincipal.length > 0 ? (
-              <tfoot>
-                <TotalRow>
-                  <Row label="Total" f={t} total />
-                </TotalRow>
-              </tfoot>
-            ) : null}
-          </TableWrap>
-          <p className="mt-2 text-[11px] text-muted">
-            Sales = collected + credit notes + journal entries + other adjustments + total debts. Payments count by the day they were received, whether SAP applied them to the
-            invoice directly or they were taken on account and matched later; journal entries are journals matched to the invoice (their memos are in the Excel report). Unallocated
-            payments are payments dated in the period not yet matched to any invoice, shared across the customer&apos;s principals by what it was invoiced. Net debts = total debts − unallocated payments.
-          </p>
-        </div>
-        </details>
       </div>
     </SectionCard>
   );
