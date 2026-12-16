@@ -11,7 +11,7 @@ import { csvCell } from "@/lib/outletUniverse/frequencyExport";
 import type { CallSource } from "@/lib/callAnalysis/types";
 import { LATE_START_AFTER_MINUTES } from "@/lib/callAnalysis/aggregate";
 import { isKenyaWorkingDay } from "@/lib/kenyaBusinessCalendar";
-import { REP_ACTIVITY_PERIODS as ACTIVITY_PERIODS, REP_UNIVERSE_PERIODS as UNIVERSE_PERIODS } from "@/lib/dataFeedScript";
+import { COVERAGE_PERIODS, REP_ACTIVITY_PERIODS as ACTIVITY_PERIODS, REP_UNIVERSE_PERIODS as UNIVERSE_PERIODS } from "@/lib/dataFeedScript";
 
 const DAY_MS = 86_400_000;
 
@@ -482,6 +482,117 @@ export function repDayBuilders(universe: UniverseIndex): Record<string, (r: RepD
     "Win-back Pool Size": (r) => universe.winBackSize.get(r.repKey) ?? 0,
     "Universe Outlets Visited": (r) => own(r, r.outlets),
     "Universe Outlets Productive": (r) => own(r, r.productiveOutlets),
+    "Universe Window": () => universe.windowLabel,
+  };
+}
+
+// ---- Monthly coverage and productivity (the coverage-monthly feed) ----
+
+/** Whole months up to today: this month, last month, this month and the 2 before, or the year to date. */
+export function resolveCoveragePeriod(value: string | null | undefined, now: Date = new Date()): FeedPeriod {
+  const today = nairobiToday(now);
+  const tomorrow = new Date(today.getTime() + DAY_MS);
+  const y = today.getUTCFullYear();
+  const m = today.getUTCMonth();
+  const known = COVERAGE_PERIODS.find((p) => p.value === value)?.value ?? "last3";
+  const label = COVERAGE_PERIODS.find((p) => p.value === known)!.label;
+  if (known === "month") return labelled(known, label, utcDay(y, m, 1), tomorrow);
+  if (known === "lastmonth") return labelled(known, label, utcDay(y, m - 1, 1), utcDay(y, m, 1));
+  if (known === "ytd") return labelled(known, label, utcDay(y, 0, 1), tomorrow);
+  return labelled(known, label, utcDay(y, m - 2, 1), tomorrow);
+}
+
+export interface CoverageMonthRow {
+  month: string;
+  source: CallSource;
+  principal: string;
+  teamLeader: string;
+  repKey: string;
+  repName: string;
+  role: string;
+  days: Set<string>;
+  calls: number | null;
+  productive: number;
+  outlets: Set<string>;
+  productiveOutlets: Set<string>;
+  /** Sum of each day's distinct outlets, for the average per day. */
+  dailyOutlets: number;
+  value: number;
+  lines: number;
+  linesCalls: number;
+  /** The latest day seen, so the team leader is the one the rep had last in the month. */
+  lastDate: string;
+}
+
+/** Rolls rep-days up to one row per rep, principal, sales role, system and month. Outlets are counted once per month however many days
+ *  they were visited. */
+export function rollupCoverageMonths(days: RepDayRow[]): CoverageMonthRow[] {
+  const rows = new Map<string, CoverageMonthRow>();
+  for (const d of days) {
+    const month = d.date.slice(0, 7);
+    const key = `${month}|${d.source}|${d.principal}|${d.role}|${d.repKey}`;
+    let r = rows.get(key);
+    if (!r) {
+      r = {
+        month, source: d.source, principal: d.principal, teamLeader: d.teamLeader, repKey: d.repKey, repName: d.repName, role: d.role,
+        days: new Set(), calls: null, productive: 0, outlets: new Set(), productiveOutlets: new Set(), dailyOutlets: 0, value: 0, lines: 0, linesCalls: 0, lastDate: d.date,
+      };
+      rows.set(key, r);
+    }
+    r.days.add(d.date);
+    if (d.calls !== null) r.calls = (r.calls ?? 0) + d.calls;
+    r.productive += d.productive;
+    for (const o of d.outlets) r.outlets.add(o);
+    for (const o of d.productiveOutlets) r.productiveOutlets.add(o);
+    r.dailyOutlets += new Set(d.outlets).size;
+    r.value += d.value;
+    r.lines += d.lines;
+    r.linesCalls += d.linesCalls;
+    if (d.date >= r.lastDate) {
+      r.lastDate = d.date;
+      r.teamLeader = d.teamLeader;
+      r.repName = d.repName;
+    }
+  }
+  return [...rows.values()].sort(
+    (a, b) => a.month.localeCompare(b.month) || a.principal.localeCompare(b.principal) || a.teamLeader.localeCompare(b.teamLeader) || a.repName.localeCompare(b.repName)
+  );
+}
+
+export function coverageMonthBuilders(universe: UniverseIndex): Record<string, (r: CoverageMonthRow) => Cell> {
+  const own = (r: CoverageMonthRow, ids: Set<string>) => {
+    let n = 0;
+    for (const id of ids) if (universe.allocatedRep.get(universeKey(r.source, r.principal, r.role, id))?.repKey === r.repKey) n += 1;
+    return n;
+  };
+  const size = (r: CoverageMonthRow) => universe.coreSize.get(r.repKey) ?? 0;
+  return {
+    Month: (r) => r.month,
+    "Month Start": (r) => `${r.month}-01`,
+    System: (r) => REP_SYSTEM_LABELS[r.source],
+    Principal: (r) => r.principal,
+    "Principal Brand": (r) => r.principal.split("-")[0].trim(),
+    "Team Leader": (r) => r.teamLeader,
+    "Rep Key": (r) => r.repKey,
+    "Rep Code": (r) => r.repKey.slice(r.repKey.indexOf(":") + 1),
+    Rep: (r) => r.repName,
+    "Sales Role": (r) => salesRole(r.role),
+    "Days Worked": (r) => r.days.size,
+    Calls: (r) => r.calls,
+    "Productive Calls": (r) => r.productive,
+    "Strike Rate %": (r) => (r.calls ? pct(r.productive, r.calls) : null),
+    "Coverage (Outlets Visited)": (r) => r.outlets.size,
+    "Productive Outlets": (r) => r.productiveOutlets.size,
+    "Productivity %": (r) => pct(r.productiveOutlets.size, r.outlets.size),
+    "Avg Outlets Per Day": (r) => (r.days.size > 0 ? round(r.dailyOutlets / r.days.size, 1) : null),
+    "Sales Value": (r) => round(r.value),
+    "Sales Per Productive Outlet": (r) => (r.productiveOutlets.size > 0 ? round(r.value / r.productiveOutlets.size) : null),
+    LPPC: (r) => (r.linesCalls > 0 ? round(r.lines / r.linesCalls) : null),
+    "Universe Size": (r) => size(r),
+    "Universe Outlets Visited": (r) => own(r, r.outlets),
+    "Universe Coverage %": (r) => pct(own(r, r.outlets), size(r)),
+    "Universe Outlets Productive": (r) => own(r, r.productiveOutlets),
+    "Universe Productivity %": (r) => pct(own(r, r.productiveOutlets), own(r, r.outlets)),
     "Universe Window": () => universe.windowLabel,
   };
 }

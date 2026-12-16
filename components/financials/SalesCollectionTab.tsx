@@ -8,6 +8,22 @@ import { formatNumber } from "@/lib/format";
 import { pctOfSales, topPrincipalsWithOthers, TOP_PRINCIPALS } from "@/lib/salesCollections";
 import type { SalesCollectionSummary } from "@/lib/salesCollectionsReport";
 import type { CollectionReportRow } from "@/lib/salesCollections";
+import { CollectionDetailPanel, type CollectionDetailKind } from "@/components/financials/CollectionDetailPanel";
+
+/** A box that opens its detail: the whole card is the button. */
+function ClickableCard({ children, onClick, label }: { children: ReactNode; onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="cursor-pointer rounded-xl text-left outline-none ring-secondary-blue focus-visible:ring-2"
+    >
+      {children}
+    </button>
+  );
+}
 
 type PeriodMode = "month" | "range";
 
@@ -75,6 +91,7 @@ export function SalesCollectionTab() {
   const [asAt, setAsAt] = useState("");
   const principalMenu = useRef<HTMLDetailsElement>(null);
   const [showOthers, setShowOthers] = useState(false);
+  const [detail, setDetail] = useState<CollectionDetailKind | null>(null);
 
   // The filters as a query string: the screen and the Excel report read the same one.
   const query = useMemo(() => {
@@ -243,8 +260,12 @@ export function SalesCollectionTab() {
           <KpiCard size="md" accent="revenue" label="Total sales" value={kes(rt.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s) dated ${dayLabel(f.from)} to ${dayLabel(f.to)}`} />
           <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · paid within ${summary.rules.currentDays} days of the invoice`} />
           <KpiCard size="md" accent="quarter" label="Post Dated Payments (PDP)" value={kes(rt.pdp)} sublabel={`${pctText(rt.pdp, rt.sales)} of sales · paid past ${summary.rules.currentDays} days of the invoice`} />
-          <KpiCard size="md" accent="coverage" label="Credit Notes & Journals" value={kes(rt.adjustments)} sublabel={`${pctText(rt.adjustments, rt.sales)} of sales · settled without a payment`} />
-          <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s)`} />
+          <ClickableCard onClick={() => setDetail("adjustments")} label="View the credit notes and journals behind this figure, and export them to Excel">
+            <KpiCard size="md" accent="coverage" label="Credit Notes & Journals" value={kes(rt.adjustments)} sublabel={`${pctText(rt.adjustments, rt.sales)} of sales · settled without a payment · view & export ›`} />
+          </ClickableCard>
+          <ClickableCard onClick={() => setDetail("uncollected")} label="View the uncollected invoices behind this figure, and export them to Excel">
+            <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s) · view & export ›`} />
+          </ClickableCard>
         </div>
 
         <div>
@@ -303,6 +324,7 @@ export function SalesCollectionTab() {
               </tfoot>
             ) : null}
           </TableWrap>
+          {detail ? <CollectionDetailPanel kind={detail} query={query} onClose={() => setDetail(null)} /> : null}
           <p className="mt-2 text-[11px] text-muted">
             Total Debts is Global Ageing&apos;s balance due plus post-dated cheques held, today and for all invoice dates; the % beside Total Sales is total debts as a % of the period&apos;s sales.
             Current: payments made within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice. PDP (Post Dated Payments): payments made past {summary.rules.currentDays} days of the invoice date,

@@ -2,6 +2,7 @@
 // sales, collections, outlets, SKU performance and stock, by principal. Pure: periods, the Good / Average / Bad SKU rules and the CSV
 // columns, so they are testable without a database. lib/principalPerformance/load.ts reads SAP's synced tables.
 import { normalizePrincipalKey } from "@/lib/normalize";
+import { isKenyaWorkingDay } from "@/lib/kenyaBusinessCalendar";
 import { PRINCIPAL_PERIODS } from "@/lib/dataFeedScript";
 
 const DAY_MS = 86_400_000;
@@ -409,6 +410,83 @@ export interface SummaryRow {
   debtOver3Months: number;
   /** How the debt row was found: the brand's own Global Ageing row ("Brand debt"), shared across its principals by sales, or none. */
   debtBasis: string;
+  /** Sales targets (see periodTargets); null when the principal has no value target for any month of the period. */
+  target: PeriodTarget | null;
+}
+
+// ---- Sales vs target ----
+
+/** A principal's sales value target for one month (Admin > Targets, Target.valueTarget), month as yyyy-mm. */
+export interface MonthTarget {
+  principal: string;
+  month: string;
+  target: number;
+}
+
+export interface PeriodTarget {
+  /** The months' targets for the period's working days up to today (Kenyan working days): the target to date for a running period. */
+  toDate: number;
+  /** The whole target of every month the period touches, from its first day to the end of the month it ends in. */
+  full: number;
+  /** Working days after today up to the end of the period's last month (0 once that month is over). */
+  daysLeft: number;
+}
+
+const targetKey = (principal: string) => principal.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Each principal's targets for the period. A month counts in proportion to its working days (Kenyan calendar) inside the period:
+ *  for the target to date, up to today or the period's end; for the full target, up to the end of that month. */
+export function periodTargets(period: { start: Date; end: Date }, targets: MonthTarget[], now: Date = new Date()): Map<string, PeriodTarget & { principal: string }> {
+  const tomorrow = new Date(nairobiToday(now).getTime() + DAY_MS);
+  const toDateEnd = period.end < tomorrow ? period.end : tomorrow;
+  const lastDay = new Date(period.end.getTime() - DAY_MS);
+  const lastMonthEnd = utc(lastDay.getUTCFullYear(), lastDay.getUTCMonth() + 1, 1);
+  // Working days of each month: in the month, inside the period to date, inside the period to the end of its last month.
+  const months = new Map<string, { total: number; toDate: number; full: number }>();
+  for (let d = utc(period.start.getUTCFullYear(), period.start.getUTCMonth(), 1); d < lastMonthEnd; d = new Date(d.getTime() + DAY_MS)) {
+    if (!isKenyaWorkingDay(iso(d))) continue;
+    const key = iso(d).slice(0, 7);
+    const m = months.get(key) ?? { total: 0, toDate: 0, full: 0 };
+    m.total += 1;
+    if (d >= period.start && d < toDateEnd) m.toDate += 1;
+    if (d >= period.start) m.full += 1;
+    months.set(key, m);
+  }
+  let daysLeft = 0;
+  for (let d = tomorrow; d < lastMonthEnd; d = new Date(d.getTime() + DAY_MS)) if (d >= period.start && isKenyaWorkingDay(iso(d))) daysLeft += 1;
+
+  const out = new Map<string, PeriodTarget & { principal: string }>();
+  for (const t of targets) {
+    const m = months.get(t.month);
+    if (!m || m.total === 0 || !Number.isFinite(t.target)) continue;
+    const key = targetKey(t.principal);
+    const acc = out.get(key) ?? { principal: t.principal.trim(), toDate: 0, full: 0, daysLeft };
+    acc.toDate += (t.target * m.toDate) / m.total;
+    acc.full += (t.target * m.full) / m.total;
+    out.set(key, acc);
+  }
+  return out;
+}
+
+/** Puts the period targets on the summary rows. A principal with a target and no sales in the period gets a row of its own (sales 0),
+ *  so every target shows; its other figures stay empty. */
+export function withTargets(rows: SummaryRow[], targets: Map<string, PeriodTarget & { principal: string }>): SummaryRow[] {
+  const seen = new Set<string>();
+  const out = rows.map((r) => {
+    const key = targetKey(r.principal);
+    seen.add(key);
+    const t = targets.get(key);
+    return { ...r, target: t ? { toDate: t.toDate, full: t.full, daysLeft: t.daysLeft } : null };
+  });
+  for (const [key, t] of targets) {
+    if (seen.has(key)) continue;
+    out.push({
+      principal: t.principal, sales: 0, grossProfit: 0, invoiced: 0, creditNotes: 0, collected: 0, invoices: 0, outlets: 0, purchasedQty: 0, purchasedValue: 0, soldQty: 0,
+      skusSold: 0, goodSkus: 0, averageSkus: 0, badSkus: 0, stuckSkus: 0, topSku: null, topSkuSales: null, onHandValue: 0, totalDebts: 0, balanceDue: 0, debtOver3Months: 0,
+      debtBasis: "No debt", target: { toDate: t.toDate, full: t.full, daysLeft: t.daysLeft },
+    });
+  }
+  return out;
 }
 
 /** Puts the four feeds together per principal. Distinct outlets are counted over the whole period (an outlet buying on several days
@@ -423,6 +501,7 @@ export function buildSummary(daily: DailyRow[], outlets: OutletRow[], skus: Rank
       r = {
         principal, sales: 0, grossProfit: 0, invoiced: 0, creditNotes: 0, collected: 0, invoices: 0, outlets: 0, purchasedQty: 0, purchasedValue: 0, soldQty: 0,
         skusSold: 0, goodSkus: 0, averageSkus: 0, badSkus: 0, stuckSkus: 0, topSku: null, topSkuSales: null, onHandValue: 0, totalDebts: 0, balanceDue: 0, debtOver3Months: 0, debtBasis: "No debt",
+        target: null,
       };
       rows.set(principal, r);
     }
@@ -496,6 +575,15 @@ export function summaryBuilders(period: PrincipalPeriod, debtAsOf: string | null
     "Period Start": () => iso(period.start),
     "Period End": () => iso(new Date(period.end.getTime() - DAY_MS)),
     Sales: (r) => round(r.sales),
+    Target: (r) => (r.target ? round(r.target.toDate) : null),
+    "Achievement %": (r) => (r.target ? pct(r.sales, r.target.toDate) : null),
+    "Variance To Target": (r) => (r.target ? round(r.sales - r.target.toDate) : null),
+    "Full Target": (r) => (r.target ? round(r.target.full) : null),
+    "Full Target Achievement %": (r) => (r.target ? pct(r.sales, r.target.full) : null),
+    "Balance To Full Target": (r) => (r.target ? round(Math.max(0, r.target.full - r.sales)) : null),
+    "Working Days Left": (r) => (r.target ? r.target.daysLeft : null),
+    "Required Sales Per Working Day": (r) =>
+      r.target && r.target.daysLeft > 0 ? round(Math.max(0, r.target.full - r.sales) / r.target.daysLeft) : null,
     "Gross Profit": (r) => round(r.grossProfit),
     "GP %": (r) => pct(r.grossProfit, r.sales),
     "Invoiced (Incl VAT)": (r) => round(r.invoiced),

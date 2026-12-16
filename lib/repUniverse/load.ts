@@ -20,7 +20,10 @@ import {
   nairobiToday,
   PURCHASE_LOOKBACK_DAYS,
   resolveActivityPeriod,
+  resolveCoveragePeriod,
   resolveUniversePeriod,
+  rollupCoverageMonths,
+  type CoverageMonthRow,
   salesRole,
   type FeedPeriod,
   type OutletCall,
@@ -252,26 +255,48 @@ export interface RepDayData {
 const repDayCache = new Map<string, { at: number; day: string; data: RepDayData }>();
 
 /** The dashboard's own rep-day figures (lib/callAnalysis) for the period, with Pine Team Leaders read from the roster's home Team Leader. */
+/** Every rep-day of [start, end) across the four systems, with Pine Team Leaders read from the roster's home Team Leader. */
+async function repDayRows(period: FeedPeriod): Promise<RepDayRow[]> {
+  const [facts, roster] = await Promise.all([
+    loadRepDayFacts({ start: period.start, end: period.end, principals: [], sources: CALL_SOURCES, scope: null }),
+    prisma.$queryRaw<{ employeeCode: string; teamLeader: string | null }[]>(Prisma.sql`
+      SELECT em."employeeCode" AS "employeeCode", COALESCE(tl.name, NULLIF(BTRIM(em."teamLeader"), '')) AS "teamLeader"
+      FROM "EmployeeMaster" em LEFT JOIN "TeamLeader" tl ON tl.id = em."teamLeaderId"
+    `),
+  ]);
+  const home = new Map(roster.filter((r) => r.teamLeader).map((r) => [`pine:${r.employeeCode}`, r.teamLeader!]));
+  return facts
+    .map((f) => ({ ...f, role: salesRole(f.role), teamLeader: (f.source === "pine" ? home.get(f.repKey) : null) ?? f.teamLeader }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.teamLeader.localeCompare(b.teamLeader) || a.repName.localeCompare(b.repName));
+}
+
 export async function loadRepDays(periodValue: string | null, now: Date = new Date(), since: Date | null = null): Promise<RepDayData> {
   const period = since ? sinceWindow(since, now) : resolveActivityPeriod(periodValue, now);
   const day = nairobiToday(now).toISOString().slice(0, 10);
   const hit = repDayCache.get(period.value);
   if (hit && hit.day === day && Date.now() - hit.at < ACTIVITY_CACHE_MS) return hit.data;
   const universe = await loadUniverse(null, now);
-  const data = await oneAtATime(async () => {
-    const [facts, roster] = await Promise.all([
-      loadRepDayFacts({ start: period.start, end: period.end, principals: [], sources: CALL_SOURCES, scope: null }),
-      prisma.$queryRaw<{ employeeCode: string; teamLeader: string | null }[]>(Prisma.sql`
-        SELECT em."employeeCode" AS "employeeCode", COALESCE(tl.name, NULLIF(BTRIM(em."teamLeader"), '')) AS "teamLeader"
-        FROM "EmployeeMaster" em LEFT JOIN "TeamLeader" tl ON tl.id = em."teamLeaderId"
-      `),
-    ]);
-    const home = new Map(roster.filter((r) => r.teamLeader).map((r) => [`pine:${r.employeeCode}`, r.teamLeader!]));
-    const rows: RepDayRow[] = facts
-      .map((f) => ({ ...f, role: salesRole(f.role), teamLeader: (f.source === "pine" ? home.get(f.repKey) : null) ?? f.teamLeader }))
-      .sort((a, b) => a.date.localeCompare(b.date) || a.teamLeader.localeCompare(b.teamLeader) || a.repName.localeCompare(b.repName));
-    return { period, rows, universe };
-  });
+  const data = await oneAtATime(async () => ({ period, rows: await repDayRows(period), universe }));
   repDayCache.set(period.value, { at: Date.now(), day, data });
+  return data;
+}
+
+export interface CoverageMonthData {
+  period: FeedPeriod;
+  rows: CoverageMonthRow[];
+  universe: UniverseData;
+}
+
+const coverageCache = new Map<string, { at: number; day: string; data: CoverageMonthData }>();
+
+/** The coverage-monthly feed: the rep-days of whole months, rolled up per rep, principal and month. */
+export async function loadCoverageMonths(periodValue: string | null, now: Date = new Date()): Promise<CoverageMonthData> {
+  const period = resolveCoveragePeriod(periodValue, now);
+  const day = nairobiToday(now).toISOString().slice(0, 10);
+  const hit = coverageCache.get(period.value);
+  if (hit && hit.day === day && Date.now() - hit.at < ACTIVITY_CACHE_MS) return hit.data;
+  const universe = await loadUniverse(null, now);
+  const data = await oneAtATime(async () => ({ period, rows: rollupCoverageMonths(await repDayRows(period)), universe }));
+  coverageCache.set(period.value, { at: Date.now(), day, data });
   return data;
 }

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  COVERAGE_MONTH_COLUMNS,
+  COVERAGE_MONTHLY_FEED,
   dataFeedById,
   EABL_TIMESTAMP_COLUMNS,
   EABL_TIMESTAMPS_FEED,
@@ -37,8 +39,8 @@ import { parseOutletFilters } from "@/lib/outletUniverse/query";
 import { itemPrincipal, loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
 import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/feedPrincipals";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
-import { callBuilders, csvHeader, csvRows, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
-import { loadCalls, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
+import { callBuilders, coverageMonthBuilders, csvHeader, csvRows, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
+import { loadCalls, loadCoverageMonths, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
 import { DAILY_BUILDERS, debtBuilders, OUTLET_ITEM_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
 import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalSkus, loadPrincipalSummary, openPrincipalOutletItems } from "@/lib/principalPerformance/load";
 import { summaryBuilders, withTotal } from "@/lib/principalPerformance/build";
@@ -236,6 +238,13 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const data = await loadRepDays(period, new Date(), since);
       const rows = keep(data.rows, (r) => [r.principal]);
       const csv = toCsv(rows, columns, repDayBuilders(data.universe.index));
+      return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === COVERAGE_MONTHLY_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), COVERAGE_MONTH_COLUMNS, feed.defaultColumns);
+      const data = await loadCoverageMonths(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      const csv = toCsv(rows, columns, coverageMonthBuilders(data.universe.index));
       return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), rows.length, allowed);
     }
     if (feed.id === PRINCIPAL_DAILY_FEED.id) {
