@@ -22,7 +22,7 @@ const now = new Date("2026-12-08T09:00:00Z");
 const today = new Date("2026-12-08T00:00:00Z");
 
 const pair = (over: Partial<RepOutletPair>): RepOutletPair => ({
-  source: "pine", repKey: "pine:P1", repCode: "P1", repName: "Ann", principal: "Mars", role: "Secondary Sales", teamLeader: "Alice", rosterActive: true,
+  source: "pine", repKey: "pine:P1", repCode: "P1", repName: "Ann", principal: "Mars", role: "Secondary Sales", teamLeader: "Alice", rosterActive: true, basisRank: 1,
   outletId: "O1", outletName: "Shop 1", visits: 10, productiveVisits: 8, weeksVisited: 10, value: 8000, lines: 20, firstVisit: "2026-09-07", lastVisit: "2026-11-30",
   usualDay: 1, lastCall: "2026-12-07", lastPurchase: "2026-12-07", lastPurchaseBeforeWindow: "2026-08-31", ...over,
 });
@@ -130,7 +130,7 @@ describe("csv", () => {
   it("serves every column the feeds list", () => {
     const call: OutletCall = {
       source: "pine", date: "2026-12-07", repKey: "pine:P2", repCode: "P2", repName: "Ben", principal: "Mars", role: "Secondary Sales", teamLeader: "Alice",
-      outletId: "O1", outletName: "=Shop", timeIn: "08:20:00", timeOut: null, productive: true, value: 1000, lines: 3, previousPurchase: "2026-10-01",
+      outletId: "O1", outletName: "=Shop", timeIn: "08:20:00", timeOut: null, productive: true, value: 1000, lines: 3, previousPurchase: "2026-10-01", basisRank: 3,
     };
     for (const [columns, builders] of [
       [REP_UNIVERSE_COLUMNS, universeBuilders(period)],
@@ -166,5 +166,29 @@ describe("csv", () => {
     expect(script).toContain('Period = "last3m"');
     expect(script).toContain('RelativePath = "api/feeds/rep-universe"');
     expect(script).toContain('{"Last Purchase", type date}');
+  });
+});
+
+describe("principal basis (Pine reps under several principals)", () => {
+  it("names why a rep's visits count for a principal", async () => {
+    const { principalBasis } = await import("@/lib/repUniverse/build");
+    expect([1, 2, 3].map((rank) => principalBasis("pine", rank))).toEqual(["Roster principal", "Team Leader assignment", "Sold on the visit"]);
+    expect(principalBasis("eabl", 1)).toBe("System principal");
+  });
+
+  it("keeps one universe per principal when the same rep works an outlet for two of them", () => {
+    const rows = buildUniverse(
+      [
+        pair({ principal: "Mars", repKey: "pine:P1", visits: 10 }),
+        pair({ principal: "Weetabix", repKey: "pine:P1", visits: 2, productiveVisits: 2, value: 0, lines: 0, basisRank: 3 }),
+        pair({ principal: "Weetabix", repKey: "pine:W1", repName: "Wendy", visits: 6 }),
+      ],
+      new Map(),
+      today
+    );
+    const weetabix = rows.filter((r) => r.pair.principal === "Weetabix");
+    expect(rows.filter((r) => r.pair.principal === "Mars").map((r) => r.allocated)).toEqual([true]);
+    expect(weetabix.find((r) => r.allocated)?.pair.repName).toBe("Wendy");
+    expect(weetabix.map((r) => r.pair.repKey).sort()).toEqual(["pine:P1", "pine:W1"]);
   });
 });

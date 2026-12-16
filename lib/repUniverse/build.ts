@@ -138,6 +138,14 @@ export interface RepOutletPair {
   lastCall: string | null;
   lastPurchase: string | null;
   lastPurchaseBeforeWindow: string | null;
+  /** Why the rep is under this principal (Pine): 1 roster (or a single-principal system), 2 Team Leader assignment, 3 sold it on a visit. */
+  basisRank: number;
+}
+
+/** The Principal Basis column: why a Pine rep's visits count for the principal. */
+export function principalBasis(source: CallSource, rank: number): string {
+  if (source !== "pine") return "System principal";
+  return rank === 2 ? "Team Leader assignment" : rank === 3 ? "Sold on the visit" : "Roster principal";
 }
 
 export interface OutletInfo {
@@ -314,6 +322,7 @@ export function universeBuilders(window: FeedPeriod): Record<string, (r: Univers
   return {
     System: (r) => REP_SYSTEM_LABELS[r.pair.source],
     Principal: (r) => r.pair.principal,
+    "Principal Basis": (r) => principalBasis(r.pair.source, r.pair.basisRank),
     "Universe Key": (r) => r.key,
     "Outlet ID": (r) => r.pair.outletId,
     Outlet: (r) => r.info?.outletName ?? r.pair.outletName ?? r.pair.outletId,
@@ -376,6 +385,8 @@ export interface OutletCall {
   lines: number;
   /** The outlet's last purchase of the principal before this day (any rep), within the look-back. */
   previousPurchase: string | null;
+  /** See RepOutletPair.basisRank. */
+  basisRank: number;
 }
 
 export function callBuilders(universe: UniverseIndex, outlets: Map<string, OutletInfo>): Record<string, (c: OutletCall) => Cell> {
@@ -388,6 +399,7 @@ export function callBuilders(universe: UniverseIndex, outlets: Map<string, Outle
     Weekday: (c) => weekdayOf(c.date),
     System: (c) => REP_SYSTEM_LABELS[c.source],
     Principal: (c) => c.principal,
+    "Principal Basis": (c) => principalBasis(c.source, c.basisRank),
     "Universe Key": (c) => universeKey(c.source, c.principal, c.role, c.outletId),
     "Rep Key": (c) => c.repKey,
     "Rep Code": (c) => c.repCode,

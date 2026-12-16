@@ -46,38 +46,71 @@ const UPFIELD_REP = Prisma.sql`REGEXP_REPLACE(BTRIM(fsr), '\\s+', ' ', 'g')`;
 
 /** `WITH ..., calls AS (...)`: every call from [start, end), one row per rep, outlet and day, in one shape for all four systems. */
 function callsCte(start: Date, end: Date): Prisma.Sql {
+  // Pine: a visit counts for the rep's roster principal and for every principal their Team Leader is actively assigned (the dashboard's
+  // own rule when a principal is chosen, lib/timestampSummary.ts teamLeaderPrincipalMatchClause), and a sale also for each brand
+  // bought on it (RepCall.costCentresBought), so a rep rostered elsewhere who sells the principal is in its universe. basis_rank says
+  // which: 1 roster (or a single-principal system), 2 Team Leader assignment, 3 sold on the visit. A visit's value and lines are not
+  // split by principal, so a sold-on-the-visit row carries none.
+  const key = (expr: Prisma.Sql) => Prisma.sql`lower(regexp_replace(split_part(BTRIM(${expr}), '-', 1), '[^a-zA-Z0-9]', '', 'g'))`;
   return Prisma.sql`
     WITH ${unmappedPrincipalsCte({ start, end }, null)},
-    calls AS (
-      SELECT 'pine'::text AS source, r.date::date AS day, 'pine:' || r."employeeCode" AS rep_key, r."employeeCode" AS rep_code, r."salesRep" AS rep_name,
-        NULL::text AS branch,
-        ${brandSql(Prisma.sql`COALESCE(NULLIF(BTRIM(em."absolutePrincipal"), ''), inferred.principal, 'Unmapped')`)} AS principal,
+    pine_raw AS (
+      SELECT r.date::date AS day, 'pine:' || r."employeeCode" AS rep_key, r."employeeCode" AS rep_code, r."salesRep" AS rep_name,
+        ${brandSql(Prisma.sql`COALESCE(NULLIF(BTRIM(em."absolutePrincipal"), ''), inferred.principal, 'Unmapped')`)} AS own_principal,
         CASE WHEN COALESCE(NULLIF(BTRIM(em."salesRole"), ''), r."salesRole") ILIKE '%secondary%' THEN 'Secondary Sales' ELSE 'Primary Sales' END AS role,
-        COALESCE(tl.name, NULLIF(BTRIM(em."teamLeader"), '')) AS team_leader,
+        COALESCE(tl.name, NULLIF(BTRIM(em."teamLeader"), '')) AS team_leader, em."teamLeaderId" AS tl_id, NULLIF(BTRIM(em."teamLeader"), '') AS tl_name,
         COALESCE(em.active, true) AS roster_active,
         r."outletId" AS outlet_id, r."outletName" AS outlet_name,
-        to_char(r."callTime", 'HH24:MI:SS') AS time_in, NULL::text AS time_out,
+        to_char(r."callTime", 'HH24:MI:SS') AS time_in,
         r."callOutcome" = 'Sale' AS productive,
         CASE WHEN r."callOutcome" = 'Sale' THEN r.sales ELSE 0 END::double precision AS value,
-        CASE WHEN r."callOutcome" = 'Sale' THEN COALESCE(r.lines, 0) ELSE 0 END::int AS lines
+        CASE WHEN r."callOutcome" = 'Sale' THEN COALESCE(r.lines, 0) ELSE 0 END::int AS lines,
+        r."costCentresBought" AS bought
       FROM "RepCall" r
       LEFT JOIN "EmployeeMaster" em ON em."employeeCode" = r."employeeCode"
       LEFT JOIN "TeamLeader" tl ON tl.id = em."teamLeaderId"
       LEFT JOIN inferred ON em.id IS NULL AND inferred."employeeCode" = r."employeeCode"
       WHERE r.date >= ${start} AND r.date < ${end}
+    ),
+    tl_brands AS (
+      SELECT DISTINCT tl.id AS tl_id, tl.name AS tl_name, BTRIM(split_part(BTRIM(tla.principal), '-', 1)) AS principal
+      FROM "TeamLeaderAssignment" tla JOIN "TeamLeader" tl ON tl.id = tla."teamLeaderId"
+      WHERE tla.active AND NULLIF(BTRIM(tla.principal), '') IS NOT NULL
+    ),
+    pine_principals AS (
+      SELECT p.*, p.own_principal AS principal, 1 AS basis_rank FROM pine_raw p
+      UNION ALL
+      SELECT p.*, t.principal, 2 FROM pine_raw p JOIN tl_brands t ON t.tl_id = p.tl_id OR (p.tl_id IS NULL AND t.tl_name = p.tl_name)
+      UNION ALL
+      SELECT p.*, BTRIM(split_part(BTRIM(cc.value), '-', 1)), 3
+      FROM pine_raw p CROSS JOIN LATERAL unnest(string_to_array(p.bought, ',')) AS cc(value)
+      WHERE p.productive AND BTRIM(cc.value) <> ''
+    ),
+    pine AS (
+      SELECT DISTINCT ON (day, rep_key, outlet_id, ${key(Prisma.sql`principal`)}) *
+      FROM pine_principals
+      ORDER BY day, rep_key, outlet_id, ${key(Prisma.sql`principal`)}, basis_rank
+    ),
+    calls AS (
+      SELECT 'pine'::text AS source, day, rep_key, rep_code, rep_name, NULL::text AS branch, principal, role, team_leader, roster_active,
+        outlet_id, outlet_name, time_in, NULL::text AS time_out, productive,
+        CASE WHEN basis_rank = 3 THEN 0 ELSE value END::double precision AS value,
+        CASE WHEN basis_rank = 3 THEN 0 ELSE lines END::int AS lines,
+        basis_rank
+      FROM pine
       UNION ALL
       SELECT 'eabl', "callDate"::date, 'eabl:' || salesman, salesman, salesman, NULL, 'EABL', 'Primary Sales', NULL, true,
         COALESCE(NULLIF(BTRIM("customerCode"), ''), "customerName"), MAX("customerName"),
         to_char(MIN("timeIn"), 'HH24:MI:SS'), to_char(MAX("timeOut"), 'HH24:MI:SS'),
         BOOL_OR("isProductive"),
-        CASE WHEN BOOL_OR("isProductive") THEN COALESCE(SUM("netSales"), 0) ELSE 0 END::double precision, 0
+        CASE WHEN BOOL_OR("isProductive") THEN COALESCE(SUM("netSales"), 0) ELSE 0 END::double precision, 0, 1
       FROM "EablCall"
       WHERE "callDate" >= ${start} AND "callDate" < ${end}
       GROUP BY "callDate", salesman, COALESCE(NULLIF(BTRIM("customerCode"), ''), "customerName")
       UNION ALL
       SELECT 'upfield', day, 'upfield:' || rep, rep, rep, NULL, 'Upfield', 'Primary Sales', NULL, true, outlet, outlet_name,
         to_char(first_at, 'HH24:MI:SS'), to_char(last_at, 'HH24:MI:SS'), lines > 0,
-        CASE WHEN lines > 0 THEN value ELSE 0 END::double precision, lines
+        CASE WHEN lines > 0 THEN value ELSE 0 END::double precision, lines, 1
       FROM (
         SELECT DATE("txnDate" + INTERVAL '3 hours') AS day, ${UPFIELD_REP} AS rep,
           COALESCE(NULLIF(BTRIM("custCode"), ''), NULLIF(BTRIM("custName"), ''), 'unknown') AS outlet, MAX(NULLIF(BTRIM("custName"), '')) AS outlet_name,
@@ -92,7 +125,7 @@ function callsCte(start: Date, end: Date): Prisma.Sql {
       UNION ALL
       SELECT 'unilever', "deliveryDate"::date, 'unilever:' || "storageLocation" || ':' || "salesRepCode", "salesRepCode",
         MAX(REGEXP_REPLACE("salesRepName", '_[0-9]+$', '')), "storageLocation", 'Unilever', 'Primary Sales', NULL, true,
-        "customerCode", NULL, NULL, NULL, true, COALESCE(SUM("netSale"), 0)::double precision, COUNT(DISTINCT sku)::int
+        "customerCode", NULL, NULL, NULL, true, COALESCE(SUM("netSale"), 0)::double precision, COUNT(DISTINCT sku)::int, 1
       FROM "SalesReturnLine"
       WHERE "deliveryDate" >= ${start} AND "deliveryDate" < ${end} AND "documentType" IN ('01', '06') AND "saleQtyPieces" > 0
       GROUP BY "deliveryDate", "storageLocation", "salesRepCode", "customerCode"
@@ -168,9 +201,10 @@ async function buildUniverseData(period: FeedPeriod, now: Date): Promise<Univers
         (MODE() WITHIN GROUP (ORDER BY EXTRACT(ISODOW FROM day)) FILTER (WHERE ${inWindow}))::int AS "usualDay",
         to_char(MAX(day), 'YYYY-MM-DD') AS "lastCall",
         to_char(MAX(day) FILTER (WHERE productive), 'YYYY-MM-DD') AS "lastPurchase",
-        to_char(MAX(day) FILTER (WHERE productive AND day < ${period.start}::date), 'YYYY-MM-DD') AS "lastPurchaseBeforeWindow"
+        to_char(MAX(day) FILTER (WHERE productive AND day < ${period.start}::date), 'YYYY-MM-DD') AS "lastPurchaseBeforeWindow",
+        MIN(basis_rank)::int AS "basisRank"
       FROM calls
-      GROUP BY source, rep_key, role, outlet_id
+      GROUP BY source, rep_key, role, outlet_id, lower(principal)
     `),
     loadOutletInfo(),
     loadTeamLeaderNames(),
@@ -232,7 +266,7 @@ export async function loadCalls(periodValue: string | null, now: Date = new Date
         )
         SELECT source, to_char(day, 'YYYY-MM-DD') AS date, rep_key AS "repKey", rep_code AS "repCode", rep_name AS "repName", branch,
           principal, role, team_leader AS "teamLeader", outlet_id AS "outletId", outlet_name AS "outletName",
-          time_in AS "timeIn", time_out AS "timeOut", productive, value, lines,
+          time_in AS "timeIn", time_out AS "timeOut", productive, value, lines, basis_rank AS "basisRank",
           to_char(previous_purchase, 'YYYY-MM-DD') AS "previousPurchase"
         FROM dated
         WHERE day >= ${period.start}::date
