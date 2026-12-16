@@ -375,6 +375,9 @@ export interface CollectionReportRow {
   current: number;
   /** Post Dated Payments: paid past 30 days of the invoice. */
   pdp: number;
+  /** Credit Notes & Journals: settled without a payment (credit notes, journal entries and other adjustments matched to the invoice),
+   *  so that sales = current + pdp + adjustments + uncollected on every row. */
+  adjustments: number;
   uncollected: number;
   uncollectedInvoices: number;
 }
@@ -390,7 +393,7 @@ export function buildCollectionReport(
   const row = (label: string) => {
     let r = byLabel.get(label);
     if (!r) {
-      r = { principal: label, totalDebts: 0, sales: 0, current: 0, pdp: 0, uncollected: 0, uncollectedInvoices: 0 };
+      r = { principal: label, totalDebts: 0, sales: 0, current: 0, pdp: 0, adjustments: 0, uncollected: 0, uncollectedInvoices: 0 };
       byLabel.set(label, r);
     }
     return r;
@@ -400,6 +403,7 @@ export function buildCollectionReport(
     target.sales += r.sales;
     target.current += r.current;
     target.pdp += postDatedPayments(r);
+    target.adjustments += r.creditNotes + r.journalEntries + r.otherAdjustments;
     target.uncollected += r.uncollected;
     target.uncollectedInvoices += r.uncollectedInvoices;
   }
@@ -409,18 +413,19 @@ export function buildCollectionReport(
     return i < 0 ? REPORT_ORDER.length : i;
   };
   const list = [...byLabel.values()]
-    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), current: round2(r.current), pdp: round2(r.pdp), uncollected: round2(r.uncollected) }))
-    .filter((r) => [r.totalDebts, r.sales, r.current, r.pdp, r.uncollected].some((v) => Math.abs(v) >= 0.5))
+    .map((r) => ({ ...r, totalDebts: round2(r.totalDebts), sales: round2(r.sales), current: round2(r.current), pdp: round2(r.pdp), adjustments: round2(r.adjustments), uncollected: round2(r.uncollected) }))
+    .filter((r) => [r.totalDebts, r.sales, r.current, r.pdp, r.adjustments, r.uncollected].some((v) => Math.abs(v) >= 0.5))
     .sort((a, b) => rank(a.principal) - rank(b.principal) || a.principal.localeCompare(b.principal));
-  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, current: 0, pdp: 0, uncollected: 0, uncollectedInvoices: 0 };
+  const total: CollectionReportRow = { principal: "Grand Total", totalDebts: 0, sales: 0, current: 0, pdp: 0, adjustments: 0, uncollected: 0, uncollectedInvoices: 0 };
   for (const r of list) {
     total.totalDebts += r.totalDebts;
     total.sales += r.sales;
     total.current += r.current;
     total.pdp += r.pdp;
+    total.adjustments += r.adjustments;
     total.uncollected += r.uncollected;
     total.uncollectedInvoices += r.uncollectedInvoices;
   }
-  for (const k of ["totalDebts", "sales", "current", "pdp", "uncollected"] as const) total[k] = round2(total[k]);
+  for (const k of ["totalDebts", "sales", "current", "pdp", "adjustments", "uncollected"] as const) total[k] = round2(total[k]);
   return { rows: list, total };
 }
