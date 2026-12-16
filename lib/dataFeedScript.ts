@@ -337,6 +337,7 @@ export const REP_ACTIVITY_PERIODS = [
 export const REP_UNIVERSE_COLUMNS = [
   "System",
   "Principal",
+  "Principal Basis",
   "Universe Key",
   "Outlet ID",
   "Outlet",
@@ -385,7 +386,7 @@ export const REP_UNIVERSE_FEED: DataFeedDefinition = {
   id: "rep-universe",
   label: "Rep Outlet Universe",
   description:
-    "Every outlet each rep worked in the window (called on in Pine and EABL DMS; sold to in Upfield DataEdge and Unilever Leverage, which record only sales), one row per rep and outlet. Primary Sales (direct) and Secondary Sales (distributor) are separate profiles with separate universes: each outlet is allocated once per system, principal and sales profile, to the active rep who served it most (Allocated = Yes), so outlets add up across reps and Team Leaders; outlets that bought in the three months before the window but were not worked in it are the win-back pool, allocated to the rep of the last sale. With visits, strike rate, weeks visited, usual visit day, sales, last purchase and the outlet's status today (Active: bought in 30 days; Dormant: 31-90; Lapsed: 91-180).",
+    "Every outlet each rep worked in the window (called on in Pine and EABL DMS; sold to in Upfield DataEdge and Unilever Leverage, which record only sales), one row per rep and outlet. Primary Sales (direct) and Secondary Sales (distributor) are separate profiles with separate universes: each outlet is allocated once per system, principal and sales profile, to the active rep who served it most (Allocated = Yes), so outlets add up across reps and Team Leaders; outlets that bought in the three months before the window but were not worked in it are the win-back pool, allocated to the rep of the last sale. With visits, strike rate, weeks visited, usual visit day, sales, last purchase and the outlet's status today (Active: bought in 30 days; Dormant: 31-90; Lapsed: 91-180). A Pine rep is in a principal's universe for their roster principal, for every principal their Team Leader is actively assigned (the dashboard's own rule when a principal is chosen), and for each brand they sold on a visit; Principal Basis says which (Roster principal, Team Leader assignment, Sold on the visit). A sold-on-the-visit row counts only the visits where the rep sold that principal and carries no sales value or lines, as a Pine visit's value is not split by principal.",
   defaultColumns: REP_UNIVERSE_COLUMNS,
   defaultRenames: {},
   numberColumns: ["Latitude", "Longitude", "Reps Serving", "Visits", "Productive Visits", "Strike Rate %", "Weeks Visited", "Weeks In Window", "Visits Per Week", "Sales Value", "Lines", "Days Since Last Purchase"],
@@ -401,6 +402,7 @@ export const REP_CALL_COLUMNS = [
   "Weekday",
   "System",
   "Principal",
+  "Principal Basis",
   "Universe Key",
   "Rep Key",
   "Rep Code",
@@ -432,7 +434,7 @@ export const REP_CALLS_FEED: DataFeedDefinition = {
   id: "rep-calls",
   label: "Rep Call Activity",
   description:
-    "Every call in the period, one row per rep, outlet and day, from all four systems: time in and out, productive or not, sales value and lines; the outlet's previous purchase of the principal and the days since, with Win-back = Yes for a sale to an outlet that had not bought in over 30 days; and whether the outlet is in the universe (last 3 full months), whose it is, and whether it is the calling rep's own. Primary and Secondary Sales are measured separately: the previous purchase, the win-back and the universe are those of the rep's own sales profile.",
+    "Every call in the period, one row per rep, outlet and day, from all four systems: time in and out, productive or not, sales value and lines; the outlet's previous purchase of the principal and the days since, with Win-back = Yes for a sale to an outlet that had not bought in over 30 days; and whether the outlet is in the universe (last 3 full months), whose it is, and whether it is the calling rep's own. Primary and Secondary Sales are measured separately: the previous purchase, the win-back and the universe are those of the rep's own sales profile. A Pine visit also appears under each principal the rep's Team Leader is assigned and, for a sale, each brand bought on it (Principal Basis), so filter on Principal or Principal Basis before adding calls up across principals; a sold-on-the-visit row carries no value or lines.",
   defaultColumns: REP_CALL_COLUMNS,
   defaultRenames: {},
   numberColumns: ["Sales Value", "Lines", "Days Since Previous Purchase"],
