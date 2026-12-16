@@ -4,7 +4,7 @@
 import ExcelJS from "exceljs";
 
 export type Cell = string | number | null;
-export type Format = "text" | "int" | "money" | "decimal" | "pct" | "growth";
+export type Format = "text" | "int" | "money" | "decimal" | "pct" | "growth" | "date" | "month";
 
 export const NUMBER_FORMATS: Record<Format, string | undefined> = {
   text: undefined,
@@ -13,7 +13,15 @@ export const NUMBER_FORMATS: Record<Format, string | undefined> = {
   decimal: "#,##0.0;[Red]-#,##0.0",
   pct: "0.0%",
   growth: "+0.0%;[Red]-0.0%;0.0%",
+  date: "dd mmm yyyy",
+  month: "mmm yyyy",
 };
+
+/** A YYYY-MM-DD (or YYYY-MM) day as an Excel date serial, for a "date" or "month" column: a real date Excel can filter, sort and pivot by. */
+export function excelDate(day: string): number {
+  const [y, m, d] = day.split("-").map(Number);
+  return (Date.UTC(y, (m || 1) - 1, d || 1) - Date.UTC(1899, 11, 30)) / 86_400_000;
+}
 
 export const NAVY = "FF1F3A5F";
 export const BAND = "FFF3F6FA";
@@ -98,13 +106,14 @@ export function writeTable<T>(ws: ExcelJS.Worksheet, top: number, title: string,
 
 /** A sheet with one table: frozen header and a filter on every column. */
 export function tableSheet<T>(wb: ExcelJS.Workbook, name: string, title: string, subtitle: string, columns: Column<T>[], rows: T[], options: { totals?: (Cell | undefined)[] } = {}): void {
-  const ws = wb.addWorksheet(name, { properties: { tabColor: { argb: NAVY } } });
+  // The header sits on row 5 (title row 4, no note). The views go in at creation: a streaming workbook writes them then.
+  const ws = wb.addWorksheet(name, { properties: { tabColor: { argb: NAVY } }, views: [{ state: "frozen", xSplit: 1, ySplit: 5, showGridLines: false }] });
   setTitle(ws, 1, title, 14);
   const sub = ws.getCell(2, 1);
   sub.value = subtitle;
   sub.font = { name: FONT, size: 10, color: { argb: "FF5B6B80" } };
   const { headerRow } = writeTable(ws, 4, "", columns, rows, options);
   ws.getCell(4, 1).value = null;
-  ws.views = [{ state: "frozen", xSplit: 1, ySplit: headerRow, showGridLines: false }];
+  if (headerRow !== 5) throw new Error(`tableSheet: header on row ${headerRow}, expected 5`);
   ws.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + rows.length, column: columns.length } };
 }

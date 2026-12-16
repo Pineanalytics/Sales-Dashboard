@@ -4,6 +4,7 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import { buildFindings } from "@/lib/performanceAnalysis/narrative";
 import type { PerformancePayload } from "@/lib/performanceAnalysis/types";
 import { Growth, Rich, count, kes, pct } from "./shared";
+import { TargetsPanel } from "./TargetsPanel";
 
 export function SummarySection({ p }: { p: PerformancePayload }) {
   const k = p.kpi;
@@ -11,10 +12,12 @@ export function SummarySection({ p }: { p: PerformancePayload }) {
   // A single-month period compares that month with the one before it, so a separate month card would repeat it.
   const month = p.labels.cm && p.labels.pm && p.labels.cm !== p.labels.cq ? `${p.labels.cm} vs ${p.labels.pm}` : null;
   const findings = buildFindings(p);
+  const targets = p.targets ?? null;
+  const tt = targets?.total ?? null;
 
   return (
     <section id="summary" className="flex scroll-mt-4 flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <KpiCard size="fit" accent="revenue" label="Net sales" value={kes(k.sales)} sublabel={`Gross invoiced ${kes(k.gross)}`} />
         <KpiCard size="fit" accent="growth" label="Gross profit" value={kes(k.gp)} sublabel={`GP margin ${pct(k.gpm, 2)}`} />
         <KpiCard
@@ -40,9 +43,19 @@ export function SummarySection({ p }: { p: PerformancePayload }) {
             sublabel={k.cmSales !== null && k.pmSales !== null ? <><Growth value={k.cmGrowth} /> vs {kes(k.pmSales)}</> : "Needs two full months"}
           />
         ) : null}
+        {targets?.hasTargets && tt ? (
+          <KpiCard
+            size="fit"
+            accent={tt.achievement !== null && tt.achievement >= 100 ? "growth" : "mission"}
+            label="Sales vs target"
+            value={pct(tt.achievement)}
+            sublabel={`${kes(tt.sales)} of ${kes(tt.targetToDate)}${targets.progress ? " to date" : ""}`}
+          />
+        ) : null}
         <KpiCard size="fit" accent="revenue" label="Credit notes" value={kes(-k.cn)} sublabel={`${pct(k.cnPct)} of gross invoicing`} />
         <KpiCard size="fit" accent="coverage" label="Active accounts" value={count(p.concentration.active)} sublabel={`${count(k.skus)} SKUs sold`} />
       </div>
+      {targets ? <TargetsPanel t={targets} /> : null}
       {findings.length > 0 ? (
         <div className="rounded-xl bg-dark-navy p-5 text-white shadow-[0_4px_14px_rgba(11,61,53,0.18)]">
           <h2 className="mb-3 text-xl font-semibold">What the numbers say</h2>
