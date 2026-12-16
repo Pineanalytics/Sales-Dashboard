@@ -76,8 +76,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Every SSH/SCP call fails instead of hanging when the VPS cannot be reached: give up connecting after
+# 20 seconds (3 attempts), and treat an established connection as dead after ~60 seconds without an
+# answer to keep-alives. A long remote step that prints nothing (docker compose build) is unaffected:
+# the VPS answers keep-alives while the command runs. A failure here throws, so the finally block
+# still releases the deployment lock instead of leaving it behind for a manual cleanup.
+$SshOptions = @(
+    "-o", "ConnectTimeout=20",
+    "-o", "ConnectionAttempts=3",
+    "-o", "ServerAliveInterval=15",
+    "-o", "ServerAliveCountMax=4"
+)
+$SshUnreachableHint = "Could not reach the VPS over SSH, or the connection dropped (ssh exit 255). Check this machine's network, then on the VPS: 'systemctl is-active ssh' and 'fail2ban-client status sshd' (a banned IP makes SSH hang or time out)."
+
 function Invoke-Ssh([string]$Command) {
-    & ssh -i $SshKey $SshTarget $Command
+    & ssh @SshOptions -i $SshKey $SshTarget $Command
+    if ($LASTEXITCODE -eq 255) { throw "$SshUnreachableHint`nCommand: $Command" }
     if ($LASTEXITCODE -ne 0) { throw "Remote command failed (exit $LASTEXITCODE): $Command" }
 }
 
@@ -141,8 +155,8 @@ try {
     Invoke-Ssh "cp -a $RemotePath ${RemotePath}-backup-$backupSuffix"
 
     Write-Host "==> Copying archive to the VPS..." -ForegroundColor Cyan
-    & scp -i $SshKey $tarPath "${SshTarget}:/tmp/pinefrost-deploy.tar"
-    if ($LASTEXITCODE -ne 0) { throw "scp failed" }
+    & scp @SshOptions -i $SshKey $tarPath "${SshTarget}:/tmp/pinefrost-deploy.tar"
+    if ($LASTEXITCODE -ne 0) { throw "scp failed (exit $LASTEXITCODE). $SshUnreachableHint" }
     Remove-Item $tarPath -Force
 
     # `tar -xf` only overlays files present in the new archive - it never removes a
