@@ -152,6 +152,18 @@ export interface UncollectedBreakdown {
   byCustomer: UncollectedGroup[];
 }
 
+/** Principals shown by name on the Uncollected screen; the rest are grouped into one "Others" row. */
+export const TOP_UNCOLLECTED_PRINCIPALS = 5;
+
+/** The principals beyond the top n (by uncollected) as one "Others" group, worked out from the lines so its invoice and customer
+ *  counts are distinct (an invoice shared by two of those principals counts once). Null when at most one principal is beyond the top. */
+export function principalOthers(lines: UncollectedLine[], byPrincipal: UncollectedGroup[], n: number = TOP_UNCOLLECTED_PRINCIPALS): UncollectedGroup | null {
+  if (byPrincipal.length <= n + 1) return null;
+  const top = new Set(byPrincipal.slice(0, n).map((g) => g.name));
+  const rest = lines.filter((l) => !top.has(l.reportPrincipal));
+  return groupUncollected(rest, () => ({ key: "others", name: "Others" }))[0] ?? null;
+}
+
 export function summariseUncollected(lines: UncollectedLine[]): UncollectedBreakdown {
   const total = emptyAcc("Total", null);
   for (const line of lines) add(total, line);
@@ -170,6 +182,8 @@ export interface UncollectedSummary {
   sales: number;
   total: UncollectedGroup;
   byPrincipal: UncollectedGroup[];
+  /** Principals beyond the top TOP_UNCOLLECTED_PRINCIPALS, as one row (null when there are not enough to group). */
+  principalOthers: UncollectedGroup | null;
   bySalesRep: UncollectedGroup[];
   topCustomers: UncollectedGroup[];
   customerCount: number;

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { SectionCard } from "@/components/ui/KpiGrid";
 import { TableWrap, Thead, Th, Td, TotalRow } from "@/components/ui/Table";
 import { formatNumber } from "@/lib/format";
-import { pctOfSales } from "@/lib/salesCollections";
+import { pctOfSales, topPrincipalsWithOthers, TOP_PRINCIPALS } from "@/lib/salesCollections";
 import type { SalesCollectionSummary } from "@/lib/salesCollectionsReport";
 import type { CollectionReportRow } from "@/lib/salesCollections";
 
@@ -44,10 +44,10 @@ function AmountPct({ value, sales, bold }: { value: number; sales: number; bold?
 }
 
 /** One line of the Sales Collection Report. */
-function ReportRow({ r, total }: { r: CollectionReportRow; total?: boolean }) {
+function ReportRow({ r, total, label, muted }: { r: CollectionReportRow; total?: boolean; label?: ReactNode; muted?: boolean }) {
   return (
     <>
-      <Td className={total ? "font-semibold" : "font-medium"}>{r.principal}</Td>
+      <Td className={total ? "font-semibold" : muted ? "pl-8 text-muted" : "font-medium"}>{label ?? r.principal}</Td>
       <Td align="right" className="!px-2 font-semibold">{formatNumber(r.totalDebts)}</Td>
       <Td align="right" className="!px-2 font-semibold">{formatNumber(r.sales)}</Td>
       <Td align="right" className={PCT_CELL} title="Total debts as a % of the period's sales">{pctText(r.totalDebts, r.sales)}</Td>
@@ -74,6 +74,7 @@ export function SalesCollectionTab() {
   const [to, setTo] = useState("");
   const [asAt, setAsAt] = useState("");
   const principalMenu = useRef<HTMLDetailsElement>(null);
+  const [showOthers, setShowOthers] = useState(false);
 
   // The filters as a query string: the screen and the Excel report read the same one.
   const query = useMemo(() => {
@@ -158,6 +159,7 @@ export function SalesCollectionTab() {
 
   const t = summary.total;
   const rt = summary.report.total;
+  const reportView = topPrincipalsWithOthers(summary.report.rows, TOP_PRINCIPALS);
   const debtsAsOf = summary.report.debtsAsOf ? `as of ${new Date(summary.report.debtsAsOf).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}` : "not synced yet";
   const f = summary.filters;
   const filtered = principals.length > 0 || mode !== "month" || month !== thisMonth() || Boolean(asAt);
@@ -248,7 +250,10 @@ export function SalesCollectionTab() {
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-sm font-semibold text-foreground">Sales Collection Report · invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}</h3>
-            <span className="text-xs text-muted">KES · every % is of the principal&apos;s sales · Total debts: Global Ageing {debtsAsOf}</span>
+            <span className="text-xs text-muted">
+              KES · every % is of the principal&apos;s sales · Total debts: Global Ageing {debtsAsOf}
+              {reportView.others ? ` · top ${TOP_PRINCIPALS} by sales, the rest in Others (Excel lists every principal)` : ""}
+            </span>
           </div>
           <TableWrap>
             <Thead>
@@ -266,11 +271,26 @@ export function SalesCollectionTab() {
               <Th align="right" className="!pl-1 !pr-2">%</Th>
             </Thead>
             <tbody>
-              {summary.report.rows.map((r) => (
+              {reportView.top.map((r) => (
                 <tr key={r.principal}>
                   <ReportRow r={r} />
                 </tr>
               ))}
+              {reportView.others ? (
+                <tr className="cursor-pointer hover:bg-accent-blue-soft/50" onClick={() => setShowOthers((v) => !v)} title={showOthers ? "Hide the principals in Others" : "Show the principals in Others"}>
+                  <ReportRow
+                    r={reportView.others}
+                    label={`${showOthers ? "▾" : "▸"} Others (${reportView.rest.length})`}
+                  />
+                </tr>
+              ) : null}
+              {reportView.others && showOthers
+                ? reportView.rest.map((r) => (
+                    <tr key={`other-${r.principal}`} className="bg-background-elevated/40">
+                      <ReportRow r={r} muted />
+                    </tr>
+                  ))
+                : null}
               {summary.report.rows.length === 0 ? (
                 <tr><td colSpan={12} className="px-3 py-6 text-center text-muted">No debts or invoices for this selection.</td></tr>
               ) : null}
