@@ -182,4 +182,22 @@ describe("Sales Collection Report", () => {
     expect(postDatedPayments({ pdc: 200, collectedLater: 50.004 })).toBe(250);
     expect(report.total).toMatchObject({ principal: "Grand Total", totalDebts: 1600, sales: 1700, uncollected: 550 });
   });
+  it("shows credit notes, journals and other adjustments so every row adds up to its sales", () => {
+    const row = (principal: string, over: Partial<ReturnType<typeof emptyFigures>>) => finishFigures({ ...emptyFigures(), principal, ...over });
+    const report = buildCollectionReport(
+      [
+        row("Mars-Nairobi", { sales: 1000, current: 400, collectedLater: 50, pdc: 100, creditNotes: 120, journalEntries: 30, otherAdjustments: 0.4, uncollected: 299.6 }),
+        row("Mars-Mombasa", { sales: 300, current: 200, creditNotes: 100 }),
+        row("EABL-Nyeri", { sales: 500, current: 500 }),
+      ],
+      []
+    );
+    const mars = report.rows.find((r) => r.principal === "Mars")!;
+    expect(mars).toMatchObject({ sales: 1300, current: 600, pdp: 150, adjustments: 250.4, uncollected: 299.6 });
+    expect(report.rows.find((r) => r.principal === "EABL")!.adjustments).toBe(0);
+    expect(report.total.adjustments).toBe(250.4);
+    for (const r of [...report.rows, report.total]) {
+      expect(r.current + r.pdp + r.adjustments + r.uncollected).toBeCloseTo(r.sales, 2);
+    }
+  });
 });

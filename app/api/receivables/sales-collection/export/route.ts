@@ -18,10 +18,10 @@ const PRINCIPAL_COLUMNS = [
   "Collected", "Collected %", "Unallocated Payments", "Unallocated Payments %", "Net Debts", "Net Debts %",
 ];
 
-const REPORT_COLUMNS = ["Principal", "Total Debts", "Total Sales", "Debts % Of Sales", "Current", "Current %", "PDP", "PDP %", "Uncollected", "Uncollected %"];
+const REPORT_COLUMNS = ["Principal", "Total Debts", "Total Sales", "Debts % Of Sales", "Current", "Current %", "PDP", "PDP %", "Credit Notes & Journals", "Credit Notes & Journals %", "Uncollected", "Uncollected %"];
 
 function reportCells(r: CollectionReportRow): (string | number)[] {
-  return [r.principal, r.totalDebts, r.sales, pct(r.totalDebts, r.sales), r.current, pct(r.current, r.sales), r.pdp, pct(r.pdp, r.sales), r.uncollected, pct(r.uncollected, r.sales)];
+  return [r.principal, r.totalDebts, r.sales, pct(r.totalDebts, r.sales), r.current, pct(r.current, r.sales), r.pdp, pct(r.pdp, r.sales), r.adjustments, pct(r.adjustments, r.sales), r.uncollected, pct(r.uncollected, r.sales)];
 }
 
 function principalCells(label: string, f: CollectionFigures): (string | number)[] {
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
       rows: [
         ["Report", "Sales Collection"],
         ["Total Debts (Collection Report)", `Global Ageing total debts ${summary.report.debtsAsOf ? `as of ${summary.report.debtsAsOf.slice(0, 10)}` : "(not synced yet)"}, all invoice dates: ${Math.round(summary.report.total.totalDebts).toLocaleString("en-KE")}`],
-        ["Payment status", `As SAP shows it for each invoice: Current = payments within ${summary.rules.currentDays} days of the invoice date; PDP (Post Dated Payments) = payments made past ${summary.rules.currentDays} days of the invoice date, post-dated cheques included; Uncollected = no defined payment details.`],
+        ["Payment status", `As SAP shows it for each invoice: Current = payments within ${summary.rules.currentDays} days of the invoice date; PDP (Post Dated Payments) = payments made past ${summary.rules.currentDays} days of the invoice date, post-dated cheques included; Credit Notes & Journals = settled without a payment (credit notes, journal entries and other adjustments); Uncollected = no defined payment details. Current + PDP + Credit Notes & Journals + Uncollected = Total Sales.`],
         ["Principals", described.principals],
         ["Invoice dates", described.period],
         ["Collections counted up to", described.asAt],
@@ -72,6 +72,7 @@ export async function GET(request: NextRequest) {
         ["Credit Notes", t.creditNotes],
         ["Journal Entries", t.journalEntries],
         ["Other Adjustments", t.otherAdjustments],
+        ["Credit Notes & Journals", Math.round((t.creditNotes + t.journalEntries + t.otherAdjustments) * 100) / 100],
         ["Uncollected", t.uncollected],
         ["Uncollected Invoices", t.uncollectedInvoices],
         ["PDC Not Yet Due", t.pdcNotYetDue],
@@ -94,6 +95,7 @@ export async function GET(request: NextRequest) {
         ["Credit Notes", "Credit notes matched to the invoice."],
         ["Journal Entries", "Journal entries matched to the invoice (see their memo on the Settlements sheet)."],
         ["Other Adjustments", "Anything else matched to the invoice, plus any gap between what SAP marks paid and its reconciliations."],
+        ["Credit Notes & Journals", "Credit Notes + Journal Entries + Other Adjustments: the part of the invoice SAP settled without a customer payment (the Collection Report column)."],
         ["Uncollected", "Sales minus everything above: invoices with no defined payment details in SAP."],
         ["PDC Not Yet Due", "Post-dated cheques dated after the as-at date: held, not yet money."],
         ["Total Debts", "Uncollected + PDC Not Yet Due."],
