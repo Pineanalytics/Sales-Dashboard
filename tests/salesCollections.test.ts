@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  topPrincipalsWithOthers,
   UNALLOCATED_PRINCIPAL,
   buildBundles,
   describeSalesCollectionFilters,
@@ -199,5 +200,23 @@ describe("Sales Collection Report", () => {
     for (const r of [...report.rows, report.total]) {
       expect(r.current + r.pdp + r.adjustments + r.uncollected).toBeCloseTo(r.sales, 2);
     }
+  });
+});
+
+describe("topPrincipalsWithOthers", () => {
+  const r = (principal: string, sales: number, totalDebts = 0) => ({ principal, totalDebts, sales, current: sales / 2, pdp: 1, adjustments: 2, uncollected: sales / 2 - 3, uncollectedInvoices: 1 });
+  it("keeps the 5 largest by sales and sums the rest into Others", () => {
+    const rows = [r("A", 100), r("B", 900), r("C", 50), r("D", 700), r("E", 300), r("F", 10), r("G", 0, 500), r("H", 20)];
+    const view = topPrincipalsWithOthers(rows, 5);
+    expect(view.top.map((x) => x.principal)).toEqual(["B", "D", "E", "A", "C"]);
+    expect(view.rest.map((x) => x.principal)).toEqual(["H", "F", "G"]);
+    expect(view.others).toMatchObject({ principal: "Others", sales: 30, totalDebts: 500, current: 15, pdp: 3, adjustments: 6, uncollected: 6, uncollectedInvoices: 3 });
+    const sum = (k: "sales" | "totalDebts" | "uncollected") => [...view.top, view.others!].reduce((s, x) => s + x[k], 0);
+    for (const k of ["sales", "totalDebts", "uncollected"] as const) expect(sum(k)).toBeCloseTo(rows.reduce((s, x) => s + x[k], 0), 2);
+  });
+  it("does not make an Others row for a single extra principal", () => {
+    const view = topPrincipalsWithOthers([r("A", 1), r("B", 2), r("C", 3), r("D", 4), r("E", 5), r("F", 6)], 5);
+    expect(view.others).toBeNull();
+    expect(view.top).toHaveLength(6);
   });
 });

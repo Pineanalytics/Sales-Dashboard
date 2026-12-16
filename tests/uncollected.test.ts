@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageBucket, summariseUncollected, toUncollectedLine, type UncollectedLineInput } from "@/lib/uncollected";
+import { ageBucket, principalOthers, summariseUncollected, toUncollectedLine, type UncollectedLineInput } from "@/lib/uncollected";
 
 const input = (over: Partial<UncollectedLineInput>): UncollectedLineInput => ({
   docNum: "1",
@@ -63,5 +63,26 @@ describe("summariseUncollected", () => {
     for (const groups of [s.byPrincipal, s.bySalesRep, s.byCustomer]) {
       expect(groups.reduce((sum, g) => sum + g.uncollected, 0)).toBeCloseTo(s.total.uncollected, 2);
     }
+  });
+});
+
+describe("principalOthers", () => {
+  const asAt = "2026-12-16";
+  const names = ["EABL-Nyeri", "Upfield-Nairobi", "Mars-Nairobi", "Weetabix-Nairobi", "Suntory-Nairobi", "Nestle-Nairobi", "Godrej-Nairobi"];
+  // Invoice 99 is shared by the two smallest principals: Others must count it once.
+  const lines = [
+    ...names.slice(0, 5).map((p, i) => toUncollectedLine(input({ docNum: String(i), principal: p, uncollected: 1000 - i * 100, cardCode: `C${i}` }), asAt)),
+    toUncollectedLine(input({ docNum: "99", principal: "Nestle-Nairobi", share: 0.5, uncollected: 200, cardCode: "CX" }), asAt),
+    toUncollectedLine(input({ docNum: "99", principal: "Godrej-Nairobi", share: 0.5, uncollected: 200, cardCode: "CX" }), asAt),
+  ];
+  it("groups the principals beyond the top 5, with distinct invoice and customer counts", () => {
+    const s = summariseUncollected(lines);
+    const others = principalOthers(lines, s.byPrincipal, 5)!;
+    expect(others).toMatchObject({ name: "Others", uncollected: 200, invoices: 1, customers: 1 });
+    expect(s.byPrincipal.slice(0, 5).reduce((sum, g) => sum + g.uncollected, 0) + others.uncollected).toBeCloseTo(s.total.uncollected, 2);
+  });
+  it("is null when at most one principal is beyond the top", () => {
+    const s = summariseUncollected(lines.slice(0, 6));
+    expect(principalOthers(lines.slice(0, 6), s.byPrincipal, 5)).toBeNull();
   });
 });

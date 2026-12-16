@@ -429,3 +429,31 @@ export function buildCollectionReport(
   for (const k of ["totalDebts", "sales", "current", "pdp", "adjustments", "uncollected"] as const) total[k] = round2(total[k]);
   return { rows: list, total };
 }
+
+/** Principals shown by name on the Sales Collection Report screen; the rest are grouped into one "Others" row. */
+export const TOP_PRINCIPALS = 5;
+export const OTHERS_LABEL = "Others";
+
+/** The report's rows as the screen shows them: the TOP_PRINCIPALS largest by sales (then by debt), largest first, and the rest summed
+ *  into one Others row. The Grand Total is unchanged. With only one principal beyond the top, it is shown by name instead. */
+export function topPrincipalsWithOthers(
+  rows: CollectionReportRow[],
+  n: number = TOP_PRINCIPALS
+): { top: CollectionReportRow[]; others: CollectionReportRow | null; rest: CollectionReportRow[] } {
+  const ranked = [...rows].sort((a, b) => b.sales - a.sales || b.totalDebts - a.totalDebts || a.principal.localeCompare(b.principal));
+  if (ranked.length <= n + 1) return { top: ranked, others: null, rest: [] };
+  const top = ranked.slice(0, n);
+  const rest = ranked.slice(n);
+  const others: CollectionReportRow = { principal: OTHERS_LABEL, totalDebts: 0, sales: 0, current: 0, pdp: 0, adjustments: 0, uncollected: 0, uncollectedInvoices: 0 };
+  for (const r of rest) {
+    others.totalDebts += r.totalDebts;
+    others.sales += r.sales;
+    others.current += r.current;
+    others.pdp += r.pdp;
+    others.adjustments += r.adjustments;
+    others.uncollected += r.uncollected;
+    others.uncollectedInvoices += r.uncollectedInvoices;
+  }
+  for (const k of ["totalDebts", "sales", "current", "pdp", "adjustments", "uncollected"] as const) others[k] = round2(others[k]);
+  return { top, others, rest };
+}

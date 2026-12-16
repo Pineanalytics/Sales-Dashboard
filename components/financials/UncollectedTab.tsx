@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { SectionCard } from "@/components/ui/KpiGrid";
 import { TableWrap, Thead, Th, Td, TotalRow } from "@/components/ui/Table";
 import { formatNumber } from "@/lib/format";
 import { pctOfSales } from "@/lib/salesCollections";
-import type { UncollectedGroup, UncollectedSummary } from "@/lib/uncollected";
+import { TOP_UNCOLLECTED_PRINCIPALS, type UncollectedGroup, type UncollectedSummary } from "@/lib/uncollected";
 
 type PeriodMode = "month" | "range";
 
@@ -52,8 +52,28 @@ function GroupCells({ g, all, total }: { g: UncollectedGroup; all: number; total
   );
 }
 
-function GroupTable({ title, firstColumn, rows, summary, note, extra }: { title: string; firstColumn: string; rows: UncollectedGroup[]; summary: UncollectedSummary; note?: string; extra?: React.ReactNode }) {
+function GroupTable({
+  title,
+  firstColumn,
+  rows,
+  summary,
+  note,
+  extra,
+  others,
+  rest = [],
+}: {
+  title: string;
+  firstColumn: string;
+  rows: UncollectedGroup[];
+  summary: UncollectedSummary;
+  note?: string;
+  extra?: ReactNode;
+  /** The groups beyond `rows`, summed into one row that opens to list them. */
+  others?: UncollectedGroup | null;
+  rest?: UncollectedGroup[];
+}) {
   const all = summary.total.uncollected;
+  const [showOthers, setShowOthers] = useState(false);
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
@@ -85,6 +105,20 @@ function GroupTable({ title, firstColumn, rows, summary, note, extra }: { title:
               <GroupCells g={g} all={all} />
             </tr>
           ))}
+          {others ? (
+            <tr className="cursor-pointer hover:bg-accent-blue-soft/50" onClick={() => setShowOthers((v) => !v)} title={showOthers ? "Hide the rows in Others" : "Show the rows in Others"}>
+              <Td className="font-medium">{`${showOthers ? "▾" : "▸"} Others (${rest.length})`}</Td>
+              <GroupCells g={others} all={all} />
+            </tr>
+          ) : null}
+          {others && showOthers
+            ? rest.map((g) => (
+                <tr key={`other-${g.code ?? ""}|${g.name}`} className="bg-background-elevated/40">
+                  <Td className="pl-8 text-muted">{g.name}</Td>
+                  <GroupCells g={g} all={all} />
+                </tr>
+              ))
+            : null}
           {rows.length === 0 ? (
             <tr>
               <td colSpan={10} className="px-3 py-6 text-center text-muted">Nothing uncollected for this selection.</td>
@@ -285,7 +319,19 @@ export function UncollectedTab() {
           <KpiCard size="md" accent="mission" label={`Aged ${summary.buckets[3].toLowerCase()}`} value={kes(t.buckets[3])} sublabel={`${pctText(t.buckets[3], t.uncollected)} of uncollected · oldest ${formatNumber(t.oldestDays)} days`} />
         </div>
 
-        <GroupTable title="By principal" firstColumn="Principal" rows={summary.byPrincipal} summary={summary} note="KES · % is of all uncollected" />
+        <GroupTable
+          title="By principal"
+          firstColumn="Principal"
+          rows={summary.principalOthers ? summary.byPrincipal.slice(0, TOP_UNCOLLECTED_PRINCIPALS) : summary.byPrincipal}
+          others={summary.principalOthers}
+          rest={summary.principalOthers ? summary.byPrincipal.slice(TOP_UNCOLLECTED_PRINCIPALS) : []}
+          summary={summary}
+          note={
+            summary.principalOthers
+              ? `KES · % is of all uncollected · top ${TOP_UNCOLLECTED_PRINCIPALS} by uncollected, the rest in Others (Excel lists every principal)`
+              : "KES · % is of all uncollected"
+          }
+        />
         <GroupTable title="By sales rep" firstColumn="Sales Employee" rows={summary.bySalesRep} summary={summary} note="Sales employee on the SAP invoice" />
         <GroupTable
           title="Customers"

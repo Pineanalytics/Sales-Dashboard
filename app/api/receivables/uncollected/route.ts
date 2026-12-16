@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { parseSalesCollectionFilters } from "@/lib/salesCollections";
 import { loadUncollectedReport } from "@/lib/salesCollectionsReport";
-import { AGE_BUCKETS, summariseUncollected, type UncollectedSummary } from "@/lib/uncollected";
+import { AGE_BUCKETS, principalOthers, summariseUncollected, type UncollectedSummary } from "@/lib/uncollected";
 import { nairobiToday } from "@/lib/salesRange";
 
 export const runtime = "nodejs";
@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
       sales: report.sales,
       total: breakdown.total,
       byPrincipal: breakdown.byPrincipal,
+      principalOthers: principalOthers(report.lines, breakdown.byPrincipal),
       bySalesRep: breakdown.bySalesRep,
       topCustomers: breakdown.byCustomer.slice(0, SCREEN_CUSTOMERS),
       customerCount: breakdown.byCustomer.length,
