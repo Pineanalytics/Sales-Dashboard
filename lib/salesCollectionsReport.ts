@@ -16,6 +16,7 @@ import {
   type CollectionPrincipalRow,
   type SalesCollectionFilters,
 } from "@/lib/salesCollections";
+import { toUncollectedLine, type UncollectedLine } from "@/lib/uncollected";
 
 export interface SalesCollectionCoverage {
   /** Latest time any invoice was written by the sync; null when it has never run. */
@@ -410,5 +411,59 @@ export async function loadSalesCollectionDetail(filters: SalesCollectionFilters)
     settlements,
     unallocated,
     truncated: { invoices: invoiceRows.length > DETAIL_ROW_LIMIT, settlements: settlementRows.length > DETAIL_ROW_LIMIT, unallocated: unallocatedRows.length > DETAIL_ROW_LIMIT },
+  };
+}
+
+export interface UncollectedReport {
+  filters: SalesCollectionFilters;
+  lines: UncollectedLine[];
+  /** Sales of the period for the same filters, so the uncollected can be shown as a % of it. */
+  sales: number;
+  availablePrincipals: string[];
+  coverage: SalesCollectionCoverage;
+}
+
+/** Financials > Uncollected: every invoice of the period still uncollected at the as-at day (Sales Collection's Uncollected column),
+ *  one line per principal on it. See lib/uncollected.ts for the ageing and grouping. */
+export async function loadUncollectedReport(filters: SalesCollectionFilters): Promise<UncollectedReport> {
+  const pf = principalFilter(filters, "principal");
+  const [rows, salesRows, principals, cover] = await Promise.all([
+    prisma.$queryRaw<Record<string, unknown>[]>`
+      WITH ${invoiceFiguresCte(filters)}
+      SELECT "docNum", "docDate", "dueDate", "cardCode", "cardName", "salesEmployee", principal, share, "docTotal", uncollected, "pdcPending"
+      FROM split WHERE uncollected > 1 ${pf}
+      ORDER BY "docDate", "docNum", principal
+    `,
+    prisma.$queryRaw<{ sales: unknown }[]>`
+      WITH ${invoiceFiguresCte(filters)}
+      SELECT SUM("docTotal" * share) AS sales FROM split WHERE true ${pf}
+    `,
+    prisma.$queryRaw<{ principal: string }[]>`SELECT DISTINCT principal FROM "SalesCollectionShare" ORDER BY principal`,
+    coverage(filters),
+  ]);
+  const lines = rows.map((r) =>
+    toUncollectedLine(
+      {
+        docNum: String(r.docNum),
+        docDate: day(r.docDate)!,
+        dueDate: day(r.dueDate),
+        cardCode: String(r.cardCode),
+        cardName: String(r.cardName ?? ""),
+        salesEmployee: String(r.salesEmployee ?? ""),
+        principal: String(r.principal),
+        share: num(r.share),
+        docTotal: num(r.docTotal),
+        uncollected: num(r.uncollected),
+        pdcPending: num(r.pdcPending),
+      },
+      filters.asAt
+    )
+  );
+  return {
+    filters,
+    lines: lines.filter((l) => l.uncollected >= 0.005),
+    sales: r2(salesRows[0]?.sales),
+    availablePrincipals: principals.map((p) => p.principal),
+    coverage: cover,
   };
 }

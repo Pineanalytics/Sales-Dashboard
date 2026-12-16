@@ -23,6 +23,7 @@ const TABS: FinancialsTab[] = [
   "ageing-trend",
   "global-ageing",
   "sales-collection",
+  "uncollected",
   "trading-terms",
   "finance-presentation",
 ];
