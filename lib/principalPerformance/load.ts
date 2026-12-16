@@ -15,13 +15,17 @@ import {
   buildSummary,
   monthWindows,
   nairobiToday,
+  monthlyVsTarget,
   periodTargets,
   previousEnd,
+  resolveMonthlyPeriod,
   rankSkus,
   resolvePrincipalPeriod,
   withTargets,
   type DailyRow,
   type MonthTarget,
+  type MonthlyPeriod,
+  type MonthlyTargetRow,
   type DebtRow,
   type OutletItemRow,
   type OutletRow,
@@ -318,4 +322,26 @@ export async function loadPrincipalSummary(periodValue: string | null): Promise<
     note: [daily.note, skus.note].filter(Boolean)[0] ?? "",
     debtAsOf: debt?.asOf ?? null,
   };
+}
+
+const monthlyCache = new Map<string, { at: number; day: string; data: { period: MonthlyPeriod; rows: MonthlyTargetRow[] } }>();
+
+/** The principal-monthly feed: each month's sales (DailySalesActual, as Sales Performance) per principal against that month's target. */
+export async function loadPrincipalMonthly(periodValue: string | null, now: Date = new Date()): Promise<{ period: MonthlyPeriod; rows: MonthlyTargetRow[] }> {
+  const period = resolveMonthlyPeriod(periodValue, now);
+  const day = nairobiToday(now).toISOString().slice(0, 10);
+  const hit = monthlyCache.get(period.value);
+  if (hit && hit.day === day && Date.now() - hit.at < CACHE_MS) return hit.data;
+  const [sales, targets] = await Promise.all([
+    prisma.$queryRaw<{ month: string; principal: string; sales: number; gp: number }[]>(Prisma.sql`
+      SELECT to_char(date, 'YYYY-MM') AS month, principal, SUM(revenue)::float8 AS sales, SUM("grossProfit")::float8 AS gp
+      FROM "DailySalesActual" WHERE date >= ${period.start} AND date < ${period.end}
+      GROUP BY 1, 2
+    `),
+    loadMonthTargets(period),
+  ]);
+  const rows = monthlyVsTarget(sales.map((s) => ({ month: s.month, principal: s.principal, sales: Number(s.sales), grossProfit: Number(s.gp) })), targets, period.months, now);
+  const data = { period, rows };
+  monthlyCache.set(period.value, { at: Date.now(), day, data });
+  return data;
 }

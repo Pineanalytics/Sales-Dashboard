@@ -528,6 +528,7 @@ export const COVERAGE_MONTH_COLUMNS = [
   "Rep Code",
   "Rep",
   "Sales Role",
+  "Data Source",
   "Days Worked",
   "Calls",
   "Productive Calls",
@@ -552,7 +553,7 @@ export const COVERAGE_MONTHLY_FEED: DataFeedDefinition = {
   id: "coverage-monthly",
   label: "Coverage & Productivity (monthly)",
   description:
-    "One row per rep, principal and month, for every call system (Pine, EABL DMS, Upfield DataEdge, Unilever Leverage), with the rep's Team Leader and Sales Role so it pivots by principal, team leader or employee: days worked, calls, productive calls and strike rate; Coverage = distinct outlets visited in the month (an outlet visited on several days counts once); Productive Outlets = distinct outlets that bought; Productivity % = productive outlets / coverage; average outlets per day, sales value, sales per productive outlet and lines per productive call (Pine); and against the rep's own outlet universe (last 3 full months, as Rep Outlet Universe allocates it): universe size, universe outlets visited and productive, with coverage and productivity %. The same rules as the dashboard's Coverage & Productivity. Distinct outlets do not add across rows (an outlet two reps visited counts for each): sum Coverage for a team leader or principal total only as a sum of rep coverage.",
+    "One row per rep, principal and month, for every call system (Pine, EABL DMS, Upfield DataEdge, Unilever Leverage), with the rep's Team Leader and Sales Role so it pivots by principal, team leader or employee: days worked, calls, productive calls and strike rate; Coverage = distinct outlets visited in the month (an outlet visited on several days counts once); Productive Outlets = distinct outlets that bought; Productivity % = productive outlets / coverage; average outlets per day, sales value, sales per productive outlet and lines per productive call (Pine); and against the rep's own outlet universe (last 3 full months, as Rep Outlet Universe allocates it): universe size, universe outlets visited and productive, with coverage and productivity %. The same rules as the dashboard's Coverage & Productivity. Every month of the period is served: the call systems keep the visits of recent months only (Pine 3 months, EABL DMS 6), so a Pine month older than that comes from the monthly coverage table the dashboard itself uses for those months (Data Source = Monthly coverage table): coverage, productive and productivity per rep, principal and role, with the visit-level columns (days, calls, sales, universe) left empty. Distinct outlets do not add across rows (an outlet two reps visited counts for each): sum Coverage for a team leader or principal total only as a sum of rep coverage.",
   defaultColumns: COVERAGE_MONTH_COLUMNS,
   defaultRenames: {},
   numberColumns: [
@@ -710,18 +711,45 @@ export const PRINCIPAL_SUMMARY_FEED: DataFeedDefinition = {
   servedColumns: PRINCIPAL_SUMMARY_COLUMNS,
 };
 
-/** One key for the whole principal performance report: the summary and the four detail tables. */
+export const PRINCIPAL_MONTHLY_PERIODS = [
+  { value: "ytd", label: "Year to date (each month from January)" },
+  { value: "last12", label: "Last 12 months (this month and the 11 before)" },
+  { value: "last6", label: "Last 6 months (this month and the 5 before)" },
+  { value: "last3", label: "Last 3 months (this month and the 2 before)" },
+];
+
+export const PRINCIPAL_MONTHLY_COLUMNS = [
+  "Month", "Month Start", "Month Status", "Principal", "Principal Brand", "Sales", "Target", "Achievement %", "Variance To Target",
+  "Target To Date", "Achievement To Date %", "Variance To Date", "Gross Profit", "GP %", "Working Days", "Working Days Elapsed",
+];
+
+/** One row per principal per month: that month's sales against that month's target, so each month stands on its own. */
+export const PRINCIPAL_MONTHLY_FEED: DataFeedDefinition = {
+  id: "principal-monthly",
+  label: "Principal Monthly Sales vs Target",
+  description:
+    "One row per principal per month, each month on its own: Sales (Sales Performance's net sales, SAP daily sales) against that month's Admin > Targets value target, with Achievement % and Variance To Target on the whole month's target; for the month still running also Target To Date (the target prorated by the Kenyan working days elapsed, to today), Achievement To Date % and Variance To Date (equal to the full figures for a finished month); gross profit and GP %; and the month's working days and how many have passed. Month Status is Complete or In progress. A principal with a target and no sales that month still gets a row; one with sales and no target shows the target columns empty. Targets are matched to principals by name (\"Mars-Nairobi\"), ignoring case.",
+  defaultColumns: PRINCIPAL_MONTHLY_COLUMNS,
+  defaultRenames: {},
+  numberColumns: ["Sales", "Target", "Achievement %", "Variance To Target", "Target To Date", "Achievement To Date %", "Variance To Date", "Gross Profit", "GP %", "Working Days", "Working Days Elapsed"],
+  dateColumns: ["Month Start"],
+  defaultPeriod: "ytd",
+  periods: PRINCIPAL_MONTHLY_PERIODS,
+  servedColumns: PRINCIPAL_MONTHLY_COLUMNS,
+};
+
+/** One key for the whole principal performance report: the summary, the monthly sales vs target and the four detail tables. */
 export const PRINCIPAL_PACK: DataFeedDefinition = {
   id: "principal-pack",
-  label: "Principal Performance (one key: summary + 4 detail tables)",
+  label: "Principal Performance (one key: summary + monthly vs target + 4 detail tables)",
   description:
-    "One key for the whole principal performance report. Creating it gives five scripts, one per sheet: Principal Performance Summary (one row per principal), Principal Daily Performance, Principal Outlet Sales (with the products bought), Principal SKU Performance & Stock and Principal Debt. Paste each into its own query; revoking the key stops all five.",
+    "One key for the whole principal performance report. Creating it gives six scripts, one per sheet: Principal Performance Summary (one row per principal), Principal Monthly Sales vs Target (one row per principal per month), Principal Daily Performance, Principal Outlet Sales (with the products bought), Principal SKU Performance & Stock and Principal Debt. Paste each into its own query; revoking the key stops all six.",
   defaultColumns: [],
   defaultRenames: {},
   numberColumns: [],
   defaultPeriod: "month",
   periods: PRINCIPAL_PERIODS,
-  bundle: ["principal-summary", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"],
+  bundle: ["principal-summary", "principal-monthly", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"],
 };
 
 /** The feeds a key made for `keyFeed` may read: the feed itself, or every feed of a pack. */
@@ -741,6 +769,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   COVERAGE_MONTHLY_FEED,
   PRINCIPAL_PACK,
   PRINCIPAL_SUMMARY_FEED,
+  PRINCIPAL_MONTHLY_FEED,
   PRINCIPAL_DAILY_FEED,
   PRINCIPAL_OUTLETS_FEED,
   PRINCIPAL_SKUS_FEED,

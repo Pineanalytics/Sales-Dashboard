@@ -3,7 +3,7 @@
 // columns, so they are testable without a database. lib/principalPerformance/load.ts reads SAP's synced tables.
 import { normalizePrincipalKey } from "@/lib/normalize";
 import { isKenyaWorkingDay } from "@/lib/kenyaBusinessCalendar";
-import { PRINCIPAL_PERIODS } from "@/lib/dataFeedScript";
+import { PRINCIPAL_MONTHLY_PERIODS, PRINCIPAL_PERIODS } from "@/lib/dataFeedScript";
 
 const DAY_MS = 86_400_000;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -614,3 +614,111 @@ export function summaryBuilders(period: PrincipalPeriod, debtAsOf: string | null
     "On Hand Value": (r) => round(r.onHandValue),
   };
 }
+
+// ---- Monthly sales vs target (the principal-monthly feed) ----
+
+export interface MonthlyPeriod {
+  value: string;
+  /** First day of the first month, and tomorrow (Nairobi). */
+  start: Date;
+  end: Date;
+  /** The months covered, yyyy-mm, oldest first; the last is the running month. */
+  months: string[];
+  label: string;
+}
+
+/** Whole months up to and including this one: the year to date, or the last 12, 6 or 3. */
+export function resolveMonthlyPeriod(value: string | null | undefined, now: Date = new Date()): MonthlyPeriod {
+  const today = nairobiToday(now);
+  const y = today.getUTCFullYear();
+  const m = today.getUTCMonth();
+  const known = PRINCIPAL_MONTHLY_PERIODS.find((p) => p.value === value)?.value ?? "ytd";
+  const count = known === "last12" ? 12 : known === "last6" ? 6 : known === "last3" ? 3 : m + 1;
+  const start = utc(y, m - count + 1, 1);
+  const months = Array.from({ length: count }, (_, i) => iso(utc(y, m - count + 1 + i, 1)).slice(0, 7));
+  const label = PRINCIPAL_MONTHLY_PERIODS.find((p) => p.value === known)!.label;
+  return { value: known, start, end: new Date(today.getTime() + DAY_MS), months, label: `${label} (${months[0]} to ${months[months.length - 1]})` };
+}
+
+export interface MonthlySales {
+  month: string;
+  principal: string;
+  sales: number;
+  grossProfit: number;
+}
+
+export interface MonthlyTargetRow {
+  month: string;
+  principal: string;
+  sales: number;
+  grossProfit: number;
+  /** The month's whole value target; null when the principal has none that month. */
+  target: number | null;
+  workingDays: number;
+  elapsed: number;
+  complete: boolean;
+}
+
+/** One row per principal per month: the month's sales against its own target. Each month's working days (Kenyan calendar) and how many
+ *  have passed by today give the target to date of the running month. A principal with a target and no sales that month still gets a row. */
+export function monthlyVsTarget(sales: MonthlySales[], targets: MonthTarget[], months: string[], now: Date = new Date()): MonthlyTargetRow[] {
+  const today = iso(nairobiToday(now));
+  const wanted = new Set(months);
+  const calendar = new Map<string, { total: number; elapsed: number; complete: boolean }>();
+  for (const month of months) {
+    const [y, m] = month.split("-").map(Number);
+    let total = 0;
+    let elapsed = 0;
+    for (let d = utc(y, m - 1, 1); d < utc(y, m, 1); d = new Date(d.getTime() + DAY_MS)) {
+      if (!isKenyaWorkingDay(iso(d))) continue;
+      total += 1;
+      if (iso(d) <= today) elapsed += 1;
+    }
+    calendar.set(month, { total, elapsed, complete: iso(new Date(utc(y, m, 1).getTime() - DAY_MS)) < today });
+  }
+  const rows = new Map<string, MonthlyTargetRow>();
+  const row = (month: string, principal: string) => {
+    const key = `${month}|${targetKey(principal)}`;
+    let r = rows.get(key);
+    if (!r) {
+      const c = calendar.get(month)!;
+      r = { month, principal: principal.trim(), sales: 0, grossProfit: 0, target: null, workingDays: c.total, elapsed: c.elapsed, complete: c.complete };
+      rows.set(key, r);
+    }
+    return r;
+  };
+  for (const s of sales) {
+    if (!wanted.has(s.month)) continue;
+    const r = row(s.month, s.principal);
+    r.sales += s.sales;
+    r.grossProfit += s.grossProfit;
+  }
+  for (const t of targets) {
+    if (!wanted.has(t.month) || !Number.isFinite(t.target)) continue;
+    const r = row(t.month, t.principal);
+    r.target = (r.target ?? 0) + t.target;
+  }
+  return [...rows.values()].sort((a, b) => a.month.localeCompare(b.month) || a.principal.localeCompare(b.principal));
+}
+
+export const MONTHLY_TARGET_BUILDERS: Record<string, (r: MonthlyTargetRow) => Cell> = (() => {
+  const toDate = (r: MonthlyTargetRow) => (r.target === null ? null : r.complete || r.workingDays === 0 ? r.target : (r.target * r.elapsed) / r.workingDays);
+  return {
+    Month: (r) => r.month,
+    "Month Start": (r) => `${r.month}-01`,
+    "Month Status": (r) => (r.complete ? "Complete" : "In progress"),
+    Principal: (r) => r.principal,
+    "Principal Brand": (r) => brandOf(r.principal),
+    Sales: (r) => round(r.sales),
+    Target: (r) => round(r.target),
+    "Achievement %": (r) => (r.target === null ? null : pct(r.sales, r.target)),
+    "Variance To Target": (r) => (r.target === null ? null : round(r.sales - r.target)),
+    "Target To Date": (r) => round(toDate(r)),
+    "Achievement To Date %": (r) => (r.target === null ? null : pct(r.sales, toDate(r))),
+    "Variance To Date": (r) => (r.target === null ? null : round(r.sales - toDate(r)!)),
+    "Gross Profit": (r) => round(r.grossProfit),
+    "GP %": (r) => pct(r.grossProfit, r.sales),
+    "Working Days": (r) => r.workingDays,
+    "Working Days Elapsed": (r) => r.elapsed,
+  };
+})();

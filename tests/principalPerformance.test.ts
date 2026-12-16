@@ -120,8 +120,8 @@ describe("principal summary", () => {
     expect(["Collection %", "Sales Per Outlet", "Debt Basis"].map((c) => builders[c](nbo))).toEqual([68.1, 200, "Brand debt shared by sales (80%)"]);
   });
 
-  it("makes one pack key work on its five tables and nothing else", () => {
-    expect(feedsForKey(PRINCIPAL_PACK.id)).toEqual(["principal-summary", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"]);
+  it("makes one pack key work on its six tables and nothing else", () => {
+    expect(feedsForKey(PRINCIPAL_PACK.id)).toEqual(["principal-summary", "principal-monthly", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"]);
     expect(PRINCIPAL_PACK.bundle!.every((id) => DATA_FEEDS.some((feed) => feed.id === id && !feed.bundle))).toBe(true);
     expect(feedsForKey("principal-daily")).toEqual(["principal-daily"]);
   });
