@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { COVERAGE_MONTH_COLUMNS, COVERAGE_MONTHLY_FEED, PRINCIPAL_SUMMARY_COLUMNS, dataFeedById } from "@/lib/dataFeedScript";
-import { coverageMonthBuilders, resolveCoveragePeriod, rollupCoverageMonths, universeKey, type RepDayRow, type UniverseIndex } from "@/lib/repUniverse/build";
-import { periodTargets, resolvePrincipalPeriod, summaryBuilders, withTargets, type SummaryRow } from "@/lib/principalPerformance/build";
+import { COVERAGE_MONTH_COLUMNS, COVERAGE_MONTHLY_FEED, PRINCIPAL_MONTHLY_COLUMNS, PRINCIPAL_SUMMARY_COLUMNS, dataFeedById, feedsForKey } from "@/lib/dataFeedScript";
+import { coverageMonthBuilders, resolveCoveragePeriod, rollupCoverageMonths, storedCoverageRow, universeKey, type RepDayRow, type UniverseIndex } from "@/lib/repUniverse/build";
+import { MONTHLY_TARGET_BUILDERS, monthlyVsTarget, periodTargets, resolveMonthlyPeriod, resolvePrincipalPeriod, summaryBuilders, withTargets, type SummaryRow } from "@/lib/principalPerformance/build";
 import { isKenyaWorkingDay } from "@/lib/kenyaBusinessCalendar";
 
 const NOW = new Date("2026-12-16T09:00:00Z"); // Wednesday 16 Dec 2026, Nairobi
@@ -104,5 +104,62 @@ describe("coverage-monthly feed", () => {
       "Universe Outlets Productive": 1, "Universe Productivity %": 100,
     });
     for (const column of COVERAGE_MONTH_COLUMNS) expect(b[column], column).toBeTypeOf("function");
+    expect(cells["Data Source"]).toBe("Visits");
+  });
+
+  it("serves a Pine month older than the visits kept from the monthly coverage table, leaving visit-only columns empty", () => {
+    const row = storedCoverageRow({ month: "2026-07", principal: "Mars-Nairobi", role: "Primary Sales", repKey: "pine:E9", repName: "Zed", teamLeader: "TL One", coverage: 120, productive: 90 });
+    const empty: UniverseIndex = { allocatedRep: new Map(), coreSize: new Map([["pine:E9", 50]]), winBackSize: new Map(), windowLabel: "w" };
+    const b = coverageMonthBuilders(empty);
+    const cells = Object.fromEntries(COVERAGE_MONTH_COLUMNS.map((c) => [c, b[c](row)]));
+    expect(cells).toMatchObject({ Month: "2026-07", "Data Source": "Monthly coverage table", "Team Leader": "TL One", "Coverage (Outlets Visited)": 120, "Productive Outlets": 90, "Productivity %": 75 });
+    for (const c of ["Days Worked", "Calls", "Strike Rate %", "Sales Value", "Universe Size", "Universe Coverage %", "Universe Window"]) expect(cells[c], c).toBeNull();
+  });
+});
+
+describe("principal-monthly feed", () => {
+  it("is in the Principal Performance pack, so an existing pack key reads it", () => {
+    expect(feedsForKey("principal-pack")).toContain("principal-monthly");
+  });
+
+  it("covers whole months up to this one", () => {
+    expect(resolveMonthlyPeriod("ytd", NOW).months).toHaveLength(12);
+    expect(resolveMonthlyPeriod("last3", NOW).months).toEqual(["2026-10", "2026-11", "2026-12"]);
+    expect(resolveMonthlyPeriod("last6", NOW).start.toISOString().slice(0, 10)).toBe("2026-07-01");
+    expect(resolveMonthlyPeriod(null, NOW).value).toBe("ytd");
+  });
+
+  it("puts each month against its own target, with the running month to date", () => {
+    const months = ["2026-11", "2026-12"];
+    const rows = monthlyVsTarget(
+      [
+        { month: "2026-11", principal: "Mars-Nairobi", sales: 1_100_000, grossProfit: 220_000 },
+        { month: "2026-12", principal: "Mars-Nairobi", sales: 600_000, grossProfit: 90_000 },
+        { month: "2026-12", principal: "Weetabix-Nairobi", sales: 40_000, grossProfit: 4_000 },
+        { month: "2026-08", principal: "Mars-Nairobi", sales: 999, grossProfit: 1 },
+      ],
+      [
+        { principal: "MARS-Nairobi", month: "2026-11", target: 1_000_000 },
+        { principal: "Mars-Nairobi", month: "2026-12", target: 2_200_000 },
+        { principal: "Godrej-Nairobi", month: "2026-12", target: 300_000 },
+      ],
+      months,
+      NOW
+    );
+    expect(rows.map((r) => [r.month, r.principal])).toEqual([
+      ["2026-11", "Mars-Nairobi"],
+      ["2026-12", "Godrej-Nairobi"],
+      ["2026-12", "Mars-Nairobi"],
+      ["2026-12", "Weetabix-Nairobi"],
+    ]);
+    const cells = (r: (typeof rows)[number]) => Object.fromEntries(PRINCIPAL_MONTHLY_COLUMNS.map((c) => [c, MONTHLY_TARGET_BUILDERS[c](r)]));
+    expect(cells(rows[0])).toMatchObject({ "Month Status": "Complete", Sales: 1_100_000, Target: 1_000_000, "Achievement %": 110, "Variance To Target": 100_000, "Target To Date": 1_000_000, "GP %": 20, "Working Days Elapsed": workingDays("2026-11-01", "2026-11-30") });
+    const dec = cells(rows[2]);
+    const total = workingDays("2026-12-01", "2026-12-31");
+    const elapsed = workingDays("2026-12-01", "2026-12-16");
+    expect(dec).toMatchObject({ "Month Status": "In progress", Target: 2_200_000, "Achievement %": 27.3, "Working Days": total, "Working Days Elapsed": elapsed });
+    expect(dec["Target To Date"]).toBeCloseTo((2_200_000 * elapsed) / total, 2);
+    expect(cells(rows[1])).toMatchObject({ Sales: 0, Target: 300_000, "Achievement %": 0 });
+    expect(cells(rows[3])).toMatchObject({ Sales: 40_000, Target: null, "Achievement %": null, "Variance To Target": null });
   });
 });

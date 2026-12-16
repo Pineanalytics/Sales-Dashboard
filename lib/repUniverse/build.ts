@@ -522,6 +522,22 @@ export interface CoverageMonthRow {
   linesCalls: number;
   /** The latest day seen, so the team leader is the one the rep had last in the month. */
   lastDate: string;
+  /** Where the row comes from: the call systems' visits, or (Pine months older than the visits kept) the monthly coverage table. */
+  dataSource: CoverageDataSource;
+  /** Monthly coverage table rows only: the month's coverage and productive figures as stored (no outlet list behind them). */
+  stored?: { coverage: number; productive: number };
+}
+
+export type CoverageDataSource = "Visits" | "Monthly coverage table";
+
+/** A Pine month older than the visits kept (Timestamps keeps 3 months), from the monthly coverage table (CoverageActual) the dashboard's
+ *  Coverage & Productivity uses for those months: coverage and productive per rep, principal and role, without calls, days or outlets. */
+export function storedCoverageRow(input: { month: string; principal: string; role: string; repKey: string; repName: string; teamLeader: string; coverage: number; productive: number }): CoverageMonthRow {
+  return {
+    month: input.month, source: "pine", principal: input.principal, teamLeader: input.teamLeader, repKey: input.repKey, repName: input.repName, role: input.role,
+    days: new Set(), calls: null, productive: 0, outlets: new Set(), productiveOutlets: new Set(), dailyOutlets: 0, value: 0, lines: 0, linesCalls: 0,
+    lastDate: `${input.month}-01`, dataSource: "Monthly coverage table", stored: { coverage: input.coverage, productive: input.productive },
+  };
 }
 
 /** Rolls rep-days up to one row per rep, principal, sales role, system and month. Outlets are counted once per month however many days
@@ -536,6 +552,7 @@ export function rollupCoverageMonths(days: RepDayRow[]): CoverageMonthRow[] {
       r = {
         month, source: d.source, principal: d.principal, teamLeader: d.teamLeader, repKey: d.repKey, repName: d.repName, role: d.role,
         days: new Set(), calls: null, productive: 0, outlets: new Set(), productiveOutlets: new Set(), dailyOutlets: 0, value: 0, lines: 0, linesCalls: 0, lastDate: d.date,
+        dataSource: "Visits",
       };
       rows.set(key, r);
     }
@@ -566,6 +583,10 @@ export function coverageMonthBuilders(universe: UniverseIndex): Record<string, (
     return n;
   };
   const size = (r: CoverageMonthRow) => universe.coreSize.get(r.repKey) ?? 0;
+  const coverage = (r: CoverageMonthRow) => r.stored?.coverage ?? r.outlets.size;
+  const productiveOutlets = (r: CoverageMonthRow) => r.stored?.productive ?? r.productiveOutlets.size;
+  // A stored month has only coverage and productive: every figure that needs the visits is left empty rather than shown as 0.
+  const visits = <T,>(r: CoverageMonthRow, value: () => T): T | null => (r.stored ? null : value());
   return {
     Month: (r) => r.month,
     "Month Start": (r) => `${r.month}-01`,
@@ -577,22 +598,23 @@ export function coverageMonthBuilders(universe: UniverseIndex): Record<string, (
     "Rep Code": (r) => r.repKey.slice(r.repKey.indexOf(":") + 1),
     Rep: (r) => r.repName,
     "Sales Role": (r) => salesRole(r.role),
-    "Days Worked": (r) => r.days.size,
-    Calls: (r) => r.calls,
-    "Productive Calls": (r) => r.productive,
-    "Strike Rate %": (r) => (r.calls ? pct(r.productive, r.calls) : null),
-    "Coverage (Outlets Visited)": (r) => r.outlets.size,
-    "Productive Outlets": (r) => r.productiveOutlets.size,
-    "Productivity %": (r) => pct(r.productiveOutlets.size, r.outlets.size),
-    "Avg Outlets Per Day": (r) => (r.days.size > 0 ? round(r.dailyOutlets / r.days.size, 1) : null),
-    "Sales Value": (r) => round(r.value),
-    "Sales Per Productive Outlet": (r) => (r.productiveOutlets.size > 0 ? round(r.value / r.productiveOutlets.size) : null),
-    LPPC: (r) => (r.linesCalls > 0 ? round(r.lines / r.linesCalls) : null),
-    "Universe Size": (r) => size(r),
-    "Universe Outlets Visited": (r) => own(r, r.outlets),
-    "Universe Coverage %": (r) => pct(own(r, r.outlets), size(r)),
-    "Universe Outlets Productive": (r) => own(r, r.productiveOutlets),
-    "Universe Productivity %": (r) => pct(own(r, r.productiveOutlets), own(r, r.outlets)),
-    "Universe Window": () => universe.windowLabel,
+    "Data Source": (r) => r.dataSource,
+    "Days Worked": (r) => visits(r, () => r.days.size),
+    Calls: (r) => visits(r, () => r.calls),
+    "Productive Calls": (r) => visits(r, () => r.productive),
+    "Strike Rate %": (r) => visits(r, () => (r.calls ? pct(r.productive, r.calls) : null)),
+    "Coverage (Outlets Visited)": (r) => coverage(r),
+    "Productive Outlets": (r) => productiveOutlets(r),
+    "Productivity %": (r) => pct(productiveOutlets(r), coverage(r)),
+    "Avg Outlets Per Day": (r) => visits(r, () => (r.days.size > 0 ? round(r.dailyOutlets / r.days.size, 1) : null)),
+    "Sales Value": (r) => visits(r, () => round(r.value)),
+    "Sales Per Productive Outlet": (r) => visits(r, () => (r.productiveOutlets.size > 0 ? round(r.value / r.productiveOutlets.size) : null)),
+    LPPC: (r) => visits(r, () => (r.linesCalls > 0 ? round(r.lines / r.linesCalls) : null)),
+    "Universe Size": (r) => visits(r, () => size(r)),
+    "Universe Outlets Visited": (r) => visits(r, () => own(r, r.outlets)),
+    "Universe Coverage %": (r) => visits(r, () => pct(own(r, r.outlets), size(r))),
+    "Universe Outlets Productive": (r) => visits(r, () => own(r, r.productiveOutlets)),
+    "Universe Productivity %": (r) => visits(r, () => pct(own(r, r.productiveOutlets), own(r, r.outlets))),
+    "Universe Window": (r) => visits(r, () => universe.windowLabel),
   };
 }

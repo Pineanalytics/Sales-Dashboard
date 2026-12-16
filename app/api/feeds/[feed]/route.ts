@@ -11,6 +11,8 @@ import {
   PRODUCT_MASTER_FEED,
   PRODUCT_SUPPLIER_COLUMNS,
   PRINCIPAL_DAILY_COLUMNS,
+  PRINCIPAL_MONTHLY_COLUMNS,
+  PRINCIPAL_MONTHLY_FEED,
   PRINCIPAL_DAILY_FEED,
   PRINCIPAL_DEBT_COLUMNS,
   PRINCIPAL_DEBT_FEED,
@@ -41,8 +43,8 @@ import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/fee
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
 import { callBuilders, coverageMonthBuilders, csvHeader, csvRows, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadCoverageMonths, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
-import { DAILY_BUILDERS, debtBuilders, OUTLET_ITEM_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
-import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalSkus, loadPrincipalSummary, openPrincipalOutletItems } from "@/lib/principalPerformance/load";
+import { DAILY_BUILDERS, debtBuilders, MONTHLY_TARGET_BUILDERS, OUTLET_ITEM_BUILDERS, skuBuilders } from "@/lib/principalPerformance/build";
+import { loadPrincipalDaily, loadPrincipalDebt, loadPrincipalMonthly, loadPrincipalSkus, loadPrincipalSummary, openPrincipalOutletItems } from "@/lib/principalPerformance/load";
 import { summaryBuilders, withTotal } from "@/lib/principalPerformance/build";
 
 /** A CSV sent as it is produced, for a feed too big to build whole. The row count is not known up front, so there is no X-Feed-Rows. */
@@ -246,6 +248,12 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const rows = keep(data.rows, (r) => [r.principal]);
       const csv = toCsv(rows, columns, coverageMonthBuilders(data.universe.index));
       return csvResponse(csv, `${data.period.label}; universe: ${data.universe.period.label}`, new Date().toISOString(), rows.length, allowed);
+    }
+    if (feed.id === PRINCIPAL_MONTHLY_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_MONTHLY_COLUMNS, feed.defaultColumns);
+      const data = await loadPrincipalMonthly(period);
+      const rows = keep(data.rows, (r) => [r.principal]);
+      return csvResponse(toCsv(rows, columns, MONTHLY_TARGET_BUILDERS), data.period.label, new Date().toISOString(), rows.length, allowed);
     }
     if (feed.id === PRINCIPAL_DAILY_FEED.id) {
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_DAILY_COLUMNS, feed.defaultColumns);

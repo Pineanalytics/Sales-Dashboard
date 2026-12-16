@@ -23,6 +23,7 @@ import {
   resolveCoveragePeriod,
   resolveUniversePeriod,
   rollupCoverageMonths,
+  storedCoverageRow,
   type CoverageMonthRow,
   salesRole,
   type FeedPeriod,
@@ -296,7 +297,52 @@ export async function loadCoverageMonths(periodValue: string | null, now: Date =
   const hit = coverageCache.get(period.value);
   if (hit && hit.day === day && Date.now() - hit.at < ACTIVITY_CACHE_MS) return hit.data;
   const universe = await loadUniverse(null, now);
-  const data = await oneAtATime(async () => ({ period, rows: rollupCoverageMonths(await repDayRows(period)), universe }));
+  const data = await oneAtATime(async () => {
+    const [visits, stored] = await Promise.all([repDayRows(period), storedPineMonths(period)]);
+    const rows = [...stored, ...rollupCoverageMonths(visits)].sort(
+      (a, b) => a.month.localeCompare(b.month) || a.principal.localeCompare(b.principal) || a.teamLeader.localeCompare(b.teamLeader) || a.repName.localeCompare(b.repName)
+    );
+    return { period, rows, universe };
+  });
   coverageCache.set(period.value, { at: Date.now(), day, data });
   return data;
+}
+
+/** Pine months of the period with no visits in Timestamps (it keeps 3 months), from the monthly coverage table (CoverageActual), with
+ *  each rep's roster Team Leader and employee code found by their Pine name. */
+async function storedPineMonths(period: FeedPeriod): Promise<CoverageMonthRow[]> {
+  const heldRows = await prisma.$queryRaw<{ month: string }[]>(Prisma.sql`
+    SELECT DISTINCT to_char(date, 'YYYY-MM') AS month FROM "RepCall" WHERE date >= ${period.start} AND date < ${period.end}
+  `);
+  const held = new Set(heldRows.map((r) => r.month));
+  const months: { year: string; monthIndex: number; key: string }[] = [];
+  for (let d = new Date(Date.UTC(period.start.getUTCFullYear(), period.start.getUTCMonth(), 1)); d < period.end; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+    const key = d.toISOString().slice(0, 7);
+    if (!held.has(key)) months.push({ year: String(d.getUTCFullYear()), monthIndex: d.getUTCMonth(), key });
+  }
+  if (months.length === 0) return [];
+  const [rows, roster] = await Promise.all([
+    prisma.coverageActual.findMany({
+      where: { OR: months.map((m) => ({ year: m.year, monthIndex: m.monthIndex })) },
+      select: { year: true, monthIndex: true, salesRole: true, employeeName: true, principal: true, coverage: true, productiveCalls: true },
+    }),
+    prisma.$queryRaw<{ employeeCode: string; pineName: string; teamLeader: string | null }[]>(Prisma.sql`
+      SELECT em."employeeCode" AS "employeeCode", em."pineName" AS "pineName", COALESCE(tl.name, NULLIF(BTRIM(em."teamLeader"), '')) AS "teamLeader"
+      FROM "EmployeeMaster" em LEFT JOIN "TeamLeader" tl ON tl.id = em."teamLeaderId"
+    `),
+  ]);
+  const byName = new Map(roster.map((r) => [nameKey(r.pineName), r]));
+  return rows.map((r) => {
+    const who = byName.get(nameKey(r.employeeName));
+    return storedCoverageRow({
+      month: `${r.year}-${String(r.monthIndex + 1).padStart(2, "0")}`,
+      principal: r.principal,
+      role: salesRole(r.salesRole),
+      repKey: who ? `pine:${who.employeeCode}` : `pine:${r.employeeName}`,
+      repName: r.employeeName,
+      teamLeader: who?.teamLeader ?? NO_TEAM_LEADER,
+      coverage: r.coverage,
+      productive: r.productiveCalls,
+    });
+  });
 }
