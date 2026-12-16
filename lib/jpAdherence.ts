@@ -203,7 +203,7 @@ async function principalEligibleEmployeeCodes(principalKey: string): Promise<str
  *  or "ALL" when unrestricted. Role filtering is NOT included here — both
  *  JourneyPlanRow and RepCall already carry their own salesRole column directly (no
  *  EmployeeMaster join needed for that one). */
-async function resolveEmployeeCodeFilter(
+export async function resolveEmployeeCodeFilter(
   scope: TeamLeaderScope | null,
   principalKey: string | null,
   employeeCode: string | null,
@@ -223,7 +223,7 @@ async function resolveEmployeeCodeFilter(
   return codes ?? "ALL";
 }
 
-function employeeCodeClause(column: Prisma.Sql, codes: string[] | "ALL"): Prisma.Sql {
+export function employeeCodeClause(column: Prisma.Sql, codes: string[] | "ALL"): Prisma.Sql {
   if (codes === "ALL") return EMPTY_SQL;
   if (codes.length === 0) return Prisma.sql`AND false`;
   return Prisma.sql`AND ${column} IN (${Prisma.join(codes)})`;

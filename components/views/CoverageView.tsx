@@ -45,7 +45,7 @@ const PANEL_TABS: { key: CoveragePanel; label: string; description: string; page
   { key: "reps", label: "Rep performance", description: "Rep-level coverage and productivity", pageKey: "coverage", icon: PeopleTeam20Regular },
   { key: "active-outlets", label: "Active Outlets", description: "Distinct buying outlets by principal", pageKey: "active-outlets", icon: BuildingShop20Regular },
   { key: "universe-analysis", label: "Universe analysis", description: "Strike rate, reach, scorecards and opportunities on the active universe", pageKey: "active-outlets", icon: DataTrending20Regular },
-  { key: "jp-adherence", label: "JP Adherence", description: "Journey-plan and PJP ownership adherence", pageKey: "jp-adherence", icon: CalendarCheckmark20Regular },
+  { key: "jp-adherence", label: "JP Adherence", description: "Route plan adherence, missed outlets and visit productivity", pageKey: "jp-adherence", icon: CalendarCheckmark20Regular },
   { key: "time-in-trade", label: "Time in Trade", description: "Timestamps, rep performance and start/close time by system", pageKey: "timestamps", icon: Timer20Regular },
   { key: "call-analysis", label: "Call analysis", description: "Times, coverage, productivity, LPPC and drop size by day, month, rep and principal", pageKey: "coverage", alsoNeeds: "timestamps", icon: ClipboardDataBar20Regular },
 ];

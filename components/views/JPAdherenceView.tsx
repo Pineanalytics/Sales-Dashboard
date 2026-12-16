@@ -15,6 +15,7 @@ import { RoleToggle, type RoleFilter } from "@/components/ui/RoleToggle";
 import { formatCompact, formatNumber, formatPercent, productivityTier, tierTextClass, type Tier } from "@/lib/format";
 import { CHART_GRID_COLOR, CHART_AXIS_COLOR, tooltipContentStyle, tooltipLabelStyle, CHART_COLORS } from "@/components/charts/theme";
 import { CalendarCheckmark20Regular, Dismiss12Regular } from "@fluentui/react-icons";
+import { RoutePlanSection, type RoutePlanData } from "@/components/jpAdherence/RoutePlanSection";
 
 interface JpKpis {
   outletsPlanned: number;
@@ -105,6 +106,7 @@ interface JpAdherenceResponse {
   availableTeamLeaders: string[];
   monthlyCoverage: JpMonthlyCoverageRow[];
   patternAdherence: JpPatternAdherence;
+  routePlan: RoutePlanData;
 }
 
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -266,7 +268,7 @@ export function JPAdherenceView() {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, acc]) => ({
       name: formatDateLabel(date),
-      "PJP Adherence %": acc.planned > 0 ? Math.round((acc.visited / acc.planned) * 1000) / 10 : 0,
+      "Owner Match %": acc.planned > 0 ? Math.round((acc.visited / acc.planned) * 1000) / 10 : 0,
     }));
 
   // Monthly Coverage is a broader multi-month view (RepCall's own retention),
@@ -284,7 +286,7 @@ export function JPAdherenceView() {
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionCard title="PJP Ownership Adherence" action={<span className="text-xs text-muted">{formatMonthLabel(selectedMonth)}</span>}>
+      <SectionCard title="JP Adherence" action={<span className="text-xs text-muted">{formatMonthLabel(selectedMonth)}</span>}>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
           <div className="shrink-0">
             <DateCalendarPicker availableDates={data.availableDates} selectedDate={selectedDate} onSelectDate={setSelectedDate} allLabel="All Dates" />
@@ -405,9 +407,17 @@ export function JPAdherenceView() {
         </div>
       </SectionCard>
 
+      <RoutePlanSection
+        data={data.routePlan}
+        month={selectedMonth}
+        monthLabel={formatMonthLabel(selectedMonth)}
+        date={selectedDate}
+        dayNames={selectedDayNames}
+      />
+
       <SectionCard
-        title="JP Adherence"
-        action={<span className="text-xs text-muted">Planned = every outlet visited · Adherence = productive (Sale) visits ÷ all visits · target {PRODUCTIVITY_TARGET_PCT}%</span>}
+        title="Visit Productivity"
+        action={<span className="text-xs text-muted">Productive (Sale) visits ÷ all visits · target {PRODUCTIVITY_TARGET_PCT}%</span>}
       >
         {data.patternAdherence.repRows.length === 0 ? (
           <EmptyState
@@ -418,13 +428,13 @@ export function JPAdherenceView() {
         ) : (
           <>
             <p className="mb-3 text-xs text-muted">
-              Every outlet a rep visited counts as &quot;planned.&quot; Adherence % is how many of those visits were productive
-              (a Sale outcome) — the target is {PRODUCTIVITY_TARGET_PCT}% productivity out of all visits.
+              Of every outlet a rep visited, how many ended in a sale — the target is {PRODUCTIVITY_TARGET_PCT}% productivity out of all
+              visits. Route coverage is measured in Route Plan Adherence above.
             </p>
             <KpiGrid>
-              <KpiCard accent="coverage" label="Planned (All Visits)" value={<AnimatedValue value={data.patternAdherence.kpis.plannedOutlets} format={formatNumber} />} />
+              <KpiCard accent="coverage" label="Outlets Visited" value={<AnimatedValue value={data.patternAdherence.kpis.plannedOutlets} format={formatNumber} />} />
               <KpiCard accent="coverage" label="Productive Visits" value={<AnimatedValue value={data.patternAdherence.kpis.visitedOutlets} format={formatNumber} />} />
-              <KpiCard accent="growth" label="JP Adherence" value={<span className={tierTextClass[productivityTier(data.patternAdherence.kpis.planAdherencePct)]}>{formatPercent(data.patternAdherence.kpis.planAdherencePct)}</span>} sublabel={`Target ${PRODUCTIVITY_TARGET_PCT}%`} />
+              <KpiCard accent="growth" label="Productivity" value={<span className={tierTextClass[productivityTier(data.patternAdherence.kpis.planAdherencePct)]}>{formatPercent(data.patternAdherence.kpis.planAdherencePct)}</span>} sublabel={`Target ${PRODUCTIVITY_TARGET_PCT}%`} />
               <KpiCard accent="revenue" label="Reps Below Target" value={<AnimatedValue value={data.patternAdherence.kpis.repsBelowTarget} format={formatNumber} />} sublabel={`Under ${PRODUCTIVITY_TARGET_PCT}% productivity`} />
               <KpiCard accent="quarter" label="Reps Met Target" value={<AnimatedValue value={data.patternAdherence.kpis.repsAboveTarget} format={formatNumber} />} sublabel={`At or above ${PRODUCTIVITY_TARGET_PCT}%`} />
             </KpiGrid>
@@ -435,9 +445,9 @@ export function JPAdherenceView() {
                   <Th>Team Leader</Th>
                   <Th>Principal</Th>
                   <Th>Sales Role</Th>
-                  <Th align="right">Planned (Visited)</Th>
+                  <Th align="right">Outlets Visited</Th>
                   <Th align="right">Productive</Th>
-                  <Th align="center">Adherence %</Th>
+                  <Th align="center">Productivity %</Th>
                   <Th align="right">Non-productive</Th>
                   <Th align="center">Status</Th>
                 </Thead>
@@ -479,41 +489,94 @@ export function JPAdherenceView() {
         )}
       </SectionCard>
 
+      <SectionCard title="Monthly Coverage" action={<span className="text-xs text-muted">Coverage/productivity: Pine (RepCall) · all retained months</span>}>
+        <TableWrap>
+          <Thead>
+            <Th>Month</Th>
+            <Th>Principal</Th>
+            <Th>Sales Role</Th>
+            <Th>Employee</Th>
+            <Th align="center">Activity Status</Th>
+            <Th align="right">Coverage</Th>
+            <Th align="right">Productive</Th>
+            <Th align="center">Productivity %</Th>
+            <Th align="right">Revenue</Th>
+            <Th align="right">Qty</Th>
+          </Thead>
+          <tbody>
+            {monthlyCoverage.map((r) => (
+              <tr key={`${r.year}-${r.monthIndex}|${r.employeeCode}`}>
+                <Td>{`${r.monthIndex + 1}/${r.year}`}</Td>
+                <Td>{r.principal}</Td>
+                <Td>{r.salesRole}</Td>
+                <Td>{r.employeeName}</Td>
+                <Td align="center">
+                  <Badge tier={ACTIVITY_STATUS_TIER[r.activityStatus] ?? "neutral"}>{r.activityStatus}</Badge>
+                </Td>
+                <Td align="right">{formatNumber(r.coverage)}</Td>
+                <Td align="right">{formatNumber(r.productive)}</Td>
+                <Td align="center">
+                  <Badge tier={productivityTier(r.productivityPct)}>{r.productivityPct.toFixed(1)}%</Badge>
+                </Td>
+                <Td align="right">{formatCompact(r.revenue)}</Td>
+                <Td align="right">{formatNumber(r.qty)}</Td>
+              </tr>
+            ))}
+            <TotalRow>
+              <Td>Total</Td>
+              <Td>—</Td>
+              <Td>—</Td>
+              <Td>—</Td>
+              <Td align="center">—</Td>
+              <Td align="right">{formatNumber(monthlyCoverage.reduce((s, r) => s + r.coverage, 0))}</Td>
+              <Td align="right">{formatNumber(monthlyCoverage.reduce((s, r) => s + r.productive, 0))}</Td>
+              <Td align="center">—</Td>
+              <Td align="right">{formatCompact(monthlyCoverage.reduce((s, r) => s + r.revenue, 0))}</Td>
+              <Td align="right">{formatNumber(monthlyCoverage.reduce((s, r) => s + r.qty, 0))}</Td>
+            </TotalRow>
+          </tbody>
+        </TableWrap>
+      </SectionCard>
+
       {!hasData ? (
         <EmptyState
           icon={<CalendarCheckmark20Regular className="h-10 w-10" />}
           title="No Timestamp visits for this period"
-          description="PJP ownership adherence is calculated from the active Pine outlet owner and live Timestamp calls. Choose a month with Timestamp activity or check the live sync."
+          description="The Pine outlet owner check needs live Timestamp calls. Choose a month with Timestamp activity or check the live sync."
         />
       ) : (
         <>
           <SectionCard
-            title="PJP Ownership Adherence"
-            action={<span className="text-xs text-muted">Territory alignment: are today&apos;s visits to outlets you own? Not tied to a specific planned day.</span>}
+            title="Data Quality: Pine Outlet Owner Check"
+            action={<span className="text-xs text-muted">Not an adherence score — shows how often visits go to outlets Pine lists under the same rep</span>}
           >
+            <p className="mb-3 text-xs text-muted">
+              Pine keeps one owner rep per outlet. A low figure here usually means Pine&apos;s owner field is out of date, not that reps are off
+              their route — use it to find outlets whose owner needs correcting in Pine.
+            </p>
             <KpiGrid>
               <KpiCard accent="coverage" label="Timestamp Visits" value={<AnimatedValue value={data.kpis.outletsPlanned} format={formatNumber} />} />
-              <KpiCard accent="coverage" label="PJP-aligned Visits" value={<AnimatedValue value={data.kpis.outletsVisited} format={formatNumber} />} />
-              <KpiCard accent="growth" label="PJP Ownership Adherence" value={<span className={tierTextClass[productivityTier(data.kpis.jpAdherencePct)]}>{formatPercent(data.kpis.jpAdherencePct)}</span>} />
-              <KpiCard accent="revenue" label="Outside PJP" value={<AnimatedValue value={data.kpis.plannedNotVisited} format={formatNumber} />} />
+              <KpiCard accent="coverage" label="Visits to Own Outlets" value={<AnimatedValue value={data.kpis.outletsVisited} format={formatNumber} />} />
+              <KpiCard accent="growth" label="Owner Match" value={<span className={tierTextClass[productivityTier(data.kpis.jpAdherencePct)]}>{formatPercent(data.kpis.jpAdherencePct)}</span>} />
+              <KpiCard accent="revenue" label="Owned by Another Rep" value={<AnimatedValue value={data.kpis.plannedNotVisited} format={formatNumber} />} />
               <KpiCard accent="coverage" label="Productive Days" value={<AnimatedValue value={productiveDaysCount} format={formatNumber} />} sublabel="Days with ≥1 productive visit" />
             </KpiGrid>
           </SectionCard>
 
-          <SectionCard title="PJP Ownership Trend" action={<span className="text-xs text-muted">Ownership adherence by day</span>}>
+          <SectionCard title="Pine Owner Match Trend" action={<span className="text-xs text-muted">Owner match by day</span>}>
             <ResponsiveContainer width="100%" height={180}>
               <LineChart data={trendData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_COLOR} vertical={false} />
                 <XAxis dataKey="name" stroke={CHART_AXIS_COLOR} fontSize={10} axisLine={false} tickLine={false} />
                 <YAxis stroke={CHART_AXIS_COLOR} fontSize={10} unit="%" axisLine={false} tickLine={false} width={32} />
                 <Tooltip contentStyle={tooltipContentStyle} labelStyle={tooltipLabelStyle} />
-                <Line type="monotone" dataKey="PJP Adherence %" stroke={CHART_COLORS[0]} strokeWidth={2} dot={false} />
+                <Line type="monotone" dataKey="Owner Match %" stroke={CHART_COLORS[0]} strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </SectionCard>
 
           <SectionCard
-            title="PJP Ownership Adherence Report"
+            title="Pine Owner Match by Rep"
             action={
               <span className="text-xs text-muted">
                 {selectedDate ? formatDateLabel(selectedDate) : formatMonthLabel(selectedMonth)}
@@ -530,10 +593,10 @@ export function JPAdherenceView() {
                 <Th>Principal</Th>
                 <Th>Sales Role</Th>
                 <Th align="right">Timestamp Visits</Th>
-                <Th align="right">PJP-aligned</Th>
-                <Th align="center">Adherence %</Th>
+                <Th align="right">Own Outlets</Th>
+                <Th align="center">Owner Match %</Th>
                 <Th align="right">Productive</Th>
-                <Th align="right">Outside PJP</Th>
+                <Th align="right">Another Rep&apos;s</Th>
                 <Th align="center">Status</Th>
               </Thead>
               <tbody>
@@ -573,54 +636,6 @@ export function JPAdherenceView() {
             </TableWrap>
           </SectionCard>
 
-          <SectionCard title="Monthly Coverage" action={<span className="text-xs text-muted">Coverage/productivity: Pine (RepCall) · all retained months</span>}>
-            <TableWrap>
-              <Thead>
-                <Th>Month</Th>
-                <Th>Principal</Th>
-                <Th>Sales Role</Th>
-                <Th>Employee</Th>
-                <Th align="center">Activity Status</Th>
-                <Th align="right">Coverage</Th>
-                <Th align="right">Productive</Th>
-                <Th align="center">Productivity %</Th>
-                <Th align="right">Revenue</Th>
-                <Th align="right">Qty</Th>
-              </Thead>
-              <tbody>
-                {monthlyCoverage.map((r) => (
-                  <tr key={`${r.year}-${r.monthIndex}|${r.employeeCode}`}>
-                    <Td>{`${r.monthIndex + 1}/${r.year}`}</Td>
-                    <Td>{r.principal}</Td>
-                    <Td>{r.salesRole}</Td>
-                    <Td>{r.employeeName}</Td>
-                    <Td align="center">
-                      <Badge tier={ACTIVITY_STATUS_TIER[r.activityStatus] ?? "neutral"}>{r.activityStatus}</Badge>
-                    </Td>
-                    <Td align="right">{formatNumber(r.coverage)}</Td>
-                    <Td align="right">{formatNumber(r.productive)}</Td>
-                    <Td align="center">
-                      <Badge tier={productivityTier(r.productivityPct)}>{r.productivityPct.toFixed(1)}%</Badge>
-                    </Td>
-                    <Td align="right">{formatCompact(r.revenue)}</Td>
-                    <Td align="right">{formatNumber(r.qty)}</Td>
-                  </tr>
-                ))}
-                <TotalRow>
-                  <Td>Total</Td>
-                  <Td>—</Td>
-                  <Td>—</Td>
-                  <Td>—</Td>
-                  <Td align="center">—</Td>
-                  <Td align="right">{formatNumber(monthlyCoverage.reduce((s, r) => s + r.coverage, 0))}</Td>
-                  <Td align="right">{formatNumber(monthlyCoverage.reduce((s, r) => s + r.productive, 0))}</Td>
-                  <Td align="center">—</Td>
-                  <Td align="right">{formatCompact(monthlyCoverage.reduce((s, r) => s + r.revenue, 0))}</Td>
-                  <Td align="right">{formatNumber(monthlyCoverage.reduce((s, r) => s + r.qty, 0))}</Td>
-                </TotalRow>
-              </tbody>
-            </TableWrap>
-          </SectionCard>
         </>
       )}
     </div>
