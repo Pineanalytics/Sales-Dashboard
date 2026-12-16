@@ -15,10 +15,13 @@ import {
   buildSummary,
   monthWindows,
   nairobiToday,
+  periodTargets,
   previousEnd,
   rankSkus,
   resolvePrincipalPeriod,
+  withTargets,
   type DailyRow,
+  type MonthTarget,
   type DebtRow,
   type OutletItemRow,
   type OutletRow,
@@ -293,14 +296,25 @@ export async function loadPrincipalDebt() {
 }
 
 /** One row per principal for the period, from the four feeds' own (cached) figures: nothing is read twice. */
+/** The sales value targets (Admin > Targets) of every month the period touches, per principal as the targets name it ("Mars-Nairobi"). */
+async function loadMonthTargets(period: { start: Date; end: Date }): Promise<MonthTarget[]> {
+  const last = new Date(period.end.getTime() - 86_400_000);
+  const years = Array.from(new Set([period.start.getUTCFullYear(), last.getUTCFullYear()].map(String)));
+  const rows = await prisma.target.findMany({ where: { year: { in: years }, valueTarget: { not: null } }, select: { year: true, monthIndex: true, principal: true, valueTarget: true } });
+  return rows
+    .filter((r) => r.valueTarget !== null && r.monthIndex >= 0 && r.monthIndex <= 11)
+    .map((r) => ({ principal: r.principal, month: `${r.year}-${String(r.monthIndex + 1).padStart(2, "0")}`, target: r.valueTarget! }));
+}
+
 export async function loadPrincipalSummary(periodValue: string | null): Promise<FeedResult<SummaryRow> & { debtAsOf: string | null }> {
   const daily = await loadPrincipalDaily(periodValue);
   const outlets = await loadPrincipalOutlets(periodValue);
   const skus = await loadPrincipalSkus(periodValue);
   const debt = await loadPrincipalDebt();
+  const targets = periodTargets(daily.period, await loadMonthTargets(daily.period));
   return {
     period: daily.period,
-    rows: buildSummary(daily.rows, outlets.rows, skus.rows, debt?.rows ?? []),
+    rows: withTargets(buildSummary(daily.rows, outlets.rows, skus.rows, debt?.rows ?? []), targets),
     note: [daily.note, skus.note].filter(Boolean)[0] ?? "",
     debtAsOf: debt?.asOf ?? null,
   };

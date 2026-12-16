@@ -9,6 +9,7 @@ import {
   CURRENT_DAYS,
   UNALLOCATED_PRINCIPAL,
   buildCollectionReport,
+  reportLabel,
   emptyFigures,
   finishFigures,
   type CollectionReportRow,
@@ -466,4 +467,65 @@ export async function loadUncollectedReport(filters: SalesCollectionFilters): Pr
     availablePrincipals: principals.map((p) => p.principal),
     coverage: cover,
   };
+}
+
+export interface CollectionAdjustmentRow {
+  docNum: string;
+  docDate: string;
+  cardCode: string;
+  cardName: string;
+  salesEmployee: string;
+  principal: string;
+  /** The principal as the Sales Collection Report names it ("Mars"). */
+  reportPrincipal: string;
+  sharePct: number;
+  type: string;
+  reference: string;
+  memo: string;
+  receivedOn: string | null;
+  reconciledOn: string | null;
+  amount: number;
+}
+
+/** What makes up the Credit Notes & Journals column: every credit note, journal entry and other adjustment SAP matched to the period's
+ *  invoices by the as-at day, plus any amount SAP marks paid that no reconciliation explains, each shared to the invoice's principals.
+ *  Adds up to the column for the same filters. Largest first. */
+export async function loadCollectionAdjustments(filters: SalesCollectionFilters): Promise<CollectionAdjustmentRow[]> {
+  const pf = principalFilter(filters, "s.principal");
+  const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
+    WITH ${invoiceFiguresCte(filters)},
+    adj AS (
+      SELECT p."docEntry",
+        CASE p.kind WHEN 'CREDIT_NOTE' THEN 'Credit note' WHEN 'JOURNAL' THEN 'Journal entry' ELSE 'Other adjustment' END AS type,
+        p.reference, p.memo, p."receivedOn", p."reconciledOn", p.amount
+      FROM pay p
+      WHERE p.counted AND p.kind IN ('CREDIT_NOTE', 'JOURNAL', 'OTHER')
+      UNION ALL
+      SELECT f."docEntry", 'Paid in SAP, no reconciliation' AS type, '' AS reference, '' AS memo, NULL AS "receivedOn", NULL AS "reconciledOn",
+        f.other - COALESCE(b.other, 0) AS amount
+      FROM figures f LEFT JOIN pay_by_invoice b ON b."docEntry" = f."docEntry"
+      WHERE abs(f.other - COALESCE(b.other, 0)) > 0.005
+    )
+    SELECT s."docNum", s."docDate", s."cardCode", s."cardName", s."salesEmployee", s.principal, s.share,
+      a.type, a.reference, a.memo, a."receivedOn", a."reconciledOn", a.amount * s.share AS amount
+    FROM adj a JOIN split s ON s."docEntry" = a."docEntry"
+    WHERE abs(a.amount * s.share) > 0.005 ${pf}
+    ORDER BY abs(a.amount * s.share) DESC, s."docNum"
+  `;
+  return rows.map((r) => ({
+    docNum: String(r.docNum),
+    docDate: day(r.docDate)!,
+    cardCode: String(r.cardCode),
+    cardName: String(r.cardName ?? ""),
+    salesEmployee: String(r.salesEmployee ?? ""),
+    principal: String(r.principal),
+    reportPrincipal: reportLabel(String(r.principal), []),
+    sharePct: Math.round(num(r.share) * 1000) / 10,
+    type: String(r.type),
+    reference: String(r.reference ?? ""),
+    memo: String(r.memo ?? ""),
+    receivedOn: day(r.receivedOn),
+    reconciledOn: day(r.reconciledOn),
+    amount: r2(r.amount),
+  }));
 }

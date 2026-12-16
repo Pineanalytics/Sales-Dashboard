@@ -510,6 +510,75 @@ export const REP_DAYS_FEED: DataFeedDefinition = {
   incremental: { dateColumn: "Date", repullDays: 7 },
 };
 
+export const COVERAGE_PERIODS = [
+  { value: "month", label: "This month" },
+  { value: "lastmonth", label: "Last month" },
+  { value: "last3", label: "Last 3 months (this month and the 2 before)" },
+  { value: "ytd", label: "Year to date" },
+];
+
+export const COVERAGE_MONTH_COLUMNS = [
+  "Month",
+  "Month Start",
+  "System",
+  "Principal",
+  "Principal Brand",
+  "Team Leader",
+  "Rep Key",
+  "Rep Code",
+  "Rep",
+  "Sales Role",
+  "Days Worked",
+  "Calls",
+  "Productive Calls",
+  "Strike Rate %",
+  "Coverage (Outlets Visited)",
+  "Productive Outlets",
+  "Productivity %",
+  "Avg Outlets Per Day",
+  "Sales Value",
+  "Sales Per Productive Outlet",
+  "LPPC",
+  "Universe Size",
+  "Universe Outlets Visited",
+  "Universe Coverage %",
+  "Universe Outlets Productive",
+  "Universe Productivity %",
+  "Universe Window",
+];
+
+/** One row per rep, principal and month: monthly coverage (distinct outlets) and productivity, with the team leader, for every system. */
+export const COVERAGE_MONTHLY_FEED: DataFeedDefinition = {
+  id: "coverage-monthly",
+  label: "Coverage & Productivity (monthly)",
+  description:
+    "One row per rep, principal and month, for every call system (Pine, EABL DMS, Upfield DataEdge, Unilever Leverage), with the rep's Team Leader and Sales Role so it pivots by principal, team leader or employee: days worked, calls, productive calls and strike rate; Coverage = distinct outlets visited in the month (an outlet visited on several days counts once); Productive Outlets = distinct outlets that bought; Productivity % = productive outlets / coverage; average outlets per day, sales value, sales per productive outlet and lines per productive call (Pine); and against the rep's own outlet universe (last 3 full months, as Rep Outlet Universe allocates it): universe size, universe outlets visited and productive, with coverage and productivity %. The same rules as the dashboard's Coverage & Productivity. Distinct outlets do not add across rows (an outlet two reps visited counts for each): sum Coverage for a team leader or principal total only as a sum of rep coverage.",
+  defaultColumns: COVERAGE_MONTH_COLUMNS,
+  defaultRenames: {},
+  numberColumns: [
+    "Days Worked",
+    "Calls",
+    "Productive Calls",
+    "Strike Rate %",
+    "Coverage (Outlets Visited)",
+    "Productive Outlets",
+    "Productivity %",
+    "Avg Outlets Per Day",
+    "Sales Value",
+    "Sales Per Productive Outlet",
+    "LPPC",
+    "Universe Size",
+    "Universe Outlets Visited",
+    "Universe Coverage %",
+    "Universe Outlets Productive",
+    "Universe Productivity %",
+  ],
+  dateColumns: ["Month Start"],
+  defaultPeriod: "last3",
+  periods: COVERAGE_PERIODS,
+  servedColumns: COVERAGE_MONTH_COLUMNS,
+};
+
 // ---- Principal performance (lib/principalPerformance): sales, collections, outlets, SKUs and stock by principal, and the Financials
 // Global Ageing by principal. Principal and Principal Brand join them in a workbook.
 
@@ -611,8 +680,12 @@ export const PRINCIPAL_DEBT_FEED: DataFeedDefinition = {
   noPeriodNote: "No period: always the debt as at the last receivables sync (every 30 minutes).",
 };
 
+export const PRINCIPAL_TARGET_COLUMNS = [
+  "Target", "Achievement %", "Variance To Target", "Full Target", "Full Target Achievement %", "Balance To Full Target", "Working Days Left", "Required Sales Per Working Day",
+];
+
 export const PRINCIPAL_SUMMARY_COLUMNS = [
-  "Principal", "Principal Brand", "Period Start", "Period End", "Sales", "Gross Profit", "GP %",
+  "Principal", "Principal Brand", "Period Start", "Period End", "Sales", ...PRINCIPAL_TARGET_COLUMNS, "Gross Profit", "GP %",
   "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices",
   "Total Debts", "Balance Due", "Debt Over 3 Months", "Debt Over 3 Months %", "Debt Basis", "Debt As Of",
   "Invoices", "Outlets Sold To", "Sales Per Outlet", "SKUs Sold", "Good SKUs", "Average SKUs", "Bad SKUs", "SKUs With Stock Not Selling", "Top SKU", "Top SKU Sales",
@@ -623,11 +696,11 @@ export const PRINCIPAL_SUMMARY_FEED: DataFeedDefinition = {
   id: "principal-summary",
   label: "Principal Performance Summary",
   description:
-    "One row per principal for the period, all five parts side by side: sales, gross profit and GP %; invoiced, collected on those invoices, collection % and still owed; debt from the Financials Global Ageing (the brand's debt, shared across its principals by sales, as of the last receivables sync), with the part over 3 months old; invoices and outlets sold to (each outlet counted once over the period); SKUs sold and how many are Good, Average and Bad, those with stock not selling, and the top SKU; purchased vs sold pieces, sell-through and stock on hand value. Built from the same figures as the four detail feeds.",
+    "One row per principal for the period, all five parts side by side: sales against target (Admin > Targets value targets, each month counted for its Kenyan working days inside the period: Target is the target to date and Achievement % / Variance compare sales with it; Full Target is the whole target of every month the period touches, with its achievement, the balance still to sell, the working days left and the sales needed per working day; a principal with a target and no sales still gets a row), gross profit and GP %; invoiced, collected on those invoices, collection % and still owed; debt from the Financials Global Ageing (the brand's debt, shared across its principals by sales, as of the last receivables sync), with the part over 3 months old; invoices and outlets sold to (each outlet counted once over the period); SKUs sold and how many are Good, Average and Bad, those with stock not selling, and the top SKU; purchased vs sold pieces, sell-through and stock on hand value. Built from the same figures as the four detail feeds.",
   defaultColumns: PRINCIPAL_SUMMARY_COLUMNS,
   defaultRenames: {},
   numberColumns: [
-    "Sales", "Gross Profit", "GP %", "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices",
+    "Sales", ...PRINCIPAL_TARGET_COLUMNS, "Gross Profit", "GP %", "Invoiced (Incl VAT)", "Credit Notes (Incl VAT)", "Collected On These Invoices", "Collection %", "Still Owed On These Invoices",
     "Total Debts", "Balance Due", "Debt Over 3 Months", "Debt Over 3 Months %", "Invoices", "Outlets Sold To", "Sales Per Outlet", "SKUs Sold", "Good SKUs",
     "Average SKUs", "Bad SKUs", "SKUs With Stock Not Selling", "Top SKU Sales", "Purchased Qty (Pieces)", "Purchased Value", "Sold Qty (Pieces)", "Sell-through %", "On Hand Value",
   ],
@@ -665,6 +738,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,
+  COVERAGE_MONTHLY_FEED,
   PRINCIPAL_PACK,
   PRINCIPAL_SUMMARY_FEED,
   PRINCIPAL_DAILY_FEED,

@@ -20,6 +20,7 @@ artifact changes.
 
 - The deploy script rejects non-`master`, dirty, unpushed, or behind working trees.
 - A VPS lock prevents two releases from changing production concurrently.
+- Every SSH/SCP call fails instead of hanging when the VPS cannot be reached (20-second connect timeout, 3 attempts, keep-alives that drop a dead connection after about a minute; a long silent build is unaffected). The deploy then stops with "Could not reach the VPS over SSH (ssh exit 255)" and releases its own lock. Before retrying, check the deploy machine's network and, on the VPS, `systemctl is-active ssh` and `fail2ban-client status sshd`: a banned address makes SSH hang or time out. A lock left by a run that was killed by hand (Ctrl+C, closed window) is removed only after confirming on the VPS that no deploy is running.
 - The app and every code-bearing sync worker are rebuilt from the same Git archive.
 - Images are tagged with the full commit SHA. The previous images are retained as `last-good` and restored automatically if the new health identity check fails.
 - `/api/health` exposes the commit, branch, build time, and Prisma schema fingerprint running in production.
