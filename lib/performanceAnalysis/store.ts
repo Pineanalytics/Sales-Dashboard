@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { normalizePrincipalKey } from "@/lib/normalize";
 import { aggregatePerformance } from "./aggregate";
 import { buildPerformanceDetail, type PerformanceDetail } from "./detail";
+import { buildTargetComparison, type TargetInput } from "./targets";
 import type { PerfLine, PerformanceMeta, PerformancePayload, PerformanceResponse } from "./types";
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -76,6 +77,28 @@ async function loadLines(meta: PerformanceMeta, principalKeys: string[]): Promis
   return lines;
 }
 
+/** Brand-level principal name, as the performance lines are labelled (scripts/db-bridge/transform/buildPerformanceLines.ts principalBrand). */
+const principalBrand = (name: string) => (name.trim().toLowerCase() === "eabl" ? "EABL" : name.trim());
+
+/** The year's monthly value targets, summed per brand-level principal (each target row is a principal branch, e.g. "Mars-Nairobi",
+ *  whose brand is its Principal row's main principal), narrowed to the selected principals. */
+async function loadTargets(year: number, principalKeys: string[]): Promise<TargetInput[]> {
+  const wanted = new Set(principalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean));
+  const [targets, principals] = await Promise.all([
+    prisma.target.findMany({ where: { year: String(year), valueTarget: { not: null } }, select: { principal: true, mainPrincipal: true, monthIndex: true, valueTarget: true } }),
+    prisma.principal.findMany({ select: { principal: true, mainPrincipal: true } }),
+  ]);
+  const mainOf = new Map(principals.map((p) => [p.principal, p.mainPrincipal]));
+  const out: TargetInput[] = [];
+  for (const t of targets) {
+    if (t.valueTarget === null || t.monthIndex < 0 || t.monthIndex > 11) continue;
+    const brand = principalBrand(mainOf.get(t.principal) || t.mainPrincipal || t.principal.split("-")[0]);
+    if (wanted.size > 0 && !wanted.has(normalizePrincipalKey(brand))) continue;
+    out.push({ month: monthKey(year, t.monthIndex), principal: brand, target: t.valueTarget });
+  }
+  return out;
+}
+
 export interface PerformanceReportRequest {
   /** YYYY-MM months of the selected period. Months outside the year of the last one are ignored. */
   months: string[];
@@ -90,9 +113,11 @@ export async function buildPerformanceReport(request: PerformanceReportRequest):
 }
 
 /** The report and the full lists behind it (every item, customer, rep and branch of the period), for the Excel export. */
-export async function buildPerformanceExportData(request: PerformanceReportRequest): Promise<{ meta: PerformanceMeta | null; report: PerformancePayload | null; detail: PerformanceDetail | null }> {
+export async function buildPerformanceExportData(
+  request: PerformanceReportRequest
+): Promise<{ meta: PerformanceMeta | null; report: PerformancePayload | null; detail: PerformanceDetail | null; lines: PerfLine[]; scopeMonths: string[] }> {
   const data = await readPerformance(request);
-  return { meta: data.meta, report: data.report, detail: data.report ? buildPerformanceDetail(data.lines, data.scopeMonths) : null };
+  return { meta: data.meta, report: data.report, detail: data.report ? buildPerformanceDetail(data.lines, data.scopeMonths) : null, lines: data.lines, scopeMonths: data.scopeMonths };
 }
 
 async function readPerformance(request: PerformanceReportRequest): Promise<{ meta: PerformanceMeta | null; report: PerformancePayload | null; lines: PerfLine[]; scopeMonths: string[] }> {
@@ -106,6 +131,8 @@ async function readPerformance(request: PerformanceReportRequest): Promise<{ met
   const scopeMonths = months.filter((month) => month.startsWith(`${meta.year}-`) && month <= asOfMonth);
   if (scopeMonths.length === 0) return { meta, report: null, lines: [], scopeMonths };
 
-  const lines = await loadLines(meta, request.principalKeys);
-  return { meta, report: aggregatePerformance(lines, { asOf: meta.asOf, scopeMonths }), lines, scopeMonths };
+  const [lines, targets] = await Promise.all([loadLines(meta, request.principalKeys), loadTargets(meta.year, request.principalKeys)]);
+  const report = aggregatePerformance(lines, { asOf: meta.asOf, scopeMonths });
+  report.targets = buildTargetComparison(lines, targets, { scope: report.scope, asOf: meta.asOf, mtd: report.mtd });
+  return { meta, report, lines, scopeMonths };
 }

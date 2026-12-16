@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { aggregatePerformance } from "../lib/performanceAnalysis/aggregate";
 import { buildPerformanceDetail } from "../lib/performanceAnalysis/detail";
+import { buildTargetComparison } from "../lib/performanceAnalysis/targets";
 import { buildPerformanceWorkbook } from "../lib/performanceAnalysis/workbook";
 import type { PerfLine, PerformanceMeta } from "../lib/performanceAnalysis/types";
 
@@ -105,5 +106,55 @@ describe("the Performance Analysis workbook", () => {
     expect(sheet.getRow(6).getCell(header.indexOf("Customer")).value).toBe("Gitero Shop");
     const total = sheet.getRow(6 + 2).getCell(net).value;
     expect(total).toBe(405_000);
+  });
+});
+
+describe("the Performance Analysis workbook with targets and raw data", () => {
+  async function open(): Promise<ExcelJS.Workbook> {
+    const payload = aggregatePerformance(lines, { asOf: "2026-10-01", scopeMonths: scope });
+    payload.targets = buildTargetComparison(lines, [
+      { month: "2026-07", principal: "Mars", target: 125_000 },
+      { month: "2026-08", principal: "Mars", target: 120_000 },
+      { month: "2026-09", principal: "EABL", target: 10_000 },
+    ], { scope: payload.scope, asOf: "2026-10-01", mtd: payload.mtd });
+    const detail = buildPerformanceDetail(lines, scope);
+    const buffer = await buildPerformanceWorkbook({ payload, detail, meta, periodLabel: "Q3 2026", principalLabel: "Mars, EABL", generatedAt: new Date("2026-10-02T08:00:00Z"), lines });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    return wb;
+  }
+
+  it("adds Sales vs Target after the Summary and Raw Data before the Notes", async () => {
+    const wb = await open();
+    expect(wb.worksheets.map((w) => w.name)).toEqual(["Summary", "Sales vs Target", "Principals", "Month on Month", "Top Items", "All Items", "Customers", "All Customers", "Growth & GP", "Branches", "Reps", "Raw Data", "Notes"]);
+  });
+
+  it("compares by month, then one dated block per month by principal", async () => {
+    const sheet = (await open()).getWorksheet("Sales vs Target")!;
+    const rows = sheet.getSheetValues() as unknown[][];
+    const find = (label: string) => rows.findIndex((r) => Array.isArray(r) && r.includes(label));
+    const header = rows[find("Status")];
+    const july = rows[find("Status") + 1];
+    expect(july[header.indexOf("Status")]).toBe("Complete");
+    expect(july[header.indexOf("Month")]).toEqual(new Date(Date.UTC(2026, 6, 1)));
+    expect(july[header.indexOf("Target")]).toBe(125_000);
+    // July: Mars 100,000 + EABL 60,000 against Mars's 125,000.
+    expect(july[header.indexOf("Net Sales")]).toBe(160_000);
+    expect(Number(july[header.indexOf("Achievement %")])).toBeCloseTo(1.28, 3);
+    expect(find("Jul 2026 (1 to 31)")).toBeGreaterThan(0);
+    expect(find("Sep 2026 (1 to 30)")).toBeGreaterThan(0);
+  });
+
+  it("lists every line of the period on Raw Data, with real dates, adding up to the period's sales", async () => {
+    const sheet = (await open()).getWorksheet("Raw Data")!;
+    const header = sheet.getRow(1).values as unknown[];
+    expect(header.slice(1)).toEqual(["Month", "Year", "Month No", "Principal", "Customer Code", "Customer", "Account Type", "Sales Rep", "Branch", "Item Code", "Item", "Document", "Cases", "Net Sales", "Gross Profit"]);
+    const body = (sheet.getSheetValues() as unknown[][]).slice(2).filter(Boolean);
+    expect(body).toHaveLength(5);
+    expect(body.reduce((s, r) => s + Number(r[header.indexOf("Net Sales")]), 0)).toBe(405_000);
+    const credit = body.find((r) => r[header.indexOf("Document")] === "Credit note")!;
+    expect(credit[header.indexOf("Account Type")]).toBe("Internal");
+    expect(credit[header.indexOf("Month")]).toEqual(new Date(Date.UTC(2026, 7, 1)));
+    expect(sheet.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
   });
 });

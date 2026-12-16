@@ -36,14 +36,14 @@ export async function GET(req: NextRequest) {
   if (principalKeys.length > 60 || principalKeys.some((key) => key.length > 80)) return NextResponse.json({ error: "Too many principals." }, { status: 400 });
 
   try {
-    const { meta, report, detail } = await buildPerformanceExportData({ months, principalKeys });
+    const { meta, report, detail, lines } = await buildPerformanceExportData({ months, principalKeys });
     if (!meta || !report || !detail || report.kpi.lines === 0) {
       return NextResponse.json({ error: meta ? "No SAP sales were recorded for this period and principal selection." : "The performance report has not been built yet." }, { status: 404 });
     }
     const periodLabel = label(params, "label", months.length === 1 ? months[0] : `${months[0]} to ${months[months.length - 1]}`);
     const principalLabel = label(params, "principalLabel", principalKeys.length === 0 ? "All principals" : principalKeys.join(", "));
     const generatedAt = new Date();
-    const body = await buildPerformanceWorkbook({ payload: report, detail, meta, periodLabel, principalLabel, generatedAt });
+    const body = await buildPerformanceWorkbook({ payload: report, detail, meta, periodLabel, principalLabel, generatedAt, lines });
     const filename = `performance-analysis-${fileSlug(principalLabel)}-${fileSlug(periodLabel)}-${generatedAt.toISOString().slice(0, 10)}.xlsx`;
     return new NextResponse(new Uint8Array(body), {
       status: 200,

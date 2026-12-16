@@ -1,3 +1,5 @@
+import type { TargetSummary } from "./targets";
+
 // Shapes for the Performance Analysis module: the compact SAP sales line the
 // bridge reads, and the aggregated payload the page renders. The payload is
 // computed by lib/performanceAnalysis/aggregate.ts (a port of the standalone
@@ -230,6 +232,8 @@ export interface PerformancePayload {
   reps: RepRow[];
   repCount: number;
   bridge: BridgeRow[];
+  /** Sales vs the monthly value targets (lib/performanceAnalysis/targets.ts); added per request, absent from stored snapshots. */
+  targets?: TargetSummary | null;
 }
 
 /** Facts about the stored SAP lines, shown in the page footer. */

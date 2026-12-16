@@ -1,10 +1,17 @@
 // The Performance Analysis report as a formatted Excel workbook: every section the page shows, in full, for the period and principals
 // that were selected. Built from the same payload the page renders (aggregate.ts) plus the untruncated lists (detail.ts), so the
 // figures agree with the screen. Money is whole shillings, percentages are real percentages, growth is signed and red when negative.
+import { PassThrough } from "node:stream";
 import ExcelJS from "exceljs";
-import { FONT, NAVY, NUMBER_FORMATS, TITLE_RULE, setTitle, stored, tableSheet, writeTable, type Cell, type Column, type Format } from "../excelTables";
+import { FONT, NAVY, NUMBER_FORMATS, TITLE_RULE, excelDate, setTitle, stored, tableSheet, writeTable, type Cell, type Column, type Format } from "../excelTables";
+import { INTERNAL_ACCOUNT_PATTERN } from "./aggregate";
 import type { PerformanceDetail } from "./detail";
-import type { PerformanceMeta, PerformancePayload } from "./types";
+import type { TargetFigures } from "./targets";
+import type { PerfLine, PerformanceMeta, PerformancePayload } from "./types";
+
+/** The Raw Data sheet stops at this many lines (a full year runs to about half a million, too much for one workbook built in memory);
+ *  the Notes and the sheet itself say when it was cut. Every other sheet always covers the whole period. */
+export const RAW_ROW_LIMIT = 200_000;
 
 export interface WorkbookInput {
   payload: PerformancePayload;
@@ -13,6 +20,8 @@ export interface WorkbookInput {
   periodLabel: string;
   principalLabel: string;
   generatedAt: Date;
+  /** The stored SAP lines behind the report, for the Raw Data sheet (only the period's months are written). */
+  lines?: PerfLine[];
 }
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -22,7 +31,17 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
 
 export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Buffer> {
   const { payload: p, detail, meta, periodLabel, principalLabel, generatedAt } = input;
-  const wb = new ExcelJS.Workbook();
+  const targets = p.targets ?? null;
+  const scopeSet = new Set(p.scope);
+  const rawLines = (input.lines ?? []).filter((line) => scopeSet.has(line.month));
+  const rawCut = rawLines.length > RAW_ROW_LIMIT;
+  // A streaming writer: the Raw Data sheet runs to hundreds of thousands of rows, which an in-memory workbook holds as several GB of
+  // cell objects. Its rows are committed (written out) one by one; the other sheets are small and are written out at the end. A
+  // streaming sheet writes its views when it is created, so every sheet gets them in addWorksheet.
+  const out = new PassThrough();
+  const chunks: Buffer[] = [];
+  out.on("data", (chunk: Buffer) => chunks.push(chunk));
+  const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: out, useStyles: true, useSharedStrings: true });
   wb.creator = "Pinefrost Sales Dashboard";
   wb.created = generatedAt;
   const scopeMonths = p.scope;
@@ -35,8 +54,7 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
 
   // ---- Summary ------------------------------------------------------------------------------------
   {
-    const ws = wb.addWorksheet("Summary", { properties: { tabColor: { argb: "FF0F9D58" } } });
-    ws.views = [{ showGridLines: false }];
+    const ws = wb.addWorksheet("Summary", { properties: { tabColor: { argb: "FF0F9D58" } }, views: [{ showGridLines: false }] });
     setTitle(ws, 1, "Performance Analysis", 16);
     const scope: [string, string][] = [
       ["Period", periodLabel],
@@ -78,6 +96,13 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
       { measure: "Top 10 items' share of sales", value: p.top10Share, fmt: "pct" },
       { measure: "SKUs making up 80% of sales", value: p.sku80, fmt: "int", note: `of ${p.skuActive.toLocaleString("en-US")} SKUs that sold` },
       { measure: "Sales reps who sold", value: p.repCount, fmt: "int" },
+      ...(targets?.hasTargets
+        ? [
+            { measure: targets.progress ? "Sales target to date" : "Sales target", value: targets.total.targetToDate, fmt: "money" as Format, note: targets.progress ? `Full target ${Math.round(targets.total.target ?? 0).toLocaleString("en-US")}; the month in progress is pro-rated by working days` : "Monthly value targets (Admin > Targets)" },
+            { measure: "Achievement vs target", value: targets.total.achievement, fmt: "pct" as Format, note: "Net sales / target to date" },
+            { measure: "Gap to target", value: targets.total.gap, fmt: "money" as Format, note: "Net sales less target to date; negative = short. See the Sales vs Target sheet" },
+          ]
+        : [{ measure: "Sales target", value: null, fmt: "money" as Format, note: "No value targets are set for these months and principals" }]),
     ];
     writeTable(ws, 12, "Key figures", [
       { header: "Measure", width: 40, value: (r: (typeof kpiRows)[number]) => r.measure },
@@ -94,6 +119,40 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
     });
     ws.getColumn(1).width = 40;
     ws.getColumn(2).width = 28;
+  }
+
+  // ---- Sales vs Target -----------------------------------------------------------------------------
+  if (targets) {
+    const ws = wb.addWorksheet("Sales vs Target", { properties: { tabColor: { argb: "FF0F9D58" } }, views: [{ showGridLines: false }] });
+    setTitle(ws, 1, "Sales vs target", 14);
+    const note = ws.getCell(2, 1);
+    note.value = `${sub}. Net sales against the monthly value targets (Admin > Targets), summed from principal branches to principals.${targets.progress ? ` ${monthLabel(targets.progress.month)} is in progress: its target is pro-rated to ${targets.progress.elapsed} of ${targets.progress.total} working days.` : ""}`;
+    note.font = { name: FONT, size: 10, color: { argb: "FF5B6B80" } };
+    const figureColumns = <T extends TargetFigures>(): Column<T>[] => [
+      { header: "Target", fmt: "money", value: (r) => r.target },
+      { header: "Target To Date", fmt: "money", value: (r) => r.targetToDate },
+      { header: "Net Sales", fmt: "money", value: (r) => r.sales },
+      { header: "Achievement %", fmt: "pct", value: (r) => r.achievement },
+      { header: "Gap", fmt: "money", value: (r) => r.gap },
+      { header: "Gross Profit", fmt: "money", value: (r) => r.gp },
+    ];
+    const totalsOf = (label: string, t: TargetFigures, lead: (Cell | undefined)[] = []): (Cell | undefined)[] => [...lead, label, t.target, t.targetToDate, t.sales, t.achievement, t.gap, t.gp];
+    let row = 4;
+    row = writeTable(ws, row, "By month", [
+      { header: "Month", fmt: "month", width: 14, value: (r: (typeof targets.months)[number]) => excelDate(r.month) },
+      { header: "Status", width: 18, value: (r) => (r.inProgress ? "Month to date" : "Complete") },
+      ...figureColumns<(typeof targets.months)[number]>(),
+    ], targets.months, { totals: [null, ...totalsOf("Period", targets.total).slice(0)] }).next;
+    for (const month of targets.months) {
+      const days = new Date(Date.UTC(Number(month.month.slice(0, 4)), Number(month.month.slice(5, 7)), 0)).getUTCDate();
+      const title = `${monthLabel(month.month)} (1 to ${month.inProgress ? `${Number(p.asOf.slice(8, 10))}, month to date` : `${days}`})`;
+      row = writeTable(ws, row, title, [
+        { header: "Month", fmt: "month", width: 14, value: () => excelDate(month.month) },
+        { header: "Principal", width: 24, value: (r: (typeof month.principals)[number]) => r.principal },
+        ...figureColumns<(typeof month.principals)[number]>(),
+      ], month.principals, { totals: [excelDate(month.month), ...totalsOf("Total", month)] }).next;
+    }
+    ws.getColumn(1).width = 14;
   }
 
   // ---- Principals ---------------------------------------------------------------------------------
@@ -137,8 +196,7 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
 
   // ---- Top items (the page's five lists, stacked) ----------------------------------------------------
   {
-    const ws = wb.addWorksheet("Top Items", { properties: { tabColor: { argb: NAVY } } });
-    ws.views = [{ showGridLines: false }];
+    const ws = wb.addWorksheet("Top Items", { properties: { tabColor: { argb: NAVY } }, views: [{ showGridLines: false }] });
     setTitle(ws, 1, "Top items", 14);
     ws.getCell(2, 1).value = sub;
     ws.getCell(2, 1).font = { name: FONT, size: 10, color: { argb: "FF5B6B80" } };
@@ -187,8 +245,7 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
 
   // ---- Customers: concentration, ABC, movement and the top accounts ----------------------------------------
   {
-    const ws = wb.addWorksheet("Customers", { properties: { tabColor: { argb: NAVY } } });
-    ws.views = [{ showGridLines: false }];
+    const ws = wb.addWorksheet("Customers", { properties: { tabColor: { argb: NAVY } }, views: [{ showGridLines: false }] });
     setTitle(ws, 1, "Customers", 14);
     ws.getCell(2, 1).value = sub;
     ws.getCell(2, 1).font = { name: FONT, size: 10, color: { argb: "FF5B6B80" } };
@@ -304,10 +361,66 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
   tableSheet(wb, "Branches", "Branches (warehouses)", sub, groupColumns("Branch"), detail.warehouses, { totals: ["Total", detail.totalSales] });
   tableSheet(wb, "Reps", "Sales reps", sub, groupColumns("Sales Rep"), detail.reps, { totals: ["Total", detail.totalSales] });
 
+  // ---- Raw Data -----------------------------------------------------------------------------------------
+  // One row per stored SAP line of the period (month x document type x customer x item x branch x rep), values only, for pivots and
+  // side analysis. Written plainly (no banding) to keep a long sheet light. Only when the lines are given.
+  if (input.lines) {
+    const ws = wb.addWorksheet("Raw Data", { properties: { tabColor: { argb: TITLE_RULE } }, views: [{ state: "frozen", ySplit: 1 }] });
+    const headers: { header: string; width: number; fmt?: Format }[] = [
+      { header: "Month", width: 11, fmt: "month" },
+      { header: "Year", width: 7 },
+      { header: "Month No", width: 9 },
+      { header: "Principal", width: 18 },
+      { header: "Customer Code", width: 14 },
+      { header: "Customer", width: 36 },
+      { header: "Account Type", width: 12 },
+      { header: "Sales Rep", width: 24 },
+      { header: "Branch", width: 18 },
+      { header: "Item Code", width: 14 },
+      { header: "Item", width: 40 },
+      { header: "Document", width: 12 },
+      { header: "Cases", width: 10, fmt: "decimal" },
+      { header: "Net Sales", width: 14, fmt: "money" },
+      { header: "Gross Profit", width: 14, fmt: "money" },
+    ];
+    // A streaming sheet writes its views when it is created (above) and its columns before its first row.
+    ws.columns = headers.map((h) => ({ header: h.header, width: h.width, style: h.fmt ? { numFmt: NUMBER_FORMATS[h.fmt] } : {} }));
+    const head = ws.getRow(1);
+    head.font = { name: FONT, size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+    head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } };
+    head.height = 24;
+    head.commit();
+    const written = rawCut ? [...rawLines].sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : b.sales - a.sales)).slice(0, RAW_ROW_LIMIT) : rawLines;
+    for (const line of written) {
+      ws.addRow([
+        excelDate(line.month),
+        Number(line.month.slice(0, 4)),
+        Number(line.month.slice(5, 7)),
+        line.principal,
+        line.customerCode,
+        line.customerName,
+        INTERNAL_ACCOUNT_PATTERN.test(line.customerName) ? "Internal" : "Trade",
+        line.rep,
+        line.warehouse,
+        line.itemCode,
+        line.itemName,
+        line.doc === "credit" ? "Credit note" : "Invoice",
+        Math.round(line.cases * 100) / 100,
+        Math.round(line.sales),
+        Math.round(line.gp),
+      ]).commit();
+    }
+    if (rawCut) {
+      const cut = ws.addRow([`Cut at ${RAW_ROW_LIMIT.toLocaleString("en-US")} of ${rawLines.length.toLocaleString("en-US")} lines (whole months first, largest sales first within the last month). Export a shorter period for every line.`]);
+      cut.font = { name: FONT, size: 10, bold: true, color: { argb: "FFB42318" } };
+      cut.commit();
+    }
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: written.length + 1, column: headers.length } };
+  }
+
   // ---- Notes --------------------------------------------------------------------------------------------
   {
-    const ws = wb.addWorksheet("Notes", { properties: { tabColor: { argb: TITLE_RULE } } });
-    ws.views = [{ showGridLines: false }];
+    const ws = wb.addWorksheet("Notes", { properties: { tabColor: { argb: TITLE_RULE } }, views: [{ showGridLines: false }] });
     ws.getColumn(1).width = 150;
     setTitle(ws, 1, "How to read this workbook", 14);
     const notes = [
@@ -321,6 +434,10 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
       `Lines left out: ${meta.excludedLines.toLocaleString("en-US")} SAP lines (KES ${Math.round(meta.excludedSales).toLocaleString("en-US")}) belong to items with no active principal and are left out here, as they are on Sales Performance.`,
       `Source run: ${meta.generatedAt.slice(0, 16).replace("T", " ")} UTC, ${meta.lineCount.toLocaleString("en-US")} stored lines for ${meta.year}.`,
       "Percentages are real Excel percentages and growth is signed (red when negative), so the columns can be sorted, filtered and charted directly.",
+      targets?.hasTargets
+        ? `Sales vs Target: net sales against the monthly value targets set on Admin > Targets, summed from principal branches to principals, first by month and then one block per month by principal.${targets.progress ? " The month in progress is judged against its target pro-rated by working days (Mon-Fri, not Kenyan public holidays), as on Sales Performance." : ""}`
+        : "Sales vs Target: no value targets are set for these months and principals.",
+      ...(input.lines ? [`Raw Data: one row per stored SAP line of the period (month x invoice or credit note x customer x item x branch x rep), with dates Excel can filter and pivot by; its Net Sales and Gross Profit add up to the other sheets' totals.${rawCut ? ` This period has ${rawLines.length.toLocaleString("en-US")} lines, so the sheet stops at ${RAW_ROW_LIMIT.toLocaleString("en-US")}: export fewer months for every line.` : ""}`] : []),
     ];
     notes.forEach((note, index) => {
       const cell = ws.getCell(3 + index, 1);
@@ -330,6 +447,11 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
     });
   }
 
-  const buffer = await wb.xlsx.writeBuffer();
-  return Buffer.from(buffer as ArrayBuffer);
+  const done = new Promise<void>((resolve, reject) => {
+    out.on("end", resolve);
+    out.on("error", reject);
+  });
+  await wb.commit();
+  await done;
+  return Buffer.concat(chunks);
 }
