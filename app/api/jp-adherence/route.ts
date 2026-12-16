@@ -10,6 +10,7 @@ import {
   type JpAdherenceFilters,
   type SalesRoleFilter,
 } from "@/lib/jpAdherence";
+import { getRoutePlanAdherence } from "@/lib/jpRoutePlan";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,13 +84,14 @@ export async function GET(req: NextRequest) {
   try {
     const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
     const range = fromParam && toParam ? { start: fromParam, end: toParam } : monthWindow(monthParam.year, monthParam.monthIndex);
-    const [summary, availableMonths, monthlyCoverage, patternAdherence] = await Promise.all([
+    const [summary, availableMonths, monthlyCoverage, patternAdherence, routePlan] = await Promise.all([
       getJpAdherenceSummaryCached(range, scope, filters),
       getAvailablePlanMonths(scope),
       getMonthlyCoverageRollup(scope),
       getPatternAdherenceSummary(range, scope, filters),
+      getRoutePlanAdherence(range, scope, filters),
     ]);
-    return NextResponse.json({ ...summary, availableMonths, monthlyCoverage, patternAdherence });
+    return NextResponse.json({ ...summary, availableMonths, monthlyCoverage, patternAdherence, routePlan });
   } catch (err) {
     console.error("Failed to load JP Adherence data", err);
     return NextResponse.json({ error: "Failed to load JP Adherence data." }, { status: 500 });
