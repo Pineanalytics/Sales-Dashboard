@@ -167,11 +167,13 @@ try {
     # $RemotePath first (except .env, which isn't tracked and must survive) makes
     # every deploy an exact mirror of the committed tree, matching this script's own
     # documented intent.
-    Write-Host "==> Clearing $RemotePath (except protected environment files) before extracting..." -ForegroundColor Cyan
-    Invoke-Ssh "find $RemotePath -mindepth 1 -not -name '.env' -not -name '.sync.env' -not -name '.deployment.json' -delete"
-
-    Write-Host "==> Extracting the committed tree into $RemotePath..." -ForegroundColor Cyan
-    Invoke-Ssh "cd $RemotePath && tar -xf /tmp/pinefrost-deploy.tar && rm /tmp/pinefrost-deploy.tar"
+    #
+    # Clearing and extracting run in ONE remote command, after the archive is checked: run as two ssh calls, a stalled connection
+    # between them left $RemotePath without its Caddyfile and docker-compose.yml for minutes, and the VPS's Caddy/Supabase watchdog
+    # cron (every 2 minutes) then found them "missing", wrote its own copies and force-recreated Postgres and the app (its log:
+    # 12 and 16 Dec 2026). Now the tree is only absent for the moment between the delete and the extract on the VPS itself.
+    Write-Host "==> Replacing $RemotePath with the committed tree (protected environment files kept)..." -ForegroundColor Cyan
+    Invoke-Ssh "tar -tf /tmp/pinefrost-deploy.tar >/dev/null && find $RemotePath -mindepth 1 -not -name '.env' -not -name '.sync.env' -not -name '.deployment.json' -delete && cd $RemotePath && tar -xf /tmp/pinefrost-deploy.tar && rm /tmp/pinefrost-deploy.tar"
 
     $deploymentJson = @{ commit = $commitSha; branch = "master"; builtAt = $builtAt; schemaFingerprint = $schemaFingerprint } | ConvertTo-Json -Compress
 
