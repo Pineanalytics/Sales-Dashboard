@@ -68,6 +68,23 @@ describe("the Product Master feed", () => {
     });
   });
 
+  it("keeps SuppCatNum exactly as SAP holds it, with no fallback or filtering", () => {
+    const rows: Partial<SapItemMasterRow>[] = [
+      { ItemCode: "MARS1", U_ZrepCode: "397657" },
+      { ItemCode: "BIC2", SuppCatNum: "000000", FrgnName: "502418" },
+      { ItemCode: "NES1", SuppCatNum: " N-77 " },
+      { ItemCode: "NES2", SuppCatNum: "NES1" },
+    ];
+    const items = buildSapItems(rows.map((over) => sapRow(over)), new Date());
+    expect(Object.fromEntries(items.map((i) => [i.itemCode, [i.suppCatNum, i.supplierProductCode]]))).toEqual({
+      MARS1: [null, "397657"], BIC2: ["000000", "502418"], NES1: ["N-77", "N-77"], NES2: ["NES1", null],
+    });
+    const data: ProductMasterData = { items: items as unknown as SapItem[], principals: new Map(), lastReceipts: new Map(), syncedAt: null };
+    expect(productMasterCsv(data, ["Item Code", "SuppCatNum"]).split("\r\n")).toEqual(["Item Code,SuppCatNum", "MARS1,", "BIC2,000000", "NES1,N-77", "NES2,NES1"]);
+    expect(PRODUCT_MASTER_FEED.defaultColumns).toContain("SuppCatNum");
+    expect(powerQueryScript({ baseUrl: "https://pinefrostdb.com", feed: PRODUCT_MASTER_FEED, key: "pfk_abc" })).toContain('{"SuppCatNum", type text}');
+  });
+
   it("serves the supplier product code as text, in the feed and the script", () => {
     const [item] = buildSapItems([sapRow({ U_ZrepCode: "0397657" })], new Date()) as unknown as SapItem[];
     const data: ProductMasterData = { items: [item], principals: new Map(), lastReceipts: new Map(), syncedAt: null };
