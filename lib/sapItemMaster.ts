@@ -58,6 +58,8 @@ export interface SapItemRecord {
   preferredSupplierCode: string | null;
   preferredSupplier: string | null;
   supplierProductCode: string | null;
+  /** OITM.SuppCatNum as SAP holds it (trimmed, blank = null): no fallback to other fields and no filtering. */
+  suppCatNum: string | null;
   active: boolean | null;
   frozen: boolean | null;
   sapCreatedAt: Date | null;
@@ -152,6 +154,7 @@ export function buildSapItems(rows: SapItemMasterRow[], syncedAt: Date): SapItem
       preferredSupplierCode: text(r.CardCode),
       preferredSupplier: text(r.CardName),
       supplierProductCode: supplierProductCode(r, sapCodes),
+      suppCatNum: text(r.SuppCatNum),
       active: flag(r.ValidFor),
       frozen: flag(r.FrozenFor),
       sapCreatedAt: date(r.CreateDate),
