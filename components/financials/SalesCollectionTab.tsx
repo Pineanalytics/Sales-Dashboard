@@ -9,6 +9,8 @@ import { pctOfSales, topPrincipalsWithOthers, TOP_PRINCIPALS } from "@/lib/sales
 import type { SalesCollectionSummary } from "@/lib/salesCollectionsReport";
 import type { CollectionReportRow } from "@/lib/salesCollections";
 import { CollectionDetailPanel, type CollectionDetailKind } from "@/components/financials/CollectionDetailPanel";
+import { OpenItemsPanel } from "@/components/financials/OpenItemsPanel";
+import type { OpenItemsSummary } from "@/lib/openItems";
 
 /** A box that opens its detail: the whole card is the button. */
 function ClickableCard({ children, onClick, label }: { children: ReactNode; onClick: () => void; label: string }) {
@@ -91,6 +93,27 @@ export function SalesCollectionTab() {
   const principalMenu = useRef<HTMLDetailsElement>(null);
   const [showOthers, setShowOthers] = useState(false);
   const [detail, setDetail] = useState<CollectionDetailKind | null>(null);
+  // Unallocated payments & open invoices: all dates to today, so loaded once and not with the filters.
+  const [openItems, setOpenItems] = useState<OpenItemsSummary | null>(null);
+  const [openItemsError, setOpenItemsError] = useState(false);
+  const [showOpenItems, setShowOpenItems] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/receivables/open-items", { cache: "no-store" });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body?.error);
+        if (!cancelled) setOpenItems(body as OpenItemsSummary);
+      } catch {
+        if (!cancelled) setOpenItemsError(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // The filters as a query string: the screen and the Excel report read the same one.
   const query = useMemo(() => {
@@ -254,11 +277,26 @@ export function SalesCollectionTab() {
           </p>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
           <KpiCard size="md" accent="mission" label="Total debts (Global Ageing)" value={kes(rt.totalDebts)} sublabel={`${debtsAsOf}, all invoice dates · ${pctText(rt.totalDebts, rt.sales)} of the period's sales`} />
           <KpiCard size="md" accent="revenue" label="Total sales" value={kes(rt.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s) dated ${dayLabel(f.from)} to ${dayLabel(f.to)}`} />
           <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · paid within ${summary.rules.currentDays} days, incl. credit notes & journals`} />
           <KpiCard size="md" accent="quarter" label="Post Dated Payments (PDP)" value={kes(rt.pdp)} sublabel={`${pctText(rt.pdp, rt.sales)} of sales · paid past ${summary.rules.currentDays} days of the invoice`} />
+          <ClickableCard onClick={() => openItems && setShowOpenItems(true)} label="View every unallocated payment and open invoice to date, matched by customer, and export them to Excel">
+            <KpiCard
+              size="md"
+              accent="coverage"
+              label="Unallocated payments (all dates)"
+              value={openItems ? kes(openItems.totals.unallocated) : openItemsError ? "—" : "Loading…"}
+              sublabel={
+                openItems
+                  ? `${kes(openItems.totals.allocatable)} can be allocated now · view & export ›`
+                  : openItemsError
+                    ? "Couldn't load the open items"
+                    : "All dates to today"
+              }
+            />
+          </ClickableCard>
           <ClickableCard onClick={() => setDetail("uncollected")} label="View the uncollected invoices behind this figure, and export them to Excel">
             <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s) · view & export ›`} />
           </ClickableCard>
@@ -319,6 +357,7 @@ export function SalesCollectionTab() {
             ) : null}
           </TableWrap>
           {detail ? <CollectionDetailPanel kind={detail} query={query} onClose={() => setDetail(null)} /> : null}
+          {showOpenItems && openItems ? <OpenItemsPanel data={openItems} onClose={() => setShowOpenItems(false)} /> : null}
           <p className="mt-2 text-[11px] text-muted">
             Total Debts is Global Ageing&apos;s balance due plus post-dated cheques held, today and for all invoice dates; the % beside Total Sales is total debts as a % of the period&apos;s sales.
             Current: payments made within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice, plus the credit notes
