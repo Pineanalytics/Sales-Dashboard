@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { DETAIL_ROW_LIMIT, describeSalesCollectionFilters, invoiceStatus, parseSalesCollectionFilters, pctOfSales, postDatedPayments, type CollectionFigures, type CollectionReportRow } from "@/lib/salesCollections";
+import { DETAIL_ROW_LIMIT, currentWithTransfers, describeSalesCollectionFilters, invoiceStatus, parseSalesCollectionFilters, pctOfSales, postDatedPayments, type CollectionFigures, type CollectionReportRow } from "@/lib/salesCollections";
 import { loadSalesCollectionDetail, loadSalesCollectionSummary } from "@/lib/salesCollectionsReport";
 import { extractToXlsxBuffer } from "@/lib/extractWorkbook";
 import type { ExtractSheet } from "@/lib/brandCustomerExtract";
@@ -13,22 +13,22 @@ const pct = (value: number, sales: number) => pctOfSales(value, sales) ?? "";
 
 const PRINCIPAL_COLUMNS = [
   "Principal", "Invoices", "Customers", "Sales (Invoiced)",
-  "Current", "Current %", "PDP", "PDP %", "PDP: Post-dated Cheques", "PDP: Paid After 30 Days", "Credit Notes", "Credit Notes %", "Journal Entries", "Journal Entries %", "Other Adjustments", "Other Adjustments %",
+  "Current", "Current %", "Current: Payments", "Current: Credit Notes", "Current: Journal Entries", "Current: Other Adjustments", "PDP", "PDP %", "PDP: Post-dated Cheques", "PDP: Paid After 30 Days",
   "Uncollected", "Uncollected %", "Uncollected Invoices", "PDC Not Yet Due", "Total Debts", "Total Debts %",
   "Collected", "Collected %", "Unallocated Payments", "Unallocated Payments %", "Net Debts", "Net Debts %",
 ];
 
-const REPORT_COLUMNS = ["Principal", "Total Debts", "Total Sales", "Debts % Of Sales", "Current", "Current %", "PDP", "PDP %", "Credit Notes & Journals", "Credit Notes & Journals %", "Uncollected", "Uncollected %"];
+const REPORT_COLUMNS = ["Principal", "Total Debts", "Total Sales", "Debts % Of Sales", "Current", "Current %", "PDP", "PDP %", "Uncollected", "Uncollected %"];
 
 function reportCells(r: CollectionReportRow): (string | number)[] {
-  return [r.principal, r.totalDebts, r.sales, pct(r.totalDebts, r.sales), r.current, pct(r.current, r.sales), r.pdp, pct(r.pdp, r.sales), r.adjustments, pct(r.adjustments, r.sales), r.uncollected, pct(r.uncollected, r.sales)];
+  return [r.principal, r.totalDebts, r.sales, pct(r.totalDebts, r.sales), r.current, pct(r.current, r.sales), r.pdp, pct(r.pdp, r.sales), r.uncollected, pct(r.uncollected, r.sales)];
 }
 
 function principalCells(label: string, f: CollectionFigures): (string | number)[] {
   return [
     label, f.invoices, f.customers, f.sales,
-    f.current, pct(f.current, f.sales), postDatedPayments(f), pct(postDatedPayments(f), f.sales), f.pdc, f.collectedLater, f.creditNotes, pct(f.creditNotes, f.sales), f.journalEntries, pct(f.journalEntries, f.sales),
-    f.otherAdjustments, pct(f.otherAdjustments, f.sales),
+    currentWithTransfers(f), pct(currentWithTransfers(f), f.sales), f.current, f.creditNotes, f.journalEntries, f.otherAdjustments,
+    postDatedPayments(f), pct(postDatedPayments(f), f.sales), f.pdc, f.collectedLater,
     f.uncollected, pct(f.uncollected, f.sales), f.uncollectedInvoices, f.pdcNotYetDue, f.totalDebts, pct(f.totalDebts, f.sales),
     f.collected, pct(f.collected, f.sales), f.unallocatedPayments, pct(f.unallocatedPayments, f.sales), f.netDebts, pct(f.netDebts, f.sales),
   ];
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
       rows: [
         ["Report", "Sales Collection"],
         ["Total Debts (Collection Report)", `Global Ageing total debts ${summary.report.debtsAsOf ? `as of ${summary.report.debtsAsOf.slice(0, 10)}` : "(not synced yet)"}, all invoice dates: ${Math.round(summary.report.total.totalDebts).toLocaleString("en-KE")}`],
-        ["Payment status", `As SAP shows it for each invoice: Current = payments within ${summary.rules.currentDays} days of the invoice date; PDP (Post Dated Payments) = payments made past ${summary.rules.currentDays} days of the invoice date, post-dated cheques included; Credit Notes & Journals = settled without a payment (credit notes, journal entries and other adjustments); Uncollected = no defined payment details. Current + PDP + Credit Notes & Journals + Uncollected = Total Sales.`],
+        ["Payment status", `As SAP shows it for each invoice: Current = payments within ${summary.rules.currentDays} days of the invoice date plus credit notes and journal entries (payments moved between vans and customers) and other adjustments; PDP (Post Dated Payments) = payments made past ${summary.rules.currentDays} days of the invoice date, post-dated cheques included; Uncollected = no defined payment details. Current + PDP + Uncollected = Total Sales.`],
         ["Principals", described.principals],
         ["Invoice dates", described.period],
         ["Collections counted up to", described.asAt],
@@ -65,14 +65,14 @@ export async function GET(request: NextRequest) {
         ["Invoices", t.invoices],
         ["Customers", t.customers],
         ["Sales (Invoiced)", t.sales],
-        ["Current", t.current],
+        ["Current", currentWithTransfers(t)],
+        ["Current: Payments", t.current],
+        ["Current: Credit Notes", t.creditNotes],
+        ["Current: Journal Entries", t.journalEntries],
+        ["Current: Other Adjustments", t.otherAdjustments],
         ["PDP (Post Dated Payments)", postDatedPayments(t)],
         ["PDP: Post-dated Cheques", t.pdc],
         ["PDP: Paid After 30 Days", t.collectedLater],
-        ["Credit Notes", t.creditNotes],
-        ["Journal Entries", t.journalEntries],
-        ["Other Adjustments", t.otherAdjustments],
-        ["Credit Notes & Journals", Math.round((t.creditNotes + t.journalEntries + t.otherAdjustments) * 100) / 100],
         ["Uncollected", t.uncollected],
         ["Uncollected Invoices", t.uncollectedInvoices],
         ["PDC Not Yet Due", t.pdcNotYetDue],
@@ -88,18 +88,18 @@ export async function GET(request: NextRequest) {
         ["Definitions", ""],
         ["Sales (Invoiced)", "SAP A/R invoices (not cancelled) dated in the period, incl. VAT, shared across principals by the gross of their lines."],
         ["Settled", "What SAP matched to the invoice (its reconciliations up to the as-at date), whether a payment was applied directly or taken on account and matched later. Cancelled matchings net out."],
-        ["Current", `Proof of payment within ${summary.rules.currentDays} days of the invoice date: payments received by then (by the day received, not the day matched), plus post-dated cheques dated by then. Post-dated = cheque dated after the day it was received.`],
+        ["Current", "Current: Payments + Current: Credit Notes + Current: Journal Entries + Current: Other Adjustments."],
+        ["Current: Payments", `Proof of payment within ${summary.rules.currentDays} days of the invoice date: payments received by then (by the day received, not the day matched), plus post-dated cheques dated by then. Post-dated = cheque dated after the day it was received.`],
         ["PDP (Post Dated Payments)", "Every payment made past the current window: PDP: Post-dated Cheques + PDP: Paid After 30 Days."],
         ["PDP: Post-dated Cheques", `Post-dated cheques matched to the invoice and dated more than ${summary.rules.currentDays} days after the invoice date.`],
         ["PDP: Paid After 30 Days", `Other payments matched to the invoice, received more than ${summary.rules.currentDays} days after it, except post-dated cheques.`],
-        ["Credit Notes", "Credit notes matched to the invoice."],
-        ["Journal Entries", "Journal entries matched to the invoice (see their memo on the Settlements sheet)."],
-        ["Other Adjustments", "Anything else matched to the invoice, plus any gap between what SAP marks paid and its reconciliations."],
-        ["Credit Notes & Journals", "Credit Notes + Journal Entries + Other Adjustments: the part of the invoice SAP settled without a customer payment (the Collection Report column)."],
+        ["Current: Credit Notes", "Credit notes matched to the invoice: payments moved between vans and customers, counted as current payments."],
+        ["Current: Journal Entries", "Journal entries matched to the invoice (see their memo on the Settlements sheet): payments moved between vans and customers, counted as current payments."],
+        ["Current: Other Adjustments", "Anything else matched to the invoice, plus any gap between what SAP marks paid and its reconciliations."],
         ["Uncollected", "Sales minus everything above: invoices with no defined payment details in SAP."],
         ["PDC Not Yet Due", "Post-dated cheques dated after the as-at date: held, not yet money."],
         ["Total Debts", "Uncollected + PDC Not Yet Due."],
-        ["Collected", "Sales - Credit Notes - Journal Entries - Other Adjustments - Total Debts: the payments that are money."],
+        ["Collected", "Sales - Total Debts: everything settled, credit notes and journals included (they count as payments)."],
         ["Unallocated Payments", "Payments dated in the period that SAP still shows as not applied to any invoice (today): money received with no invoice it relates to. Shared across the customer's principals by what it was invoiced."],
         ["Net Debts", "Total Debts - Unallocated Payments."],
         ["%", "Every % is of Sales (Invoiced)."],
@@ -120,8 +120,8 @@ export async function GET(request: NextRequest) {
 
     const invoiceSheet: ExtractSheet = {
       name: "Invoices",
-      columns: ["Invoice No", "Invoice Date", "Due Date", "BP Code", "Customer", "Sales Employee", "Principal", "Principal Share %", "Invoice Amount", "Current", "PDP", "PDP: Post-dated Cheques", "PDP: Paid After 30 Days", "Credit Notes", "Journal Entries", "Other Adjustments", "Uncollected", "PDC Not Yet Due", "Total Debts", "Status", "Days Outstanding"],
-      rows: detail.invoices.map((r) => [r.docNum, r.docDate, r.dueDate ?? "", r.cardCode, r.cardName, r.salesEmployee, r.principal, r.sharePct, r.sales, r.current, postDatedPayments(r), r.pdc, r.collectedLater, r.creditNotes, r.journalEntries, r.otherAdjustments, r.uncollected, r.pdcNotYetDue, Math.round((r.uncollected + r.pdcNotYetDue) * 100) / 100, invoiceStatus(r.sales, r.uncollected, r.pdcNotYetDue), r.daysOutstanding ?? ""]),
+      columns: ["Invoice No", "Invoice Date", "Due Date", "BP Code", "Customer", "Sales Employee", "Principal", "Principal Share %", "Invoice Amount", "Current", "Current: Payments", "Current: Credit Notes", "Current: Journal Entries", "Current: Other Adjustments", "PDP", "PDP: Post-dated Cheques", "PDP: Paid After 30 Days", "Uncollected", "PDC Not Yet Due", "Total Debts", "Status", "Days Outstanding"],
+      rows: detail.invoices.map((r) => [r.docNum, r.docDate, r.dueDate ?? "", r.cardCode, r.cardName, r.salesEmployee, r.principal, r.sharePct, r.sales, currentWithTransfers(r), r.current, r.creditNotes, r.journalEntries, r.otherAdjustments, postDatedPayments(r), r.pdc, r.collectedLater, r.uncollected, r.pdcNotYetDue, Math.round((r.uncollected + r.pdcNotYetDue) * 100) / 100, invoiceStatus(r.sales, r.uncollected, r.pdcNotYetDue), r.daysOutstanding ?? ""]),
     };
 
     const settlementSheet: ExtractSheet = {
