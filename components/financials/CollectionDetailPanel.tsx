@@ -2,22 +2,19 @@
 
 import { useEffect, useState } from "react";
 import { formatNumber } from "@/lib/format";
-import type { CollectionAdjustmentRow } from "@/lib/salesCollectionsReport";
 import type { UncollectedLine } from "@/lib/uncollected";
 
-export type CollectionDetailKind = "adjustments" | "uncollected";
+export type CollectionDetailKind = "uncollected";
 
 interface DetailResponse {
   kind: CollectionDetailKind;
   total: number;
   count: number;
   invoices: number;
-  byType?: { type: string; amount: number; count: number }[];
-  rows: (CollectionAdjustmentRow | UncollectedLine)[];
+  rows: UncollectedLine[];
 }
 
 const TITLES: Record<CollectionDetailKind, string> = {
-  adjustments: "Credit Notes & Journals",
   uncollected: "Uncollected invoices",
 };
 
@@ -30,8 +27,7 @@ function dayLabel(day: string | null): string {
 const TH = "sticky top-0 bg-background-elevated px-2 py-1.5 text-left font-semibold text-muted-strong";
 const TD = "border-t border-border/40 px-2 py-1.5 align-top";
 
-/** Side panel behind a Sales Collection box: the documents that make up Credit Notes & Journals, or the uncollected invoices, for the
- *  tab's filters, with an Excel export of all of them. */
+/** Side panel behind a Sales Collection box: the uncollected invoices for the tab's filters, with an Excel export of all of them. */
 export function CollectionDetailPanel({ kind, query, onClose }: { kind: CollectionDetailKind; query: string; onClose: () => void }) {
   const [data, setData] = useState<DetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,10 +57,7 @@ export function CollectionDetailPanel({ kind, query, onClose }: { kind: Collecti
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const exportHref =
-    kind === "adjustments"
-      ? `/api/receivables/sales-collection/detail?kind=adjustments&format=xlsx${query ? `&${query}` : ""}`
-      : `/api/receivables/uncollected/export${query ? `?${query}` : ""}`;
+  const exportHref = `/api/receivables/uncollected/export${query ? `?${query}` : ""}`;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={TITLES[kind]}>
@@ -95,55 +88,10 @@ export function CollectionDetailPanel({ kind, query, onClose }: { kind: Collecti
         <div className="flex-1 overflow-y-auto px-6 py-4">
           {error ? <p className="text-sm text-accent-red">{error}</p> : null}
           {!data && !error ? <p className="text-sm text-muted">Loading…</p> : null}
-          {data && data.byType && data.byType.length > 0 ? (
-            <div className="mb-3 flex flex-wrap gap-2">
-              {data.byType.map((t) => (
-                <span key={t.type} className="rounded-full bg-accent-blue-soft px-3 py-1 text-xs text-foreground">
-                  {t.type}: <strong>KES {formatNumber(t.amount)}</strong> ({formatNumber(t.count)})
-                </span>
-              ))}
-            </div>
-          ) : null}
           {data && data.rows.length === 0 ? <p className="text-sm text-muted">Nothing for this selection.</p> : null}
           {data && data.rows.length > 0 ? (
             <div className="overflow-x-auto rounded-lg border border-border/60">
               <table className="w-full text-xs">
-                {kind === "adjustments" ? (
-                  <>
-                    <thead>
-                      <tr>
-                        <th className={TH}>Type</th>
-                        <th className={TH}>Invoice</th>
-                        <th className={TH}>Customer</th>
-                        <th className={TH}>Principal</th>
-                        <th className={TH}>Reference</th>
-                        <th className={TH}>Memo</th>
-                        <th className={TH}>Matched on</th>
-                        <th className={`${TH} text-right`}>Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(data.rows as CollectionAdjustmentRow[]).map((r, i) => (
-                        <tr key={`${r.docNum}|${r.principal}|${r.type}|${r.reference}|${i}`}>
-                          <td className={TD}>{r.type}</td>
-                          <td className={TD}>
-                            {r.docNum}
-                            <div className="text-[11px] text-muted">{dayLabel(r.docDate)}</div>
-                          </td>
-                          <td className={TD}>
-                            {r.cardName}
-                            <div className="text-[11px] text-muted">{r.cardCode}</div>
-                          </td>
-                          <td className={TD}>{r.reportPrincipal}</td>
-                          <td className={TD}>{r.reference || "—"}</td>
-                          <td className={`${TD} max-w-[16rem] whitespace-normal`}>{r.memo || "—"}</td>
-                          <td className={TD}>{dayLabel(r.reconciledOn)}</td>
-                          <td className={`${TD} text-right font-semibold`}>{formatNumber(r.amount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </>
-                ) : (
                   <>
                     <thead>
                       <tr>
@@ -159,7 +107,7 @@ export function CollectionDetailPanel({ kind, query, onClose }: { kind: Collecti
                       </tr>
                     </thead>
                     <tbody>
-                      {(data.rows as UncollectedLine[]).map((r, i) => (
+                      {data.rows.map((r, i) => (
                         <tr key={`${r.docNum}|${r.principal}|${i}`}>
                           <td className={TD}>
                             {r.docNum}
@@ -180,7 +128,6 @@ export function CollectionDetailPanel({ kind, query, onClose }: { kind: Collecti
                       ))}
                     </tbody>
                   </>
-                )}
               </table>
             </div>
           ) : null}

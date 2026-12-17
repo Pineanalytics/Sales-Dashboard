@@ -69,7 +69,6 @@ function ReportRow({ r, total, label, muted }: { r: CollectionReportRow; total?:
       <Td align="right" className={PCT_CELL} title="Total debts as a % of the period's sales">{pctText(r.totalDebts, r.sales)}</Td>
       <AmountPct value={r.current} sales={r.sales} />
       <AmountPct value={r.pdp} sales={r.sales} />
-      <AmountPct value={r.adjustments} sales={r.sales} />
       <AmountPct value={r.uncollected} sales={r.sales} />
     </>
   );
@@ -244,7 +243,7 @@ export function SalesCollectionTab() {
         <p className="-mt-2 text-[11px] text-muted">
           Invoices dated {dayLabel(f.from)} to {dayLabel(f.to)}, with what SAP matched to them {f.asAtIsToday ? "up to today" : `up to ${dayLabel(f.asAt)}`}. Payment status is as SAP shows
           it for each invoice. Current is every payment made within {summary.rules.currentDays} days of its invoice date; PDP (Post Dated Payments) is every payment made past {summary.rules.currentDays} days of
-          its invoice date, post-dated cheques included. Credit Notes &amp; Journals is what SAP settled with a credit note, journal entry or other adjustment rather than a payment. Uncollected is what nothing in SAP has settled. Every % is of sales. Invoice, payment and unallocated-payment detail is in the Excel report.
+          its invoice date, post-dated cheques included. Current also includes credit notes and journal entries (payments moved between vans and customers) and other adjustments. Uncollected is what nothing in SAP has settled. Every % is of sales. Invoice, payment and unallocated-payment detail is in the Excel report.
         </p>
         {error ? <p className="text-xs text-accent-red">{error}</p> : null}
         {neverSynced ? (
@@ -255,14 +254,11 @@ export function SalesCollectionTab() {
           </p>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <KpiCard size="md" accent="mission" label="Total debts (Global Ageing)" value={kes(rt.totalDebts)} sublabel={`${debtsAsOf}, all invoice dates · ${pctText(rt.totalDebts, rt.sales)} of the period's sales`} />
           <KpiCard size="md" accent="revenue" label="Total sales" value={kes(rt.sales)} sublabel={`${formatNumber(t.invoices)} invoice(s) dated ${dayLabel(f.from)} to ${dayLabel(f.to)}`} />
-          <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · paid within ${summary.rules.currentDays} days of the invoice`} />
+          <KpiCard size="md" accent="growth" label="Current" value={kes(rt.current)} sublabel={`${pctText(rt.current, rt.sales)} of sales · paid within ${summary.rules.currentDays} days, incl. credit notes & journals`} />
           <KpiCard size="md" accent="quarter" label="Post Dated Payments (PDP)" value={kes(rt.pdp)} sublabel={`${pctText(rt.pdp, rt.sales)} of sales · paid past ${summary.rules.currentDays} days of the invoice`} />
-          <ClickableCard onClick={() => setDetail("adjustments")} label="View the credit notes and journals behind this figure, and export them to Excel">
-            <KpiCard size="md" accent="coverage" label="Credit Notes & Journals" value={kes(rt.adjustments)} sublabel={`${pctText(rt.adjustments, rt.sales)} of sales · settled without a payment · view & export ›`} />
-          </ClickableCard>
           <ClickableCard onClick={() => setDetail("uncollected")} label="View the uncollected invoices behind this figure, and export them to Excel">
             <KpiCard size="md" accent="mission" label="Uncollected" value={kes(rt.uncollected)} sublabel={`${pctText(rt.uncollected, rt.sales)} of sales · ${formatNumber(t.uncollectedInvoices)} invoice(s) · view & export ›`} />
           </ClickableCard>
@@ -285,8 +281,6 @@ export function SalesCollectionTab() {
               <Th align="right" className="!px-2">Current</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
               <Th align="right" className="!px-2">PDP</Th>
-              <Th align="right" className="!pl-1 !pr-2">%</Th>
-              <Th align="right" className="!px-2">Credit Notes &amp; Journals</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
               <Th align="right" className="!px-2">Uncollected</Th>
               <Th align="right" className="!pl-1 !pr-2">%</Th>
@@ -313,7 +307,7 @@ export function SalesCollectionTab() {
                   ))
                 : null}
               {summary.report.rows.length === 0 ? (
-                <tr><td colSpan={12} className="px-3 py-6 text-center text-muted">No debts or invoices for this selection.</td></tr>
+                <tr><td colSpan={10} className="px-3 py-6 text-center text-muted">No debts or invoices for this selection.</td></tr>
               ) : null}
             </tbody>
             {summary.report.rows.length > 0 ? (
@@ -327,10 +321,10 @@ export function SalesCollectionTab() {
           {detail ? <CollectionDetailPanel kind={detail} query={query} onClose={() => setDetail(null)} /> : null}
           <p className="mt-2 text-[11px] text-muted">
             Total Debts is Global Ageing&apos;s balance due plus post-dated cheques held, today and for all invoice dates; the % beside Total Sales is total debts as a % of the period&apos;s sales.
-            Current: payments made within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice. PDP (Post Dated Payments): payments made past {summary.rules.currentDays} days of the invoice date,
-            post-dated cheques included. Credit Notes &amp; Journals: the part SAP settled without a customer payment (credit notes, journal entries and other
-            adjustments matched to the invoice; each is split out in the Excel report). Uncollected: invoices with no defined payment details. Current + PDP + Credit
-            Notes &amp; Journals + Uncollected = Total Sales.
+            Current: payments made within {summary.rules.currentDays} days of the invoice date, taken from what SAP matched to each invoice, plus the credit notes
+            and journal entries matched to it (payments moved between vans and customers) and other adjustments; the Excel report splits these out. PDP (Post Dated
+            Payments): payments made past {summary.rules.currentDays} days of the invoice date, post-dated cheques included. Uncollected: invoices with no defined
+            payment details. Current + PDP + Uncollected = Total Sales.
           </p>
         </div>
       </div>

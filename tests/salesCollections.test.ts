@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  currentWithTransfers,
   topPrincipalsWithOthers,
   UNALLOCATED_PRINCIPAL,
   buildBundles,
@@ -121,9 +122,10 @@ describe("figures", () => {
   it("derives total debts, collected and net debts so sales add up", () => {
     const f = finishFigures({ ...emptyFigures(), sales: 1000, current: 600, collectedLater: 50, creditNotes: 30, journalEntries: 50, otherAdjustments: 20, uncollected: 250, pdcNotYetDue: 150, unallocatedPayments: 30 });
     expect(f.totalDebts).toBe(400);
-    expect(f.collected).toBe(500);
+    // Credit notes and journals are payments moved between vans and customers, so they are collected too.
+    expect(f.collected).toBe(600);
     expect(f.netDebts).toBe(370);
-    expect(f.collected + f.creditNotes + f.journalEntries + f.otherAdjustments + f.totalDebts).toBe(f.sales);
+    expect(f.collected + f.totalDebts).toBe(f.sales);
   });
   it("totals principal rows with distinct counts from the caller", () => {
     const a = finishFigures({ ...emptyFigures(), principal: "A", sales: 100, uncollected: 10 });
@@ -183,7 +185,7 @@ describe("Sales Collection Report", () => {
     expect(postDatedPayments({ pdc: 200, collectedLater: 50.004 })).toBe(250);
     expect(report.total).toMatchObject({ principal: "Grand Total", totalDebts: 1600, sales: 1700, uncollected: 550 });
   });
-  it("shows credit notes, journals and other adjustments so every row adds up to its sales", () => {
+  it("counts credit notes, journals and other adjustments in Current, so every row adds up to its sales", () => {
     const row = (principal: string, over: Partial<ReturnType<typeof emptyFigures>>) => finishFigures({ ...emptyFigures(), principal, ...over });
     const report = buildCollectionReport(
       [
@@ -194,23 +196,25 @@ describe("Sales Collection Report", () => {
       []
     );
     const mars = report.rows.find((r) => r.principal === "Mars")!;
-    expect(mars).toMatchObject({ sales: 1300, current: 600, pdp: 150, adjustments: 250.4, uncollected: 299.6 });
-    expect(report.rows.find((r) => r.principal === "EABL")!.adjustments).toBe(0);
-    expect(report.total.adjustments).toBe(250.4);
+    expect(mars).toMatchObject({ sales: 1300, current: 850.4, pdp: 150, uncollected: 299.6 });
+    expect(mars).not.toHaveProperty("adjustments");
+    expect(report.rows.find((r) => r.principal === "EABL")!.current).toBe(500);
+    expect(report.total.current).toBe(1350.4);
     for (const r of [...report.rows, report.total]) {
-      expect(r.current + r.pdp + r.adjustments + r.uncollected).toBeCloseTo(r.sales, 2);
+      expect(r.current + r.pdp + r.uncollected).toBeCloseTo(r.sales, 2);
     }
+    expect(currentWithTransfers({ current: 400, creditNotes: 120, journalEntries: 30, otherAdjustments: 0.4 })).toBe(550.4);
   });
 });
 
 describe("topPrincipalsWithOthers", () => {
-  const r = (principal: string, sales: number, totalDebts = 0) => ({ principal, totalDebts, sales, current: sales / 2, pdp: 1, adjustments: 2, uncollected: sales / 2 - 3, uncollectedInvoices: 1 });
+  const r = (principal: string, sales: number, totalDebts = 0) => ({ principal, totalDebts, sales, current: sales / 2 + 2, pdp: 1, uncollected: sales / 2 - 3, uncollectedInvoices: 1 });
   it("keeps the 5 largest by sales and sums the rest into Others", () => {
     const rows = [r("A", 100), r("B", 900), r("C", 50), r("D", 700), r("E", 300), r("F", 10), r("G", 0, 500), r("H", 20)];
     const view = topPrincipalsWithOthers(rows, 5);
     expect(view.top.map((x) => x.principal)).toEqual(["B", "D", "E", "A", "C"]);
     expect(view.rest.map((x) => x.principal)).toEqual(["H", "F", "G"]);
-    expect(view.others).toMatchObject({ principal: "Others", sales: 30, totalDebts: 500, current: 15, pdp: 3, adjustments: 6, uncollected: 6, uncollectedInvoices: 3 });
+    expect(view.others).toMatchObject({ principal: "Others", sales: 30, totalDebts: 500, current: 21, pdp: 3, uncollected: 6, uncollectedInvoices: 3 });
     const sum = (k: "sales" | "totalDebts" | "uncollected") => [...view.top, view.others!].reduce((s, x) => s + x[k], 0);
     for (const k of ["sales", "totalDebts", "uncollected"] as const) expect(sum(k)).toBeCloseTo(rows.reduce((s, x) => s + x[k], 0), 2);
   });
