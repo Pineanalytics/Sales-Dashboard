@@ -21,8 +21,10 @@ type OpenItemRow = {
   paymentMeans?: string | null;
   chequeNumbers?: string | null;
   paymentRemarks?: string | null;
+  // The invoice's SFA outlet name; absent from an older worker's payload.
+  sfaCustomerName?: string | null;
 };
-const PAYMENT_TEXT_FIELDS = ["paymentReference", "paymentMeans", "chequeNumbers", "paymentRemarks"] as const;
+const PAYMENT_TEXT_FIELDS = ["paymentReference", "paymentMeans", "chequeNumbers", "paymentRemarks", "sfaCustomerName"] as const;
 const optionalText = (value: unknown) => value === undefined || value === null || typeof value === "string";
 
 type PostDatedChequeRow = { customerCode: string; paymentNo: number; chequeNumber: number | null; bankCode: string | null; dueDate: string; amount: number };
@@ -103,6 +105,7 @@ export async function POST(req: NextRequest) {
         paymentMeans: row.paymentMeans ?? null,
         chequeNumbers: row.chequeNumbers ?? null,
         paymentRemarks: row.paymentRemarks ?? null,
+        sfaCustomerName: row.sfaCustomerName ?? null,
       }));
       for (let start = 0; start < convertedOpenItems.length; start += 1_000) {
         await tx.receivableOpenItem.createMany({ data: convertedOpenItems.slice(start, start + 1_000) });

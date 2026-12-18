@@ -1113,6 +1113,9 @@ model ReceivableOpenItem {
   paymentMeans     String?
   chequeNumbers    String?
   paymentRemarks   String?
+  // A/R invoices only (TransType 13): the SFA outlet name on the invoice (OINV.U_CustomerName) exactly as SAP holds it, for accounts
+  // shared by many outlets. SAP holds no SFA customer code. Null on other lines and on rows synced before it was added.
+  sfaCustomerName  String?
   updatedAt       DateTime  @updatedAt
 
   @@index([customerCode])

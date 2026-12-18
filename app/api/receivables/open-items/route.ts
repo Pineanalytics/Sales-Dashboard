@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { loadOpenItems } from "@/lib/openItemsReport";
-import { summariseOpenItems, type OpenItemsGroup, type OpenItemsSummary } from "@/lib/openItems";
+import { loadOpenItems, loadRecentSfaNames } from "@/lib/openItemsReport";
+import { sfaNameList, summariseOpenItems, withAccountSfaNames, withRecentSfaNames, type OpenItemsGroup, type OpenItemsSummary } from "@/lib/openItems";
 import { DETAIL_ROW_LIMIT } from "@/lib/salesCollections";
 import { extractToXlsxBuffer } from "@/lib/extractWorkbook";
 import type { ExtractSheet } from "@/lib/brandCustomerExtract";
@@ -25,8 +25,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const today = nairobiToday();
-    const { asOf, lines } = await loadOpenItems(today);
-    const { totals, byPrincipal, byCustomer } = summariseOpenItems(lines);
+    const { asOf, lines: ledgerLines } = await loadOpenItems(today);
+    const summarised = summariseOpenItems(ledgerLines);
+    const { totals, byPrincipal } = summarised;
+    // Accounts whose open invoices carry no SFA name (only payments, or invoices from before the name was synced) get the names on
+    // their recent invoices.
+    const unnamed = summarised.byCustomer.filter((c) => !c.sfaNames.length && c.code).map((c) => c.code!);
+    const byCustomer = withRecentSfaNames(summarised.byCustomer, await loadRecentSfaNames(unnamed, today));
+    const lines = withAccountSfaNames(ledgerLines, byCustomer);
     const payments = lines.filter((l) => l.kind === "Unallocated payment").sort((a, b) => b.amount - a.amount || b.daysOpen - a.daysOpen);
 
     if (request.nextUrl.searchParams.get("format") !== "xlsx") {
@@ -66,6 +72,8 @@ export async function GET(request: NextRequest) {
         ["Unallocated Payments", "Customer payments SAP has not applied to any invoice yet (the unapplied part of incoming payments), whatever their date."],
         ["Can Be Allocated Now", "Per customer, the lesser of their open invoices and their unallocated payments: money already received that could settle invoices now. A principal's and the total figure add up their customers."],
         ["Principal", "SAP's customer Property, as on the Global Ageing report (Unclassified when SAP has none)."],
+        ["BP Code / SAP Customer Name", "The SAP customer (billing account) code and name. SAP holds no SFA customer code, only the SFA outlet name."],
+        ["SFA Customer Name", "Open invoices: the SFA outlet name on the invoice in SAP. Customers and unallocated payments (SAP holds no SFA name on a payment): the SFA names on the account's open invoices, most owed first, or the names on its invoices of the last 180 days when it has none; blank when SFA left the name empty."],
         ["Days", "Days Open: from the posting date to today. Days Overdue: open invoices past their due date."],
         ["Payment No.", "The SAP incoming payment's document number."],
         ["Payment Reference", "From the SAP payment: its Reference field and the bank transfer reference (both, separated by /, when they differ)."],
@@ -74,16 +82,16 @@ export async function GET(request: NextRequest) {
         ["Remarks", "The payment's Remarks in SAP, or its journal remark when there are none."],
       ],
     };
-    const lineColumns = ["BP Code", "Customer", "Principal", "Document", "Posting Date", "Due Date", "Amount", "Days Open"];
+    const lineColumns = ["BP Code", "SAP Customer Name", "SFA Customer Name", "Principal", "Invoice No.", "Posting Date", "Due Date", "Amount", "Days Open"];
     const buffer = extractToXlsxBuffer([
       summary,
-      { name: "By Customer", columns: ["BP Code", "Customer", "Principal", ...GROUP_TAIL], rows: [...byCustomer.map((g) => [g.code ?? "", g.name, g.principal ?? "", ...groupCells(g)]), ["Total", "", "", ...groupCells(totals)]] },
+      { name: "By Customer", columns: ["BP Code", "SAP Customer Name", "SFA Customer Name(s)", "Principal", ...GROUP_TAIL], rows: [...byCustomer.map((g) => [g.code ?? "", g.name, sfaNameList(g.sfaNames, 50), g.principal ?? "", ...groupCells(g)]), ["Total", "", "", "", ...groupCells(totals)]] },
       { name: "By Principal", columns: ["Principal", "Customers", ...GROUP_TAIL], rows: [...byPrincipal.map((g) => [g.name, g.customers, ...groupCells(g)]), ["Total", totals.customers, ...groupCells(totals)]] },
-      { name: "Open Invoices", columns: [...lineColumns, "Days Overdue"], rows: invoices.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.principal, l.documentRef, l.postingDate, l.dueDate, l.amount, l.daysOpen, l.daysOverdue ?? ""]) },
+      { name: "Open Invoices", columns: [...lineColumns, "Days Overdue"], rows: invoices.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.sfaCustomerName, l.principal, l.documentRef, l.postingDate, l.dueDate, l.amount, l.daysOpen, l.daysOverdue ?? ""]) },
       {
         name: "Unallocated Payments",
-        columns: ["BP Code", "Customer", "Principal", "Payment No.", "Payment Reference", "Payment Means", "Cheque No.", "Remarks", "Posting Date", "Due Date", "Amount", "Days Open"],
-        rows: payments.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.principal, l.documentRef, l.paymentReference, l.paymentMeans, l.chequeNumbers, l.paymentRemarks, l.postingDate, l.dueDate, l.amount, l.daysOpen]),
+        columns: ["BP Code", "SAP Customer Name", "SFA Customer Name(s)", "Principal", "Payment No.", "Payment Reference", "Payment Means", "Cheque No.", "Remarks", "Posting Date", "Due Date", "Amount", "Days Open"],
+        rows: payments.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.sfaCustomerName, l.principal, l.documentRef, l.paymentReference, l.paymentMeans, l.chequeNumbers, l.paymentRemarks, l.postingDate, l.dueDate, l.amount, l.daysOpen]),
       },
     ]);
     return new NextResponse(new Uint8Array(buffer), {

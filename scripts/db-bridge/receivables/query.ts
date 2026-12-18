@@ -36,6 +36,8 @@ export interface SapReceivableOpenItemRow {
   paymentMeans: string | null;
   chequeNumbers: string | null;
   paymentRemarks: string | null;
+  /** A/R invoices only: OINV.U_CustomerName, the SFA outlet name on the invoice. */
+  sfaCustomerName: string | null;
 }
 
 interface PaymentDetails {
@@ -143,9 +145,11 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
         J.DueDate,
         J.TaxDate,
         J.CreatedBy,
-        (J.BalDueDeb - J.BalDueCred) AS OpenBalance
+        (J.BalDueDeb - J.BalDueCred) AS OpenBalance,
+        I.U_CustomerName AS SfaName
       FROM JDT1 J
       INNER JOIN OCRD C ON C.CardCode = J.ShortName AND C.CardType = 'C'
+      LEFT JOIN OINV I ON J.TransType = '13' AND I.DocEntry = J.CreatedBy
       WHERE ABS(J.BalDueDeb - J.BalDueCred) > 0.005
     `),
     // Post-dated cheques held: incoming-payment cheque lines (RCT1 on ORCT) not cancelled, due after today and not yet
@@ -212,6 +216,7 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
       taxDate: row.TaxDate ? new Date(row.TaxDate) : null,
       openBalance: Number(row.OpenBalance),
       ...(Number(row.TransType) === 24 ? (paymentDetails.get(Number(row.CreatedBy)) ?? NO_PAYMENT_DETAILS) : NO_PAYMENT_DETAILS),
+      sfaCustomerName: clean(row.SfaName),
     })),
   };
 }
