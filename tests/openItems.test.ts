@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summariseOpenItems, toOpenItemLine, type OpenItemInput } from "@/lib/openItems";
+import { paymentDetailsFromRow } from "../scripts/db-bridge/receivables/query";
 
 const today = "2026-12-17";
 const row = (over: Partial<OpenItemInput>): OpenItemInput => ({
@@ -16,6 +17,26 @@ describe("toOpenItemLine", () => {
     expect(toOpenItemLine(row({ transactionType: 24, openBalance: 20 }), today)).toBeNull(); // a payment with a debit balance is not unallocated money
     expect(toOpenItemLine(row({ dueDate: "2026-12-30" }), today)!.daysOverdue).toBeNull();
     expect(toOpenItemLine(row({ principal: null, customerName: null }), today)).toMatchObject({ principal: "Unclassified", customerName: "C1" });
+  });
+});
+
+describe("payment references", () => {
+  it("carries the SAP payment's reference, means, cheque numbers and remarks on unallocated payments only", () => {
+    const details = { paymentReference: " QKX12AB / FT2611 ", paymentMeans: "Bank transfer", chequeNumbers: "", paymentRemarks: "M-Pesa paybill" };
+    expect(toOpenItemLine(row({ transactionType: 24, openBalance: -400, ...details }), today)).toMatchObject({
+      paymentReference: "QKX12AB / FT2611", paymentMeans: "Bank transfer", chequeNumbers: "", paymentRemarks: "M-Pesa paybill",
+    });
+    expect(toOpenItemLine(row(details), today)).toMatchObject({ paymentReference: "", paymentMeans: "", paymentRemarks: "" }); // an invoice
+    expect(toOpenItemLine(row({ transactionType: 24, openBalance: -400 }), today)).toMatchObject({ paymentReference: "", chequeNumbers: "" }); // synced before
+  });
+
+  it("reads them from the SAP payment: both references once, every means used, remarks falling back to the journal remark", () => {
+    expect(
+      paymentDetailsFromRow({ CounterRef: "QKX12AB", TrsfrRef: "QKX12AB", CashSum: 0, CheckSum: 5000, TrsfrSum: 2000, CreditSum: 0, ChequeNumbers: "10234, 10235", Comments: null, JrnlMemo: "Incoming Payments - C1" })
+    ).toEqual({ paymentReference: "QKX12AB", paymentMeans: "Cheque, Bank transfer", chequeNumbers: "10234, 10235", paymentRemarks: "Incoming Payments - C1" });
+    expect(paymentDetailsFromRow({ CounterRef: " ", TrsfrRef: "FT2611", CashSum: 300, Comments: "  paid at\n branch " })).toEqual({
+      paymentReference: "FT2611", paymentMeans: "Cash", chequeNumbers: null, paymentRemarks: "paid at branch",
+    });
   });
 });
 

@@ -7,7 +7,23 @@ export const runtime = "nodejs";
 
 type CreditTermRow = { groupNum: number; name: string; extraDays: number; extraMonths: number };
 type CustomerRow = { customerCode: string; customerName: string; active: boolean; creditLimit: number; masterBalance: number; termGroupNum: number | null; principal: string | null; slpCode?: number | null };
-type OpenItemRow = { id: string; customerCode: string; documentRef: string | null; transactionType: number; postingDate: string; dueDate: string; taxDate: string | null; openBalance: number };
+type OpenItemRow = {
+  id: string;
+  customerCode: string;
+  documentRef: string | null;
+  transactionType: number;
+  postingDate: string;
+  dueDate: string;
+  taxDate: string | null;
+  openBalance: number;
+  // Incoming payments' details; absent from an older worker's payload.
+  paymentReference?: string | null;
+  paymentMeans?: string | null;
+  chequeNumbers?: string | null;
+  paymentRemarks?: string | null;
+};
+const PAYMENT_TEXT_FIELDS = ["paymentReference", "paymentMeans", "chequeNumbers", "paymentRemarks"] as const;
+const optionalText = (value: unknown) => value === undefined || value === null || typeof value === "string";
 
 type PostDatedChequeRow = { customerCode: string; paymentNo: number; chequeNumber: number | null; bankCode: string | null; dueDate: string; amount: number };
 
@@ -35,7 +51,7 @@ function validCustomer(row: unknown): row is CustomerRow {
 
 function validOpenItem(row: unknown): row is OpenItemRow {
   const r = row as Record<string, unknown>;
-  return !!r && typeof r.id === "string" && typeof r.customerCode === "string" && (r.documentRef === null || typeof r.documentRef === "string") && isFiniteNumber(r.transactionType) && isDate(r.postingDate) && isDate(r.dueDate) && (r.taxDate === null || isDate(r.taxDate)) && isFiniteNumber(r.openBalance);
+  return !!r && typeof r.id === "string" && typeof r.customerCode === "string" && (r.documentRef === null || typeof r.documentRef === "string") && isFiniteNumber(r.transactionType) && isDate(r.postingDate) && isDate(r.dueDate) && (r.taxDate === null || isDate(r.taxDate)) && isFiniteNumber(r.openBalance) && PAYMENT_TEXT_FIELDS.every((field) => optionalText(r[field]));
 }
 
 function validCheque(row: unknown): row is PostDatedChequeRow {
@@ -75,10 +91,18 @@ export async function POST(req: NextRequest) {
       await tx.customerCreditProfile.deleteMany();
       await tx.customerCreditProfile.createMany({ data: customers });
       const convertedOpenItems = openItems.map((row) => ({
-        ...row,
+        id: row.id,
+        customerCode: row.customerCode,
+        documentRef: row.documentRef,
+        transactionType: row.transactionType,
+        openBalance: row.openBalance,
         postingDate: new Date(row.postingDate),
         dueDate: new Date(row.dueDate),
         taxDate: row.taxDate ? new Date(row.taxDate) : null,
+        paymentReference: row.paymentReference ?? null,
+        paymentMeans: row.paymentMeans ?? null,
+        chequeNumbers: row.chequeNumbers ?? null,
+        paymentRemarks: row.paymentRemarks ?? null,
       }));
       for (let start = 0; start < convertedOpenItems.length; start += 1_000) {
         await tx.receivableOpenItem.createMany({ data: convertedOpenItems.slice(start, start + 1_000) });
