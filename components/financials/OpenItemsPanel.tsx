@@ -65,6 +65,12 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
   const t = data.totals;
   const q = query.trim().toLowerCase();
   const customers = q ? data.topCustomers.filter((c) => c.name.toLowerCase().includes(q) || (c.code ?? "").toLowerCase().includes(q)) : data.topCustomers.slice(0, 100);
+  const allPayments = data.topPayments ?? [];
+  const payments = q
+    ? allPayments.filter((l) =>
+        [l.customerName, l.customerCode, l.documentRef, l.paymentReference, l.chequeNumbers, l.paymentRemarks].some((v) => v.toLowerCase().includes(q))
+      )
+    : allPayments.slice(0, 100);
   const asOf = data.asOf ? new Date(data.asOf).toLocaleString("en-KE", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "not synced yet";
 
   return (
@@ -118,7 +124,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search customer or BP code…"
+                placeholder="Search customer, BP code or reference…"
                 aria-label="Search customers"
                 className="w-56 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-foreground outline-none focus:border-secondary-blue"
               />
@@ -145,6 +151,57 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
                 {customers.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-3 py-6 text-center text-muted">No customers match.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mb-2 mt-5 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground">Unallocated payments · largest first</h3>
+            <span className="text-[11px] text-muted">
+              {q
+                ? `${formatNumber(payments.length)} match(es) among the largest ${formatNumber(allPayments.length)}`
+                : `Largest ${formatNumber(payments.length)} of ${formatNumber(data.paymentCount ?? allPayments.length)} · all in the Excel export`}
+            </span>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-border/60">
+            <table className="w-full text-xs">
+              <thead>
+                <tr>
+                  <th className={TH}>Customer</th>
+                  <th className={TH}>Payment No.</th>
+                  <th className={TH}>Reference</th>
+                  <th className={TH}>Means</th>
+                  <th className={TH}>Cheque No.</th>
+                  <th className={TH}>Remarks</th>
+                  <th className={TH}>Date</th>
+                  <th className={`${TH} text-right`}>Unallocated</th>
+                  <th className={`${TH} text-right`}>Days</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map((l, i) => (
+                  <tr key={`${l.customerCode}-${l.documentRef}-${i}`}>
+                    <td className={TD}>
+                      {l.customerName}
+                      <div className="text-[11px] text-muted">
+                        {l.customerCode} · {l.principal}
+                      </div>
+                    </td>
+                    <td className={TD}>{l.documentRef || "—"}</td>
+                    <td className={`${TD} break-all`}>{l.paymentReference || "—"}</td>
+                    <td className={TD}>{l.paymentMeans || "—"}</td>
+                    <td className={TD}>{l.chequeNumbers || "—"}</td>
+                    <td className={`${TD} max-w-[16rem] text-muted`}>{l.paymentRemarks || "—"}</td>
+                    <td className={`${TD} whitespace-nowrap`}>{l.postingDate}</td>
+                    <td className={`${TD} text-right font-semibold`}>{formatNumber(l.amount)}</td>
+                    <td className={`${TD} text-right text-muted`}>{formatNumber(l.daysOpen)}</td>
+                  </tr>
+                ))}
+                {payments.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="px-3 py-6 text-center text-muted">{q ? "No payments match." : "No unallocated payments."}</td>
                   </tr>
                 ) : null}
               </tbody>

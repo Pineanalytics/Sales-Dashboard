@@ -9,8 +9,9 @@ const day = (v: Date) => v.toISOString().slice(0, 10);
  *  and Global Ageing principal; and when that ledger was last synced. */
 export async function loadOpenItems(today: string): Promise<{ asOf: string | null; lines: OpenItemLine[] }> {
   const [rows, synced] = await Promise.all([
-    prisma.$queryRaw<{ customerCode: string; customerName: string | null; principal: string | null; documentRef: string | null; transactionType: number; postingDate: Date; dueDate: Date; openBalance: number }[]>(Prisma.sql`
-      SELECT o."customerCode", c."customerName", c.principal, o."documentRef", o."transactionType", o."postingDate", o."dueDate", o."openBalance"
+    prisma.$queryRaw<{ customerCode: string; customerName: string | null; principal: string | null; documentRef: string | null; transactionType: number; postingDate: Date; dueDate: Date; openBalance: number; paymentReference: string | null; paymentMeans: string | null; chequeNumbers: string | null; paymentRemarks: string | null }[]>(Prisma.sql`
+      SELECT o."customerCode", c."customerName", c.principal, o."documentRef", o."transactionType", o."postingDate", o."dueDate", o."openBalance",
+        o."paymentReference", o."paymentMeans", o."chequeNumbers", o."paymentRemarks"
       FROM "ReceivableOpenItem" o
       LEFT JOIN "CustomerCreditProfile" c ON c."customerCode" = o."customerCode"
       WHERE (o."transactionType" = ${OPEN_INVOICE_TYPE} AND o."openBalance" > 0.005)
@@ -31,6 +32,10 @@ export async function loadOpenItems(today: string): Promise<{ asOf: string | nul
           postingDate: day(r.postingDate),
           dueDate: day(r.dueDate),
           openBalance: Number(r.openBalance),
+          paymentReference: r.paymentReference,
+          paymentMeans: r.paymentMeans,
+          chequeNumbers: r.chequeNumbers,
+          paymentRemarks: r.paymentRemarks,
         },
         today
       )

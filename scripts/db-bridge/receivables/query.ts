@@ -31,7 +31,56 @@ export interface SapReceivableOpenItemRow {
   // JDT1.TaxDate — see ReceivableOpenItem.taxDate's schema comment.
   taxDate: Date | null;
   openBalance: number;
+  /** Incoming payments only: see ReceivableOpenItem.paymentReference in the schema. */
+  paymentReference: string | null;
+  paymentMeans: string | null;
+  chequeNumbers: string | null;
+  paymentRemarks: string | null;
 }
+
+interface PaymentDetails {
+  paymentReference: string | null;
+  paymentMeans: string | null;
+  chequeNumbers: string | null;
+  paymentRemarks: string | null;
+}
+
+const NO_PAYMENT_DETAILS: PaymentDetails = { paymentReference: null, paymentMeans: null, chequeNumbers: null, paymentRemarks: null };
+const clean = (v: unknown): string | null => {
+  const s = v === null || v === undefined ? "" : String(v).replace(/\s+/g, " ").trim();
+  return s ? s : null;
+};
+
+/** The payment's references for display: SAP's Reference (CounterRef) and the bank transfer reference, each once. */
+export function paymentDetailsFromRow(row: Record<string, unknown>): PaymentDetails {
+  const refs = [...new Set([clean(row.CounterRef), clean(row.TrsfrRef)].filter((v): v is string => v !== null))];
+  const means = [
+    [Number(row.CashSum) || 0, "Cash"],
+    [Number(row.CheckSum) || 0, "Cheque"],
+    [Number(row.TrsfrSum) || 0, "Bank transfer"],
+    [Number(row.CreditSum) || 0, "Credit card"],
+  ]
+    .filter(([amount]) => Math.abs(amount as number) > 0.005)
+    .map(([, label]) => label as string);
+  return {
+    paymentReference: refs.length ? refs.join(" / ") : null,
+    paymentMeans: means.length ? means.join(", ") : null,
+    chequeNumbers: clean(row.ChequeNumbers),
+    paymentRemarks: clean(row.Comments) ?? clean(row.JrnlMemo),
+  };
+}
+
+// The incoming payments behind open payment lines (JDT1.CreatedBy = ORCT.DocEntry for TransType 24), with their cheque numbers.
+const PAYMENT_DETAILS_QUERY = `
+  SELECT P.DocEntry, P.CounterRef, P.TrsfrRef, P.CashSum, P.CheckSum, P.TrsfrSum, P.CreditSum, P.Comments, P.JrnlMemo,
+    STUFF((SELECT ', ' + CAST(C.CheckNum AS nvarchar(20)) FROM RCT1 C WHERE C.DocNum = P.DocEntry FOR XML PATH('')), 1, 2, '') AS ChequeNumbers
+  FROM ORCT P
+  WHERE P.DocEntry IN (
+    SELECT J.CreatedBy FROM JDT1 J
+    INNER JOIN OCRD C ON C.CardCode = J.ShortName AND C.CardType = 'C'
+    WHERE J.TransType = '24' AND ABS(J.BalDueDeb - J.BalDueCred) > 0.005
+  )
+`;
 
 export interface SapPostDatedChequeRow {
   customerCode: string;
@@ -93,6 +142,7 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
         J.RefDate,
         J.DueDate,
         J.TaxDate,
+        J.CreatedBy,
         (J.BalDueDeb - J.BalDueCred) AS OpenBalance
       FROM JDT1 J
       INNER JOIN OCRD C ON C.CardCode = J.ShortName AND C.CardType = 'C'
@@ -109,6 +159,15 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
       WHERE P.Canceled = 'N' AND C.DueDate > CAST(GETDATE() AS date) AND D.CheckKey IS NULL AND ABS(C.CheckSum) > 0.005
     `),
   ]);
+
+  // Payment references are extra detail: if SAP refuses this read, the open items are still saved, without them.
+  const paymentDetails = new Map<number, PaymentDetails>();
+  try {
+    const result = await pool.request().query(PAYMENT_DETAILS_QUERY);
+    for (const row of result.recordset) paymentDetails.set(Number(row.DocEntry), paymentDetailsFromRow(row));
+  } catch (error) {
+    console.error("[receivables-sync] Payment references could not be read; open items are saved without them:", error);
+  }
 
   const principalByCustomer = new Map<string, string>();
   for (const row of propertyResult.recordset) {
@@ -152,6 +211,7 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
       dueDate: new Date(row.DueDate),
       taxDate: row.TaxDate ? new Date(row.TaxDate) : null,
       openBalance: Number(row.OpenBalance),
+      ...(Number(row.TransType) === 24 ? (paymentDetails.get(Number(row.CreatedBy)) ?? NO_PAYMENT_DETAILS) : NO_PAYMENT_DETAILS),
     })),
   };
 }

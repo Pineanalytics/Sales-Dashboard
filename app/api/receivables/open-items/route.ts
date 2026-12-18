@@ -10,8 +10,9 @@ import { nairobiToday } from "@/lib/salesRange";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Customers sent to the screen; the Excel export lists every one. */
+/** Customers and payments sent to the screen; the Excel export lists every one. */
 const SCREEN_CUSTOMERS = 300;
+const SCREEN_PAYMENTS = 300;
 const GROUP_TAIL = ["Open Invoices", "Open Invoice Count", "Unallocated Payments", "Unallocated Payment Count", "Can Be Allocated Now", "Net (Invoices - Payments)", "Oldest Open Invoice (Days)", "Oldest Unallocated Payment (Days)"];
 const groupCells = (g: OpenItemsGroup) => [g.openInvoices, g.openInvoiceCount, g.unallocated, g.unallocatedCount, g.allocatable, g.net, g.oldestInvoiceDays, g.oldestPaymentDays];
 
@@ -26,14 +27,22 @@ export async function GET(request: NextRequest) {
     const today = nairobiToday();
     const { asOf, lines } = await loadOpenItems(today);
     const { totals, byPrincipal, byCustomer } = summariseOpenItems(lines);
+    const payments = lines.filter((l) => l.kind === "Unallocated payment").sort((a, b) => b.amount - a.amount || b.daysOpen - a.daysOpen);
 
     if (request.nextUrl.searchParams.get("format") !== "xlsx") {
-      const body: OpenItemsSummary = { asOf, totals, byPrincipal, topCustomers: byCustomer.slice(0, SCREEN_CUSTOMERS), customerCount: byCustomer.length };
+      const body: OpenItemsSummary = {
+        asOf,
+        totals,
+        byPrincipal,
+        topCustomers: byCustomer.slice(0, SCREEN_CUSTOMERS),
+        customerCount: byCustomer.length,
+        topPayments: payments.slice(0, SCREEN_PAYMENTS),
+        paymentCount: payments.length,
+      };
       return NextResponse.json(body);
     }
 
     const invoices = lines.filter((l) => l.kind === "Open invoice").sort((a, b) => b.daysOpen - a.daysOpen || b.amount - a.amount);
-    const payments = lines.filter((l) => l.kind === "Unallocated payment").sort((a, b) => b.amount - a.amount || b.daysOpen - a.daysOpen);
     const cut = (rows: unknown[]) => (rows.length > DETAIL_ROW_LIMIT ? [["", `Shows the first ${DETAIL_ROW_LIMIT.toLocaleString("en-KE")} rows; the totals cover everything.`]] : []);
     const summary: ExtractSheet = {
       name: "Summary",
@@ -58,6 +67,11 @@ export async function GET(request: NextRequest) {
         ["Can Be Allocated Now", "Per customer, the lesser of their open invoices and their unallocated payments: money already received that could settle invoices now. A principal's and the total figure add up their customers."],
         ["Principal", "SAP's customer Property, as on the Global Ageing report (Unclassified when SAP has none)."],
         ["Days", "Days Open: from the posting date to today. Days Overdue: open invoices past their due date."],
+        ["Payment No.", "The SAP incoming payment's document number."],
+        ["Payment Reference", "From the SAP payment: its Reference field and the bank transfer reference (both, separated by /, when they differ)."],
+        ["Payment Means", "How the payment was received in SAP: Cash, Cheque, Bank transfer or Credit card (more than one when split)."],
+        ["Cheque No.", "The cheque numbers on the payment, if it was paid by cheque."],
+        ["Remarks", "The payment's Remarks in SAP, or its journal remark when there are none."],
       ],
     };
     const lineColumns = ["BP Code", "Customer", "Principal", "Document", "Posting Date", "Due Date", "Amount", "Days Open"];
@@ -66,7 +80,11 @@ export async function GET(request: NextRequest) {
       { name: "By Customer", columns: ["BP Code", "Customer", "Principal", ...GROUP_TAIL], rows: [...byCustomer.map((g) => [g.code ?? "", g.name, g.principal ?? "", ...groupCells(g)]), ["Total", "", "", ...groupCells(totals)]] },
       { name: "By Principal", columns: ["Principal", "Customers", ...GROUP_TAIL], rows: [...byPrincipal.map((g) => [g.name, g.customers, ...groupCells(g)]), ["Total", totals.customers, ...groupCells(totals)]] },
       { name: "Open Invoices", columns: [...lineColumns, "Days Overdue"], rows: invoices.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.principal, l.documentRef, l.postingDate, l.dueDate, l.amount, l.daysOpen, l.daysOverdue ?? ""]) },
-      { name: "Unallocated Payments", columns: lineColumns, rows: payments.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.principal, l.documentRef, l.postingDate, l.dueDate, l.amount, l.daysOpen]) },
+      {
+        name: "Unallocated Payments",
+        columns: ["BP Code", "Customer", "Principal", "Payment No.", "Payment Reference", "Payment Means", "Cheque No.", "Remarks", "Posting Date", "Due Date", "Amount", "Days Open"],
+        rows: payments.slice(0, DETAIL_ROW_LIMIT).map((l) => [l.customerCode, l.customerName, l.principal, l.documentRef, l.paymentReference, l.paymentMeans, l.chequeNumbers, l.paymentRemarks, l.postingDate, l.dueDate, l.amount, l.daysOpen]),
+      },
     ]);
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,

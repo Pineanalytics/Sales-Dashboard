@@ -23,6 +23,12 @@ export interface OpenItemLine {
   daysOpen: number;
   /** Open invoices only: days past the due date; null when not yet due. */
   daysOverdue: number | null;
+  /** Unallocated payments only, from the SAP payment (blank otherwise): its Reference and transfer reference, how it was paid, its
+   *  cheque numbers and its remarks. */
+  paymentReference: string;
+  paymentMeans: string;
+  chequeNumbers: string;
+  paymentRemarks: string;
 }
 
 export interface OpenItemsGroup {
@@ -49,6 +55,9 @@ export interface OpenItemsSummary {
   byPrincipal: OpenItemsGroup[];
   topCustomers: OpenItemsGroup[];
   customerCount: number;
+  /** The largest unallocated payments with their references (the Excel export lists every one). */
+  topPayments: OpenItemLine[];
+  paymentCount: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -63,6 +72,10 @@ export interface OpenItemInput {
   postingDate: string;
   dueDate: string;
   openBalance: number;
+  paymentReference?: string | null;
+  paymentMeans?: string | null;
+  chequeNumbers?: string | null;
+  paymentRemarks?: string | null;
 }
 
 /** An open journal line as an open invoice or an unallocated payment; null for any other kind of line (or the wrong sign). */
@@ -84,6 +97,10 @@ export function toOpenItemLine(r: OpenItemInput, today: string): OpenItemLine | 
     amount: round2(Math.abs(r.openBalance)),
     daysOpen: Math.max(0, days(r.postingDate)),
     daysOverdue: isInvoice && overdue > 0 ? overdue : null,
+    paymentReference: isPayment ? r.paymentReference?.trim() || "" : "",
+    paymentMeans: isPayment ? r.paymentMeans?.trim() || "" : "",
+    chequeNumbers: isPayment ? r.chequeNumbers?.trim() || "" : "",
+    paymentRemarks: isPayment ? r.paymentRemarks?.trim() || "" : "",
   };
 }
 

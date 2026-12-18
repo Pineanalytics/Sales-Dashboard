@@ -1106,6 +1106,13 @@ model ReceivableOpenItem {
   // back to postingDate for any row missing it.
   taxDate         DateTime? @db.Date
   openBalance     Float
+  // Incoming payments only (TransType 24), from the payment itself (ORCT): its Reference and transfer reference, how it was paid
+  // (cash, cheque, bank transfer, credit card), its cheque numbers (RCT1) and its remarks. Null on every other line and on rows
+  // synced before these were added. Shown on Sales Collection's Unallocated Payments report.
+  paymentReference String?
+  paymentMeans     String?
+  chequeNumbers    String?
+  paymentRemarks   String?
   updatedAt       DateTime  @updatedAt
 
   @@index([customerCode])
