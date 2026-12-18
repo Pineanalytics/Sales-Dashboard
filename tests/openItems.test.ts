@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sfaNameList, summariseOpenItems, toOpenItemLine, withAccountSfaNames, withRecentSfaNames, type OpenItemInput } from "@/lib/openItems";
+import { sfaNameList, summariseOpenItems, toOpenItemLine, withRecentSfaNames, type OpenItemInput } from "@/lib/openItems";
 import { paymentDetailsFromRow } from "../scripts/db-bridge/receivables/query";
 
 const today = "2026-12-17";
@@ -33,7 +33,8 @@ describe("payment references", () => {
   it("reads M-Pesa (card) payments from the SFA app: the voucher number as reference, the card's name as means, hash remarks skipped", () => {
     const cards = new Map([[26, "MPESA TILL 5123"]]);
     const mpesa = { DocNum: 835776, Ref1: "ULIKI771RC", CreditSum: 40802, Vouchers: "ULIKI771RC", CardCodes: "26", Comments: "8391c791a69447674328e4f1efee3f97b0d2e411a2feae08767b436288ab0604", JrnlMemo: "Payment from Cash Customer-Benrodgers;" };
-    expect(paymentDetailsFromRow(mpesa, cards)).toEqual({ paymentReference: "ULIKI771RC", paymentMeans: "MPESA TILL 5123", chequeNumbers: null, paymentRemarks: "Payment from Cash Customer-Benrodgers;" });
+    expect(paymentDetailsFromRow({ ...mpesa, AppliedSfaNames: "Benrodgers Shop (0711)" }, cards)).toMatchObject({ appliedSfaNames: "Benrodgers Shop (0711)" });
+    expect(paymentDetailsFromRow(mpesa, cards)).toEqual({ appliedSfaNames: null, paymentReference: "ULIKI771RC", paymentMeans: "MPESA TILL 5123", chequeNumbers: null, paymentRemarks: "Payment from Cash Customer-Benrodgers;" });
     // Ref1 that is only the payment number is not a reference; an unnamed card reads "Credit card".
     expect(paymentDetailsFromRow({ DocNum: 835778, Ref1: "835778", CreditSum: 1070, Vouchers: "ULI9X6YSSM", CardCodes: "22", JrnlMemo: "Incoming Payments - C-60011" }, cards)).toMatchObject({ paymentReference: "ULI9X6YSSM", paymentMeans: "Credit card" });
     expect(paymentDetailsFromRow({ DocNum: 9, Ref1: "MP-77", CashSum: 100, CreditSum: 50, Vouchers: "QX1, QX2", CardCodes: "26,26" }, cards)).toMatchObject({ paymentReference: "QX1 / QX2 / MP-77", paymentMeans: "Cash, MPESA TILL 5123" });
@@ -42,8 +43,9 @@ describe("payment references", () => {
   it("reads them from the SAP payment: both references once, every means used, remarks falling back to the journal remark", () => {
     expect(
       paymentDetailsFromRow({ CounterRef: "QKX12AB", TrsfrRef: "QKX12AB", CashSum: 0, CheckSum: 5000, TrsfrSum: 2000, CreditSum: 0, ChequeNumbers: "10234, 10235", Comments: null, JrnlMemo: "Incoming Payments - C1" })
-    ).toEqual({ paymentReference: "QKX12AB", paymentMeans: "Cheque, Bank transfer", chequeNumbers: "10234, 10235", paymentRemarks: "Incoming Payments - C1" });
+    ).toEqual({ appliedSfaNames: null, paymentReference: "QKX12AB", paymentMeans: "Cheque, Bank transfer", chequeNumbers: "10234, 10235", paymentRemarks: "Incoming Payments - C1" });
     expect(paymentDetailsFromRow({ CounterRef: " ", TrsfrRef: "FT2611", CashSum: 300, Comments: "  paid at\n branch " })).toEqual({
+      appliedSfaNames: null,
       paymentReference: "FT2611", paymentMeans: "Cash", chequeNumbers: null, paymentRemarks: "paid at branch",
     });
   });
@@ -52,16 +54,15 @@ describe("payment references", () => {
 describe("customer names", () => {
   it("keeps the invoice's SFA outlet name (without its trailing contact) on open invoices only", () => {
     expect(toOpenItemLine(row({ sfaCustomerName: " Kamau Shop (0722 000111) " }), today)).toMatchObject({ customerName: "Shop One", sfaCustomerName: "Kamau Shop" });
-    expect(toOpenItemLine(row({ transactionType: 24, openBalance: -10, sfaCustomerName: "Kamau Shop" }), today)!.sfaCustomerName).toBe("");
     expect(toOpenItemLine(row({}), today)!.sfaCustomerName).toBe("");
   });
 
-  it("lists an account's SFA names by amount owed, gives payments their account's names, and falls back to recent invoices", () => {
+  it("lists an account's SFA names by amount owed and falls back to recent invoices; a payment keeps only the names of invoices it paid", () => {
     const lines = [
       row({ sfaCustomerName: "Kamau Shop", openBalance: 100 }),
       row({ sfaCustomerName: "WANJIKU  STORES", openBalance: 900 }),
       row({ sfaCustomerName: "Wanjiku Stores", openBalance: 50 }),
-      row({ transactionType: 24, openBalance: -400 }),
+      row({ transactionType: 24, openBalance: -400, sfaCustomerName: "Kamau Shop (0722 1); Kamau shop; Otieno Kiosk" }),
       row({ customerCode: "C9", customerName: "Cash Account", transactionType: 24, openBalance: -70 }),
     ].map((r) => toOpenItemLine(r, today)!);
     const s = summariseOpenItems(lines);
@@ -70,9 +71,8 @@ describe("customer names", () => {
     const named = withRecentSfaNames(s.byCustomer, new Map([["C9", ["Otieno Kiosk"]], ["C1", ["Ignored"]]]));
     expect(named.find((c) => c.code === "C9")!.sfaNames).toEqual(["Otieno Kiosk"]);
     expect(named.find((c) => c.code === "C1")!.sfaNames).toEqual(["WANJIKU  STORES", "Kamau Shop"]);
-    const withNames = withAccountSfaNames(lines, named);
-    expect(withNames.filter((l) => l.kind === "Unallocated payment").map((l) => l.sfaCustomerName)).toEqual(["WANJIKU  STORES; Kamau Shop", "Otieno Kiosk"]);
-    expect(withNames[0].sfaCustomerName).toBe("Kamau Shop");
+    // Payments: the names SAP links them to through the invoices they paid, each once; blank when wholly on account.
+    expect(lines.filter((l) => l.kind === "Unallocated payment").map((l) => l.sfaCustomerName)).toEqual(["Kamau Shop; Otieno Kiosk", ""]);
     expect(sfaNameList(["a", "b", "c", "d"], 2)).toBe("a; b (+2 more)");
   });
 });

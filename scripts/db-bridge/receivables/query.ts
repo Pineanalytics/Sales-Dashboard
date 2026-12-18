@@ -36,18 +36,20 @@ export interface SapReceivableOpenItemRow {
   paymentMeans: string | null;
   chequeNumbers: string | null;
   paymentRemarks: string | null;
-  /** A/R invoices only: OINV.U_CustomerName, the SFA outlet name on the invoice. */
+  /** A/R invoices: OINV.U_CustomerName, the SFA outlet name on the invoice. Incoming payments: the SFA names on the invoices the same
+   *  payment was applied to (RCT2), joined by "; "; null when it went wholly on account (SAP then links it to no outlet). */
   sfaCustomerName: string | null;
 }
 
 interface PaymentDetails {
+  appliedSfaNames: string | null;
   paymentReference: string | null;
   paymentMeans: string | null;
   chequeNumbers: string | null;
   paymentRemarks: string | null;
 }
 
-const NO_PAYMENT_DETAILS: PaymentDetails = { paymentReference: null, paymentMeans: null, chequeNumbers: null, paymentRemarks: null };
+const NO_PAYMENT_DETAILS: PaymentDetails = { appliedSfaNames: null, paymentReference: null, paymentMeans: null, chequeNumbers: null, paymentRemarks: null };
 const clean = (v: unknown): string | null => {
   const s = v === null || v === undefined ? "" : String(v).replace(/\s+/g, " ").trim();
   return s ? s : null;
@@ -76,6 +78,7 @@ export function paymentDetailsFromRow(row: Record<string, unknown>, cardNames: R
     .flatMap(([, labels]) => labels as string[]);
   const comments = clean(row.Comments);
   return {
+    appliedSfaNames: clean(row.AppliedSfaNames),
     paymentReference: refs.length ? refs.join(" / ") : null,
     paymentMeans: means.length ? means.join(", ") : null,
     chequeNumbers: clean(row.ChequeNumbers),
@@ -89,7 +92,10 @@ const PAYMENT_DETAILS_QUERY = `
     STUFF((SELECT ', ' + CAST(C.CheckNum AS nvarchar(20)) FROM RCT1 C WHERE C.DocNum = P.DocEntry FOR XML PATH('')), 1, 2, '') AS ChequeNumbers,
     STUFF((SELECT ', ' + LTRIM(RTRIM(V.VoucherNum)) FROM RCT3 V WHERE V.DocNum = P.DocEntry AND LTRIM(RTRIM(ISNULL(V.VoucherNum, ''))) <> ''
            FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') AS Vouchers,
-    STUFF((SELECT ',' + CAST(V.CreditCard AS nvarchar(10)) FROM RCT3 V WHERE V.DocNum = P.DocEntry FOR XML PATH('')), 1, 1, '') AS CardCodes
+    STUFF((SELECT ',' + CAST(V.CreditCard AS nvarchar(10)) FROM RCT3 V WHERE V.DocNum = P.DocEntry FOR XML PATH('')), 1, 1, '') AS CardCodes,
+    STUFF((SELECT DISTINCT '; ' + LTRIM(RTRIM(I.U_CustomerName)) FROM RCT2 A INNER JOIN OINV I ON I.DocEntry = A.DocEntry
+           WHERE A.DocNum = P.DocEntry AND A.InvType = '13' AND LTRIM(RTRIM(ISNULL(I.U_CustomerName, ''))) <> ''
+           FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') AS AppliedSfaNames
   FROM ORCT P
   WHERE P.DocEntry IN (
     SELECT J.CreatedBy FROM JDT1 J
@@ -97,6 +103,9 @@ const PAYMENT_DETAILS_QUERY = `
     WHERE J.TransType = '24' AND ABS(J.BalDueDeb - J.BalDueCred) > 0.005
   )
 `;
+
+/** The payment columns stored on an open item (the applied invoices' SFA names go in sfaCustomerName instead). */
+const paymentFields = (d: PaymentDetails) => ({ paymentReference: d.paymentReference, paymentMeans: d.paymentMeans, chequeNumbers: d.chequeNumbers, paymentRemarks: d.paymentRemarks });
 
 export interface SapPostDatedChequeRow {
   customerCode: string;
@@ -239,8 +248,8 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
       dueDate: new Date(row.DueDate),
       taxDate: row.TaxDate ? new Date(row.TaxDate) : null,
       openBalance: Number(row.OpenBalance),
-      ...(Number(row.TransType) === 24 ? (paymentDetails.get(Number(row.CreatedBy)) ?? NO_PAYMENT_DETAILS) : NO_PAYMENT_DETAILS),
-      sfaCustomerName: clean(row.SfaName),
+      ...paymentFields(Number(row.TransType) === 24 ? (paymentDetails.get(Number(row.CreatedBy)) ?? NO_PAYMENT_DETAILS) : NO_PAYMENT_DETAILS),
+      sfaCustomerName: Number(row.TransType) === 24 ? (paymentDetails.get(Number(row.CreatedBy))?.appliedSfaNames ?? null) : clean(row.SfaName),
     })),
   };
 }

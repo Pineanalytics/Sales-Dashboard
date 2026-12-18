@@ -16,7 +16,8 @@ export interface OpenItemLine {
   /** SAP's customer (billing account) name, OCRD.CardName. */
   customerName: string;
   /** The SFA outlet name. Open invoices: the one on the invoice (SAP's U_CustomerName, without its trailing "(contact)"). Unallocated
-   *  payments: SAP holds none on a payment, so the account's SFA names (see OpenItemsGroup.sfaNames), joined by "; ". Blank when none. */
+   *  payments: SAP holds none on a payment, so the names on the invoices the same payment was applied to, joined by "; "; blank when it
+   *  went wholly on account (SAP then ties it to no outlet). Never the account's whole list. */
   sfaCustomerName: string;
   /** SAP's customer Property, as the Global Ageing report names it. */
   principal: string;
@@ -88,6 +89,16 @@ export interface OpenItemInput {
   sfaCustomerName?: string | null;
 }
 
+/** The SFA outlet names in a stored value ("; " between names on a payment), each without its trailing "(contact)", each once. */
+function sfaNames(value: string | null): string[] {
+  const seen = new Map<string, string>();
+  for (const part of (value ?? "").split(";")) {
+    const name = splitSfaCustomer(part, "").sfaCustomer;
+    if (name && !seen.has(lineCustomerKey(name))) seen.set(lineCustomerKey(name), name);
+  }
+  return [...seen.values()];
+}
+
 /** An open journal line as an open invoice or an unallocated payment; null for any other kind of line (or the wrong sign). */
 export function toOpenItemLine(r: OpenItemInput, today: string): OpenItemLine | null {
   const isInvoice = r.transactionType === OPEN_INVOICE_TYPE && r.openBalance > 0.005;
@@ -100,7 +111,7 @@ export function toOpenItemLine(r: OpenItemInput, today: string): OpenItemLine | 
     kind: isInvoice ? "Open invoice" : "Unallocated payment",
     customerCode: r.customerCode,
     customerName: r.customerName?.trim() || r.customerCode,
-    sfaCustomerName: isInvoice ? splitSfaCustomer(r.sfaCustomerName ?? null, "").sfaCustomer : "",
+    sfaCustomerName: sfaNames(r.sfaCustomerName ?? null).join("; "),
     principal: r.principal?.trim() || "Unclassified",
     documentRef: r.documentRef?.trim() || "",
     postingDate: r.postingDate,
@@ -180,11 +191,7 @@ export function sfaNameList(names: string[], max: number): string {
   return names.length > max ? `${names.slice(0, max).join("; ")} (+${names.length - max} more)` : names.join("; ");
 }
 
-/** Payments carry no SFA name in SAP: give each unallocated payment its account's SFA names (the first ten). */
-export function withAccountSfaNames(lines: OpenItemLine[], byCustomer: OpenItemsGroup[]): OpenItemLine[] {
-  const names = new Map(byCustomer.map((c) => [c.code ?? "", c.sfaNames]));
-  return lines.map((l) => (l.kind === "Unallocated payment" ? { ...l, sfaCustomerName: sfaNameList(names.get(l.customerCode) ?? [], 10) } : l));
-}
+
 
 /** Customers first (allocatable = the lesser of their two sides), then principals and the total add up their customers. Customers are
  *  ordered by what can be applied now, then by unallocated payments, then by open invoices. */
