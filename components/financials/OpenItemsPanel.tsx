@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatNumber } from "@/lib/format";
-import type { OpenItemsGroup, OpenItemsSummary } from "@/lib/openItems";
+import { sfaNameList, type OpenItemsGroup, type OpenItemsSummary } from "@/lib/openItems";
 
 const TH = "sticky top-0 bg-background-elevated px-2 py-1.5 text-left font-semibold text-muted-strong";
 const TD = "border-t border-border/40 px-2 py-1.5 align-top";
@@ -64,11 +64,13 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
 
   const t = data.totals;
   const q = query.trim().toLowerCase();
-  const customers = q ? data.topCustomers.filter((c) => c.name.toLowerCase().includes(q) || (c.code ?? "").toLowerCase().includes(q)) : data.topCustomers.slice(0, 100);
+  const customers = q
+    ? data.topCustomers.filter((c) => [c.name, c.code ?? "", ...(c.sfaNames ?? [])].some((v) => v.toLowerCase().includes(q)))
+    : data.topCustomers.slice(0, 100);
   const allPayments = data.topPayments ?? [];
   const payments = q
     ? allPayments.filter((l) =>
-        [l.customerName, l.customerCode, l.documentRef, l.paymentReference, l.chequeNumbers, l.paymentRemarks].some((v) => v.toLowerCase().includes(q))
+        [l.customerName, l.customerCode, l.sfaCustomerName ?? "", l.documentRef, l.paymentReference, l.chequeNumbers, l.paymentRemarks].some((v) => v.toLowerCase().includes(q))
       )
     : allPayments.slice(0, 100);
   const asOf = data.asOf ? new Date(data.asOf).toLocaleString("en-KE", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "not synced yet";
@@ -124,7 +126,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search customer, BP code or reference…"
+                placeholder="Search SAP / SFA name, BP code or reference…"
                 aria-label="Search customers"
                 className="w-56 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-foreground outline-none focus:border-secondary-blue"
               />
@@ -132,7 +134,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
           </div>
           <div className="overflow-x-auto rounded-lg border border-border/60">
             <table className="w-full text-xs">
-              <Head first="Customer" />
+              <Head first="Customer (SAP · SFA)" />
               <tbody>
                 {customers.map((g) => (
                   <GroupRow
@@ -144,6 +146,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
                         <div className="text-[11px] text-muted">
                           {g.code} · {g.principal}
                         </div>
+                        {g.sfaNames?.length ? <div className="text-[11px] text-secondary-blue">SFA: {sfaNameList(g.sfaNames, 3)}</div> : null}
                       </>
                     }
                   />
@@ -169,7 +172,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
             <table className="w-full text-xs">
               <thead>
                 <tr>
-                  <th className={TH}>Customer</th>
+                  <th className={TH}>Customer (SAP · SFA)</th>
                   <th className={TH}>Payment No.</th>
                   <th className={TH}>Reference</th>
                   <th className={TH}>Means</th>
@@ -188,6 +191,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
                       <div className="text-[11px] text-muted">
                         {l.customerCode} · {l.principal}
                       </div>
+                      {l.sfaCustomerName ? <div className="text-[11px] text-secondary-blue">SFA: {l.sfaCustomerName}</div> : null}
                     </td>
                     <td className={TD}>{l.documentRef || "—"}</td>
                     <td className={`${TD} break-all`}>{l.paymentReference || "—"}</td>

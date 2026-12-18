@@ -6,12 +6,18 @@
 export const OPEN_INVOICE_TYPE = 13; // A/R invoice
 export const PAYMENT_TYPE = 24; // incoming payment
 
+import { lineCustomerKey, splitSfaCustomer } from "@/lib/salesLines";
+
 export type OpenItemKind = "Open invoice" | "Unallocated payment";
 
 export interface OpenItemLine {
   kind: OpenItemKind;
   customerCode: string;
+  /** SAP's customer (billing account) name, OCRD.CardName. */
   customerName: string;
+  /** The SFA outlet name. Open invoices: the one on the invoice (SAP's U_CustomerName, without its trailing "(contact)"). Unallocated
+   *  payments: SAP holds none on a payment, so the account's SFA names (see OpenItemsGroup.sfaNames), joined by "; ". Blank when none. */
+  sfaCustomerName: string;
   /** SAP's customer Property, as the Global Ageing report names it. */
   principal: string;
   documentRef: string;
@@ -47,6 +53,9 @@ export interface OpenItemsGroup {
   customers: number;
   oldestInvoiceDays: number;
   oldestPaymentDays: number;
+  /** Customer groups only: the SFA outlet names on the account's open invoices (most owed first), or, when it has none, the names on
+   *  its recent invoices; empty for other groups and accounts with no SFA name. */
+  sfaNames: string[];
 }
 
 export interface OpenItemsSummary {
@@ -76,6 +85,7 @@ export interface OpenItemInput {
   paymentMeans?: string | null;
   chequeNumbers?: string | null;
   paymentRemarks?: string | null;
+  sfaCustomerName?: string | null;
 }
 
 /** An open journal line as an open invoice or an unallocated payment; null for any other kind of line (or the wrong sign). */
@@ -90,6 +100,7 @@ export function toOpenItemLine(r: OpenItemInput, today: string): OpenItemLine | 
     kind: isInvoice ? "Open invoice" : "Unallocated payment",
     customerCode: r.customerCode,
     customerName: r.customerName?.trim() || r.customerCode,
+    sfaCustomerName: isInvoice ? splitSfaCustomer(r.sfaCustomerName ?? null, "").sfaCustomer : "",
     principal: r.principal?.trim() || "Unclassified",
     documentRef: r.documentRef?.trim() || "",
     postingDate: r.postingDate,
@@ -116,15 +127,23 @@ interface Acc {
   customers: Set<string>;
   oldestInvoiceDays: number;
   oldestPaymentDays: number;
+  /** SFA name (as first seen) by its comparison key, with the amount owed on open invoices under it. */
+  sfa: Map<string, { name: string; owed: number }>;
 }
 
 const acc = (name: string, code: string | null, principal: string | null): Acc => ({
-  name, code, principal, openInvoices: 0, openInvoiceCount: 0, unallocated: 0, unallocatedCount: 0, allocatable: 0, customers: new Set(), oldestInvoiceDays: 0, oldestPaymentDays: 0,
+  name, code, principal, openInvoices: 0, openInvoiceCount: 0, unallocated: 0, unallocatedCount: 0, allocatable: 0, customers: new Set(), oldestInvoiceDays: 0, oldestPaymentDays: 0, sfa: new Map(),
 });
 
 function add(a: Acc, l: OpenItemLine) {
   a.customers.add(l.customerCode);
   if (l.kind === "Open invoice") {
+    if (l.sfaCustomerName && a.code) {
+      const key = lineCustomerKey(l.sfaCustomerName);
+      const s = a.sfa.get(key) ?? { name: l.sfaCustomerName, owed: 0 };
+      s.owed += l.amount;
+      a.sfa.set(key, s);
+    }
     a.openInvoices += l.amount;
     a.openInvoiceCount += 1;
     a.oldestInvoiceDays = Math.max(a.oldestInvoiceDays, l.daysOpen);
@@ -148,7 +167,24 @@ const finish = (a: Acc): OpenItemsGroup => ({
   customers: a.customers.size,
   oldestInvoiceDays: a.oldestInvoiceDays,
   oldestPaymentDays: a.oldestPaymentDays,
+  sfaNames: [...a.sfa.values()].sort((x, y) => y.owed - x.owed || x.name.localeCompare(y.name)).map((s) => s.name),
 });
+
+/** Names for customers whose open invoices carry no SFA name: the SFA names on their recent invoices, by customer code. */
+export function withRecentSfaNames(byCustomer: OpenItemsGroup[], recent: ReadonlyMap<string, string[]>): OpenItemsGroup[] {
+  return byCustomer.map((c) => (c.sfaNames.length || !c.code || !recent.get(c.code)?.length ? c : { ...c, sfaNames: recent.get(c.code)! }));
+}
+
+/** A list of SFA names for one cell: the first `max`, then how many more. */
+export function sfaNameList(names: string[], max: number): string {
+  return names.length > max ? `${names.slice(0, max).join("; ")} (+${names.length - max} more)` : names.join("; ");
+}
+
+/** Payments carry no SFA name in SAP: give each unallocated payment its account's SFA names (the first ten). */
+export function withAccountSfaNames(lines: OpenItemLine[], byCustomer: OpenItemsGroup[]): OpenItemLine[] {
+  const names = new Map(byCustomer.map((c) => [c.code ?? "", c.sfaNames]));
+  return lines.map((l) => (l.kind === "Unallocated payment" ? { ...l, sfaCustomerName: sfaNameList(names.get(l.customerCode) ?? [], 10) } : l));
+}
 
 /** Customers first (allocatable = the lesser of their two sides), then principals and the total add up their customers. Customers are
  *  ordered by what can be applied now, then by unallocated payments, then by open invoices. */

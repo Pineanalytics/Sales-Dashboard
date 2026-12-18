@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summariseOpenItems, toOpenItemLine, type OpenItemInput } from "@/lib/openItems";
+import { sfaNameList, summariseOpenItems, toOpenItemLine, withAccountSfaNames, withRecentSfaNames, type OpenItemInput } from "@/lib/openItems";
 import { paymentDetailsFromRow } from "../scripts/db-bridge/receivables/query";
 
 const today = "2026-12-17";
@@ -37,6 +37,34 @@ describe("payment references", () => {
     expect(paymentDetailsFromRow({ CounterRef: " ", TrsfrRef: "FT2611", CashSum: 300, Comments: "  paid at\n branch " })).toEqual({
       paymentReference: "FT2611", paymentMeans: "Cash", chequeNumbers: null, paymentRemarks: "paid at branch",
     });
+  });
+});
+
+describe("customer names", () => {
+  it("keeps the invoice's SFA outlet name (without its trailing contact) on open invoices only", () => {
+    expect(toOpenItemLine(row({ sfaCustomerName: " Kamau Shop (0722 000111) " }), today)).toMatchObject({ customerName: "Shop One", sfaCustomerName: "Kamau Shop" });
+    expect(toOpenItemLine(row({ transactionType: 24, openBalance: -10, sfaCustomerName: "Kamau Shop" }), today)!.sfaCustomerName).toBe("");
+    expect(toOpenItemLine(row({}), today)!.sfaCustomerName).toBe("");
+  });
+
+  it("lists an account's SFA names by amount owed, gives payments their account's names, and falls back to recent invoices", () => {
+    const lines = [
+      row({ sfaCustomerName: "Kamau Shop", openBalance: 100 }),
+      row({ sfaCustomerName: "WANJIKU  STORES", openBalance: 900 }),
+      row({ sfaCustomerName: "Wanjiku Stores", openBalance: 50 }),
+      row({ transactionType: 24, openBalance: -400 }),
+      row({ customerCode: "C9", customerName: "Cash Account", transactionType: 24, openBalance: -70 }),
+    ].map((r) => toOpenItemLine(r, today)!);
+    const s = summariseOpenItems(lines);
+    expect(s.byCustomer.find((c) => c.code === "C1")!.sfaNames).toEqual(["WANJIKU  STORES", "Kamau Shop"]);
+    expect(s.byPrincipal[0].sfaNames).toEqual([]);
+    const named = withRecentSfaNames(s.byCustomer, new Map([["C9", ["Otieno Kiosk"]], ["C1", ["Ignored"]]]));
+    expect(named.find((c) => c.code === "C9")!.sfaNames).toEqual(["Otieno Kiosk"]);
+    expect(named.find((c) => c.code === "C1")!.sfaNames).toEqual(["WANJIKU  STORES", "Kamau Shop"]);
+    const withNames = withAccountSfaNames(lines, named);
+    expect(withNames.filter((l) => l.kind === "Unallocated payment").map((l) => l.sfaCustomerName)).toEqual(["WANJIKU  STORES; Kamau Shop", "Otieno Kiosk"]);
+    expect(withNames[0].sfaCustomerName).toBe("Kamau Shop");
+    expect(sfaNameList(["a", "b", "c", "d"], 2)).toBe("a; b (+2 more)");
   });
 });
 
