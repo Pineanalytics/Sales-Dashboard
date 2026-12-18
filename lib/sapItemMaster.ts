@@ -23,6 +23,10 @@ export interface SapItemMasterRow {
   CardCode: string | null;
   CardName: string | null;
   SuppCatNum: string | null;
+  /** OSCN.Substitute: the item's Business Partner Catalog Number, the preferred vendor's first (null when SAP has none). */
+  BpCatalogNum: string | null;
+  /** OSCN.CardCode: the business partner that catalog number belongs to. */
+  BpCatalogCardCode: string | null;
   SWW: string | null;
   U_UKLItemCode: string | null;
   U_EABLItemCode: string | null;
@@ -58,8 +62,9 @@ export interface SapItemRecord {
   preferredSupplierCode: string | null;
   preferredSupplier: string | null;
   supplierProductCode: string | null;
-  /** OITM.SuppCatNum as SAP holds it (trimmed, blank = null): no fallback to other fields and no filtering. */
-  suppCatNum: string | null;
+  /** The supplier's own item number from SAP's Business Partner Catalog Numbers (OSCN), the preferred vendor's first, and whose it is. */
+  bpCatalogNumber: string | null;
+  bpCatalogSupplierCode: string | null;
   active: boolean | null;
   frozen: boolean | null;
   sapCreatedAt: Date | null;
@@ -114,15 +119,20 @@ export const PRODUCT_CODE_FIELDS: Record<string, ProductCodeField[]> = {
   JUB: ["FrgnName"],
 };
 
-/** The supplier's product code for one item, or null. A value that is one of SAP's own item codes (often copied into these fields) or
- *  only zeros is not a supplier's code. `sapCodes` holds every SAP item code in capitals. */
-export function supplierProductCode(row: SapItemMasterRow, sapCodes: ReadonlySet<string>): string | null {
+/** The supplier's product code for one item and the SAP field it came from, or null: SuppCatNum first (SAP's own field for it), then the
+ *  field its brand uses. A value that is one of SAP's own item codes (often copied into these fields) or only zeros is not a supplier's
+ *  code. `sapCodes` holds every SAP item code in capitals. The Business Partner Catalog Number is served as its own column. */
+export function supplierProductCodeWithSource(row: SapItemMasterRow, sapCodes: ReadonlySet<string>): { code: string; field: ProductCodeField } | null {
   const prefix = /^[A-Z]*/.exec(text(row.ItemCode)?.toUpperCase() ?? "")?.[0] ?? "";
   for (const field of ["SuppCatNum" as const, ...(PRODUCT_CODE_FIELDS[prefix] ?? [])]) {
     const value = text(row[field]);
-    if (value && !sapCodes.has(value.toUpperCase()) && !/^0+$/.test(value)) return value;
+    if (value && !sapCodes.has(value.toUpperCase()) && !/^0+$/.test(value)) return { code: value, field };
   }
   return null;
+}
+
+export function supplierProductCode(row: SapItemMasterRow, sapCodes: ReadonlySet<string>): string | null {
+  return supplierProductCodeWithSource(row, sapCodes)?.code ?? null;
 }
 
 /** Maps the SAP rows to SapItem records: trimmed text (blank -> null), SAP's Y/N flags as booleans, one record per item code (the first
@@ -154,7 +164,8 @@ export function buildSapItems(rows: SapItemMasterRow[], syncedAt: Date): SapItem
       preferredSupplierCode: text(r.CardCode),
       preferredSupplier: text(r.CardName),
       supplierProductCode: supplierProductCode(r, sapCodes),
-      suppCatNum: text(r.SuppCatNum),
+      bpCatalogNumber: text(r.BpCatalogNum),
+      bpCatalogSupplierCode: text(r.BpCatalogNum) ? text(r.BpCatalogCardCode) : null,
       active: flag(r.ValidFor),
       frozen: flag(r.FrozenFor),
       sapCreatedAt: date(r.CreateDate),

@@ -11,7 +11,7 @@ try {
 }
 
 import { prisma } from "../../../lib/db";
-import { buildSapItems } from "../../../lib/sapItemMaster";
+import { buildSapItems, supplierProductCodeWithSource } from "../../../lib/sapItemMaster";
 import { loadConfigFromEnv, withConnection } from "../sql";
 import { fetchItemMaster } from "../queries/itemMaster";
 
@@ -24,6 +24,15 @@ async function main() {
   const withSupplier = items.filter((item) => item.preferredSupplierCode).length;
   const active = items.filter((item) => item.active !== false && item.frozen !== true).length;
   console.log(`[sap-items] ${rows.length} rows read from SAP: ${items.length} items, ${active} active, ${withSupplier} with a preferred supplier (OITM.CardCode).`);
+  // Where each item's supplier product code came from, so a gap in SAP's data shows in the log.
+  const sapCodes = new Set(rows.map((r) => String(r.ItemCode ?? "").trim().toUpperCase()));
+  const bySource = new Map<string, number>();
+  for (const r of rows) {
+    const source = supplierProductCodeWithSource(r, sapCodes)?.field ?? "none";
+    bySource.set(source, (bySource.get(source) ?? 0) + 1);
+  }
+  console.log(`[sap-items] Supplier product code by source: ${[...bySource.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ")}.`);
+  console.log(`[sap-items] ${items.filter((item) => item.bpCatalogNumber).length} items with a Business Partner Catalog Number (OSCN).`);
 
   if (process.argv.includes("--dry-run")) {
     console.log("[sap-items] DRY RUN, nothing written.");
