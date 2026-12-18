@@ -146,7 +146,7 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
                         <div className="text-[11px] text-muted">
                           {g.code} · {g.principal}
                         </div>
-                        {g.sfaNames?.length ? <div className="text-[11px] text-secondary-blue">SFA: {sfaNameList(g.sfaNames, 3)}</div> : null}
+                        {g.sfaNames?.length ? <div className="text-[11px] text-secondary-blue">SFA outlets on account: {sfaNameList(g.sfaNames, 3)}</div> : null}
                       </>
                     }
                   />
@@ -191,7 +191,11 @@ export function OpenItemsPanel({ data, onClose }: { data: OpenItemsSummary; onCl
                       <div className="text-[11px] text-muted">
                         {l.customerCode} · {l.principal}
                       </div>
-                      {l.sfaCustomerName ? <div className="text-[11px] text-secondary-blue">SFA: {l.sfaCustomerName}</div> : null}
+                      {l.sfaCustomerName ? (
+                        <div className="text-[11px] text-secondary-blue">SFA (invoices it paid): {l.sfaCustomerName}</div>
+                      ) : (
+                        <div className="text-[11px] text-muted">SFA: not linked (paid on account)</div>
+                      )}
                     </td>
                     <td className={TD}>{l.documentRef || "—"}</td>
                     <td className={`${TD} break-all`}>{l.paymentReference || "—"}</td>
