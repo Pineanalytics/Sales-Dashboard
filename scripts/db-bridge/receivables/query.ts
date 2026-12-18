@@ -53,29 +53,43 @@ const clean = (v: unknown): string | null => {
   return s ? s : null;
 };
 
-/** The payment's references for display: SAP's Reference (CounterRef) and the bank transfer reference, each once. */
-export function paymentDetailsFromRow(row: Record<string, unknown>): PaymentDetails {
-  const refs = [...new Set([clean(row.CounterRef), clean(row.TrsfrRef)].filter((v): v is string => v !== null))];
+/** A remark that is only a long hexadecimal string: the transaction hash the SFA integration writes, not something a reader can use. */
+const isHash = (v: string) => /^[0-9a-f]{32,}$/i.test(v);
+const list = (v: unknown) => (clean(v) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+/** The payment's references and means for display. References, each once: the voucher numbers of its card lines (RCT3.VoucherNum,
+ *  where M-Pesa payments from the SFA app keep their M-Pesa code), its Ref1 when that is not just the payment number, SAP's Reference
+ *  (CounterRef) and the bank transfer reference. Means: cash, cheque, bank transfer, and each card line by its SAP card name (OCRC, e.g.
+ *  the M-Pesa account; "Credit card" when unnamed). Remarks: the payment's remarks unless they are only a transaction hash, else its
+ *  journal remark. Confirmed against SAP on 18 Dec 2026: 4,969 of 33,632 open payments are card (M-Pesa) payments. */
+export function paymentDetailsFromRow(row: Record<string, unknown>, cardNames: ReadonlyMap<number, string> = new Map()): PaymentDetails {
+  const ref1 = clean(row.Ref1);
+  const refs = [...new Set([...list(row.Vouchers), ref1 && ref1 !== clean(row.DocNum) ? ref1 : null, clean(row.CounterRef), clean(row.TrsfrRef)].filter((v): v is string => !!v))];
+  const cards = [...new Set(list(row.CardCodes).map((code) => cardNames.get(Number(code)) ?? "Credit card"))];
   const means = [
-    [Number(row.CashSum) || 0, "Cash"],
-    [Number(row.CheckSum) || 0, "Cheque"],
-    [Number(row.TrsfrSum) || 0, "Bank transfer"],
-    [Number(row.CreditSum) || 0, "Credit card"],
+    [Number(row.CashSum) || 0, ["Cash"]],
+    [Number(row.CheckSum) || 0, ["Cheque"]],
+    [Number(row.TrsfrSum) || 0, ["Bank transfer"]],
+    [Number(row.CreditSum) || 0, cards.length ? cards : ["Credit card"]],
   ]
     .filter(([amount]) => Math.abs(amount as number) > 0.005)
-    .map(([, label]) => label as string);
+    .flatMap(([, labels]) => labels as string[]);
+  const comments = clean(row.Comments);
   return {
     paymentReference: refs.length ? refs.join(" / ") : null,
     paymentMeans: means.length ? means.join(", ") : null,
     chequeNumbers: clean(row.ChequeNumbers),
-    paymentRemarks: clean(row.Comments) ?? clean(row.JrnlMemo),
+    paymentRemarks: comments && !isHash(comments) ? comments : clean(row.JrnlMemo),
   };
 }
 
 // The incoming payments behind open payment lines (JDT1.CreatedBy = ORCT.DocEntry for TransType 24), with their cheque numbers.
 const PAYMENT_DETAILS_QUERY = `
-  SELECT P.DocEntry, P.CounterRef, P.TrsfrRef, P.CashSum, P.CheckSum, P.TrsfrSum, P.CreditSum, P.Comments, P.JrnlMemo,
-    STUFF((SELECT ', ' + CAST(C.CheckNum AS nvarchar(20)) FROM RCT1 C WHERE C.DocNum = P.DocEntry FOR XML PATH('')), 1, 2, '') AS ChequeNumbers
+  SELECT P.DocEntry, P.DocNum, P.Ref1, P.CounterRef, P.TrsfrRef, P.CashSum, P.CheckSum, P.TrsfrSum, P.CreditSum, P.Comments, P.JrnlMemo,
+    STUFF((SELECT ', ' + CAST(C.CheckNum AS nvarchar(20)) FROM RCT1 C WHERE C.DocNum = P.DocEntry FOR XML PATH('')), 1, 2, '') AS ChequeNumbers,
+    STUFF((SELECT ', ' + LTRIM(RTRIM(V.VoucherNum)) FROM RCT3 V WHERE V.DocNum = P.DocEntry AND LTRIM(RTRIM(ISNULL(V.VoucherNum, ''))) <> ''
+           FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') AS Vouchers,
+    STUFF((SELECT ',' + CAST(V.CreditCard AS nvarchar(10)) FROM RCT3 V WHERE V.DocNum = P.DocEntry FOR XML PATH('')), 1, 1, '') AS CardCodes
   FROM ORCT P
   WHERE P.DocEntry IN (
     SELECT J.CreatedBy FROM JDT1 J
@@ -166,9 +180,19 @@ export async function fetchReceivables(pool: sql.ConnectionPool): Promise<{
 
   // Payment references are extra detail: if SAP refuses this read, the open items are still saved, without them.
   const paymentDetails = new Map<number, PaymentDetails>();
+  // The names SAP gives its card payment methods (the M-Pesa accounts); without them a card line reads "Credit card".
+  const cardNames = new Map<number, string>();
+  try {
+    for (const row of (await pool.request().query(`SELECT CreditCard, CardName FROM OCRC`)).recordset) {
+      const name = clean(row.CardName);
+      if (name) cardNames.set(Number(row.CreditCard), name);
+    }
+  } catch (error) {
+    console.error("[receivables-sync] Card payment names (OCRC) could not be read; card payments show as Credit card:", error);
+  }
   try {
     const result = await pool.request().query(PAYMENT_DETAILS_QUERY);
-    for (const row of result.recordset) paymentDetails.set(Number(row.DocEntry), paymentDetailsFromRow(row));
+    for (const row of result.recordset) paymentDetails.set(Number(row.DocEntry), paymentDetailsFromRow(row, cardNames));
   } catch (error) {
     console.error("[receivables-sync] Payment references could not be read; open items are saved without them:", error);
   }

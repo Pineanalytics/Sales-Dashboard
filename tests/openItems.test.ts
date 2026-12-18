@@ -30,6 +30,15 @@ describe("payment references", () => {
     expect(toOpenItemLine(row({ transactionType: 24, openBalance: -400 }), today)).toMatchObject({ paymentReference: "", chequeNumbers: "" }); // synced before
   });
 
+  it("reads M-Pesa (card) payments from the SFA app: the voucher number as reference, the card's name as means, hash remarks skipped", () => {
+    const cards = new Map([[26, "MPESA TILL 5123"]]);
+    const mpesa = { DocNum: 835776, Ref1: "ULIKI771RC", CreditSum: 40802, Vouchers: "ULIKI771RC", CardCodes: "26", Comments: "8391c791a69447674328e4f1efee3f97b0d2e411a2feae08767b436288ab0604", JrnlMemo: "Payment from Cash Customer-Benrodgers;" };
+    expect(paymentDetailsFromRow(mpesa, cards)).toEqual({ paymentReference: "ULIKI771RC", paymentMeans: "MPESA TILL 5123", chequeNumbers: null, paymentRemarks: "Payment from Cash Customer-Benrodgers;" });
+    // Ref1 that is only the payment number is not a reference; an unnamed card reads "Credit card".
+    expect(paymentDetailsFromRow({ DocNum: 835778, Ref1: "835778", CreditSum: 1070, Vouchers: "ULI9X6YSSM", CardCodes: "22", JrnlMemo: "Incoming Payments - C-60011" }, cards)).toMatchObject({ paymentReference: "ULI9X6YSSM", paymentMeans: "Credit card" });
+    expect(paymentDetailsFromRow({ DocNum: 9, Ref1: "MP-77", CashSum: 100, CreditSum: 50, Vouchers: "QX1, QX2", CardCodes: "26,26" }, cards)).toMatchObject({ paymentReference: "QX1 / QX2 / MP-77", paymentMeans: "Cash, MPESA TILL 5123" });
+  });
+
   it("reads them from the SAP payment: both references once, every means used, remarks falling back to the journal remark", () => {
     expect(
       paymentDetailsFromRow({ CounterRef: "QKX12AB", TrsfrRef: "QKX12AB", CashSum: 0, CheckSum: 5000, TrsfrSum: 2000, CreditSum: 0, ChequeNumbers: "10234, 10235", Comments: null, JrnlMemo: "Incoming Payments - C1" })
