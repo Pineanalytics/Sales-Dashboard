@@ -145,7 +145,8 @@ export const PRODUCT_FEED_COLUMNS = [
   "Preferred Supplier Code",
   "Preferred Supplier",
   "Supplier Product Code",
-  "SuppCatNum",
+  "BP Catalog Number",
+  "BP Catalog Supplier Code",
   "Last Received Supplier Code",
   "Last Received Supplier",
   "Last Received Date",
@@ -165,7 +166,7 @@ export const PRODUCT_MASTER_FEED: DataFeedDefinition = {
   id: "product-master",
   label: "Product Master",
   description:
-    "Every SAP item with its group, manufacturer, units, stock, costs and prices (SAP item master, refreshed every 30 minutes), plus the supplier's product code (Supplier Product Code: SAP's SuppCatNum, else the SAP item field each brand uses, skipping values that are SAP's own item codes or zeros; blank where SAP has none) and SuppCatNum exactly as SAP holds it (no fallback, no filtering), the dashboard principal and a supplier code: SAP's preferred supplier, else the item-code prefix list in the script, else the supplier of its last goods receipt.",
+    "Every SAP item with its group, manufacturer, units, stock, costs and prices (SAP item master, refreshed every 30 minutes), plus the supplier's item codes in two columns: Supplier Product Code (SAP's SuppCatNum, else the SAP item field each brand uses, skipping values that are SAP's own item codes or zeros) and BP Catalog Number (the supplier's own item number from SAP's Business Partner Catalog Numbers, OSCN, the preferred supplier's first, with BP Catalog Supplier Code saying whose it is); blank where SAP has none, the dashboard principal and a supplier code: SAP's preferred supplier, else the item-code prefix list in the script, else the supplier of its last goods receipt.",
   defaultColumns: [
     "Item Code",
     "Item Name",
@@ -179,7 +180,8 @@ export const PRODUCT_MASTER_FEED: DataFeedDefinition = {
     "Supplier",
     "Supplier Code Source",
     "Supplier Product Code",
-  "SuppCatNum",
+  "BP Catalog Number",
+  "BP Catalog Supplier Code",
     "Inventory UOM",
     "Sales UOM",
     "Purchase UOM",

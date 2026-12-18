@@ -58,7 +58,8 @@ function columnValue(column: string, item: SapItem, data: ProductMasterData): Ce
     case "Preferred Supplier Code": return t(item.preferredSupplierCode);
     case "Preferred Supplier": return t(item.preferredSupplier);
     case "Supplier Product Code": return t(item.supplierProductCode);
-    case "SuppCatNum": return t(item.suppCatNum);
+    case "BP Catalog Number": return t(item.bpCatalogNumber);
+    case "BP Catalog Supplier Code": return t(item.bpCatalogSupplierCode);
     case "Last Received Supplier Code": return receipt?.supplierCode ?? "";
     case "Last Received Supplier": return receipt?.supplierName ?? "";
     case "Last Received Date": return ymd(receipt?.docDate);

@@ -829,7 +829,9 @@ model SapItem {
   preferredSupplierCode String?
   preferredSupplier     String?
   supplierProductCode   String? // the supplier's code, from the OITM field its brand uses (lib/sapItemMaster.ts)
-  suppCatNum            String? // OITM.SuppCatNum exactly as SAP holds it (trimmed; blank = null), no fallback or filtering
+  suppCatNum            String? // no longer written or served (the raw SuppCatNum column was dropped from the feed on 2026-12-18); kept so the schema stays additive
+  bpCatalogNumber       String? // OSCN.Substitute: the supplier's own item number (Business Partner Catalog Number), the preferred vendor's first
+  bpCatalogSupplierCode String? // OSCN.CardCode of that catalog number
   active                Boolean?
   frozen                Boolean?
   sapCreatedAt          DateTime? @db.Date

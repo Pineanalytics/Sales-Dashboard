@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { SapItem } from "@prisma/client";
 import { parseFeedColumns, powerQueryScript, PRODUCT_FEED_COLUMNS, PRODUCT_MASTER_FEED, PRODUCT_SUPPLIER_COLUMNS, PRODUCT_SUPPLIER_PREFIXES } from "@/lib/dataFeedScript";
 import { productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
-import { buildSapItems, type SapItemMasterRow } from "@/lib/sapItemMaster";
+import { buildSapItems, supplierProductCodeWithSource, type SapItemMasterRow } from "@/lib/sapItemMaster";
 
 const sapRow = (over: Partial<SapItemMasterRow>): SapItemMasterRow => ({
   ItemCode: "MARS001", ItemName: "Snickers 50g", FrgnName: null, ItmsGrpCod: 101, ItmsGrpNam: "Confectionery", FirmCode: 3, FirmName: "-Select Manufacturer-",
   InvntryUom: "PCS", SalUnitMsr: "CTN", BuyUnitMsr: "CTN", NumInSale: 24, NumInBuy: 24, OnHand: 120, IsCommited: 10, OnOrder: 0, AvgPrice: 55.123456789,
-  LastPurPrc: 56, CardCode: "  ", CardName: null, SuppCatNum: null, SWW: null, U_UKLItemCode: null, U_EABLItemCode: null, U_ZrepCode: null, ValidFor: "Y", FrozenFor: "N", CreateDate: new Date("2025-03-04T00:00:00Z"), UpdateDate: null,
+  LastPurPrc: 56, CardCode: "  ", CardName: null, SuppCatNum: null, BpCatalogNum: null, BpCatalogCardCode: null, SWW: null, U_UKLItemCode: null, U_EABLItemCode: null, U_ZrepCode: null, ValidFor: "Y", FrozenFor: "N", CreateDate: new Date("2025-03-04T00:00:00Z"), UpdateDate: null,
   SellingPrice: 70, SellingCurrency: "KES", PurchasePrice: null, PurchaseCurrency: null, ...over,
 });
 
@@ -68,21 +68,24 @@ describe("the Product Master feed", () => {
     });
   });
 
-  it("keeps SuppCatNum exactly as SAP holds it, with no fallback or filtering", () => {
+  it("serves both SAP sources: Supplier Product Code from SuppCatNum (then the brand's field) and the BP Catalog Number", () => {
     const rows: Partial<SapItemMasterRow>[] = [
-      { ItemCode: "MARS1", U_ZrepCode: "397657" },
-      { ItemCode: "BIC2", SuppCatNum: "000000", FrgnName: "502418" },
-      { ItemCode: "NES1", SuppCatNum: " N-77 " },
-      { ItemCode: "NES2", SuppCatNum: "NES1" },
+      { ItemCode: "NES1", SuppCatNum: "N-77", BpCatalogNum: "SUP-1", BpCatalogCardCode: "S-0058" },
+      { ItemCode: "NES2", BpCatalogNum: " SUP-2 ", BpCatalogCardCode: " S-0058 " },
+      { ItemCode: "MARS1", BpCatalogNum: "OSCN-9", BpCatalogCardCode: "S-0124", U_ZrepCode: "397657" },
+      { ItemCode: "NES3", BpCatalogCardCode: "S-0058" },
     ];
+    const sapCodes = new Set(rows.map((r) => r.ItemCode!.toUpperCase()));
     const items = buildSapItems(rows.map((over) => sapRow(over)), new Date());
-    expect(Object.fromEntries(items.map((i) => [i.itemCode, [i.suppCatNum, i.supplierProductCode]]))).toEqual({
-      MARS1: [null, "397657"], BIC2: ["000000", "502418"], NES1: ["N-77", "N-77"], NES2: ["NES1", null],
+    expect(Object.fromEntries(items.map((i) => [i.itemCode, [i.supplierProductCode, i.bpCatalogNumber, i.bpCatalogSupplierCode]]))).toEqual({
+      NES1: ["N-77", "SUP-1", "S-0058"], NES2: [null, "SUP-2", "S-0058"], MARS1: ["397657", "OSCN-9", "S-0124"], NES3: [null, null, null],
     });
+    expect(rows.map((r) => supplierProductCodeWithSource(sapRow(r), sapCodes)?.field ?? null)).toEqual(["SuppCatNum", null, "U_ZrepCode", null]);
     const data: ProductMasterData = { items: items as unknown as SapItem[], principals: new Map(), lastReceipts: new Map(), syncedAt: null };
-    expect(productMasterCsv(data, ["Item Code", "SuppCatNum"]).split("\r\n")).toEqual(["Item Code,SuppCatNum", "MARS1,", "BIC2,000000", "NES1,N-77", "NES2,NES1"]);
-    expect(PRODUCT_MASTER_FEED.defaultColumns).toContain("SuppCatNum");
-    expect(powerQueryScript({ baseUrl: "https://pinefrostdb.com", feed: PRODUCT_MASTER_FEED, key: "pfk_abc" })).toContain('{"SuppCatNum", type text}');
+    expect(productMasterCsv(data, ["Item Code", "Supplier Product Code", "BP Catalog Number", "BP Catalog Supplier Code"]).split("\r\n")[2]).toBe("NES2,,SUP-2,S-0058");
+    expect(PRODUCT_MASTER_FEED.defaultColumns).not.toContain("SuppCatNum");
+    expect(PRODUCT_MASTER_FEED.defaultColumns).toEqual(expect.arrayContaining(["Supplier Product Code", "BP Catalog Number", "BP Catalog Supplier Code"]));
+    expect(powerQueryScript({ baseUrl: "https://pinefrostdb.com", feed: PRODUCT_MASTER_FEED, key: "pfk_abc" })).toContain('{"BP Catalog Number", type text}');
   });
 
   it("serves the supplier product code as text, in the feed and the script", () => {
