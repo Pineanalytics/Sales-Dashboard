@@ -435,6 +435,66 @@ export function funnel(key: string, label: string, rows: OrderRow[]): FunnelRow 
   };
 }
 
+/** One line of the Invoices vs Reconciled Sales summary. A field document counts as reconciled when it found its SAP invoice (the match
+ *  rules at the top of this file): only a reconciled invoice turns into a sale. Values are the field document's own value; sapValue is what
+ *  the matched SAP invoices carry as net sales. orderValue is set only where the system places an order ahead of the sale (Pine pre-orders),
+ *  and is null where the invoice is raised at the sale. */
+export interface ReconciliationRow {
+  key: string;
+  label: string;
+  documents: number;
+  documentValue: number;
+  orderValue: number | null;
+  reconciled: number;
+  reconciledValue: number;
+  sapValue: number;
+  unreconciled: number;
+  unreconciledValue: number;
+  /** reconciled / documents, by count and by value (null when there are none). */
+  countPct: number | null;
+  valuePct: number | null;
+}
+
+/** Systems that place an order ahead of the sale: their documents are orders, not yet invoices. */
+export const isPreOrderSource = (source: SfaSource) => DELIVERY_EVIDENCE[source] === "ORDER_360";
+
+export function reconciliation(key: string, label: string, rows: OrderRow[]): ReconciliationRow {
+  const sum = (list: OrderRow[]) => round2(list.reduce((s, r) => s + r.amount, 0));
+  const reconciled = rows.filter((r) => r.invoice);
+  const unreconciled = rows.filter((r) => !r.invoice);
+  const preOrders = rows.filter((r) => isPreOrderSource(r.source));
+  const documentValue = sum(rows);
+  const reconciledValue = sum(reconciled);
+  return {
+    key,
+    label,
+    documents: rows.length,
+    documentValue,
+    orderValue: preOrders.length ? sum(preOrders) : null,
+    reconciled: reconciled.length,
+    reconciledValue,
+    sapValue: round2(reconciled.reduce((s, r) => s + (r.invoice?.netSales ?? 0), 0)),
+    unreconciled: unreconciled.length,
+    unreconciledValue: sum(unreconciled),
+    countPct: rows.length ? round2((reconciled.length / rows.length) * 100) : null,
+    valuePct: documentValue > 0 ? round2((reconciledValue / documentValue) * 100) : null,
+  };
+}
+
+/** The same summary per field rep, the most unreconciled value first. */
+export function reconciliationByRep(rows: OrderRow[]): ReconciliationRow[] {
+  const byRep = new Map<string, OrderRow[]>();
+  for (const r of rows) {
+    const rep = r.repName.trim() || "(no rep)";
+    const list = byRep.get(rep) ?? [];
+    list.push(r);
+    byRep.set(rep, list);
+  }
+  return [...byRep.entries()]
+    .map(([rep, list]) => reconciliation(rep, rep, list))
+    .sort((x, y) => y.unreconciledValue - x.unreconciledValue || y.documentValue - x.documentValue || x.label.localeCompare(y.label));
+}
+
 export interface TrendPoint {
   date: string;
   placed: number;

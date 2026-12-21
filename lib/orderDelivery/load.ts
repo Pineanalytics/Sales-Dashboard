@@ -7,12 +7,15 @@ import {
   analyzeOrders,
   dailyTrend,
   funnel,
+  reconciliation,
+  reconciliationByRep,
   NAME_MISMATCH_BELOW,
   type Analysis,
   type DuplicateGroup,
   type FunnelRow,
   type OrderRow,
   type OrderStatus,
+  type ReconciliationRow,
   type SapOnlyRow,
   type TrendPoint,
 } from "@/lib/orderDelivery/analysis";
@@ -121,6 +124,8 @@ export interface OrderDeliverySummary {
   totals: FunnelRow;
   bySource: FunnelRow[];
   trend: TrendPoint[];
+  /** Invoices vs Reconciled Sales: what the field systems raised against what reached SAP as an invoice. */
+  reconciliation: { totals: ReconciliationRow; bySource: ReconciliationRow[]; byRep: ReconciliationRow[] };
   multiInvoiced: { orders: number; value: number };
   nameMismatches: number;
   matchedByName: number;
@@ -137,6 +142,11 @@ export function summarize(rows: OrderRow[], duplicates: DuplicateGroup[], sapOnl
     totals: funnel("all", "All systems", rows),
     bySource: SFA_SOURCES.map((s) => funnel(s, SFA_SOURCE_LABELS[s], rows.filter((r) => r.source === s))).filter((f) => f.placed > 0),
     trend: dailyTrend(rows),
+    reconciliation: {
+      totals: reconciliation("all", "All systems", rows),
+      bySource: SFA_SOURCES.map((s) => reconciliation(s, SFA_SOURCE_LABELS[s], rows.filter((r) => r.source === s))).filter((f) => f.documents > 0),
+      byRep: reconciliationByRep(rows),
+    },
     multiInvoiced: { orders: multi.length, value: sum(multi.map((r) => r.amount)) },
     nameMismatches: rows.filter((r) => r.invoice?.matchedBy === "Reference" && r.invoice.nameScore < NAME_MISMATCH_BELOW).length,
     matchedByName: rows.filter((r) => r.invoice?.matchedBy === "Customer & amount").length,

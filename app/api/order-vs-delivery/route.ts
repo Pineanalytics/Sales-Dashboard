@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { canSeeReport } from "@/lib/pageAccess";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
-import { buildDuplicateGroups, ORDER_STATUSES, type OrderRow, type OrderStatus, type SapOnlyRow } from "@/lib/orderDelivery/analysis";
+import { buildDuplicateGroups, ORDER_STATUSES, type OrderRow, type OrderStatus, type ReconciliationRow, type SapOnlyRow } from "@/lib/orderDelivery/analysis";
 import { filterOrders, filterSapOnly, loadOrderDelivery, MAX_WINDOW_DAYS, summarize, type OrderDeliveryFilters } from "@/lib/orderDelivery/load";
 import { isSfaSource } from "@/lib/orderDelivery/sources";
 import { csvCell } from "@/lib/outletUniverse/frequencyExport";
@@ -42,6 +42,13 @@ function ordersCsv(rows: OrderRow[]): string {
   return lines.join("\r\n");
 }
 
+function reconciliationCsv(summary: ReturnType<typeof summarize>["reconciliation"]): string {
+  const header = ["Level", "Name", "Order Value", "Invoices Done", "Invoices Value", "Reconciled", "Reconciled Value", "SAP Net Sales", "% Reconciled (Count)", "% Reconciled (Value)", "Not Reconciled", "Not Reconciled Value"];
+  const line = (level: string, r: ReconciliationRow) =>
+    [level, r.label, r.orderValue ?? "", r.documents, r.documentValue, r.reconciled, r.reconciledValue, r.sapValue, r.countPct ?? "", r.valuePct ?? "", r.unreconciled, r.unreconciledValue].map((v) => csvCell(v as string | number)).join(",");
+  return [header.map(csvCell).join(","), ...summary.bySource.map((r) => line("System", r)), line("Total", summary.totals), ...summary.byRep.map((r) => line("Rep", r))].join("\r\n");
+}
+
 function sapOnlyCsv(rows: SapOnlyRow[]): string {
   const header = ["Invoice Date", "SAP Invoice", "SAP Reference", "Reference System", "SFA Customer", "Account", "Rep", "Principal", "Net Sales"];
   return [header.map(csvCell).join(","), ...rows.map((r) => [r.docDate, r.docNum, r.numAtCard ?? "", r.source ?? "None (raised in SAP)", r.sfaCustomer, r.accountName, r.repName, r.principal, r.netSales].map((v) => csvCell(v as string | number)).join(","))].join("\r\n");
@@ -49,7 +56,7 @@ function sapOnlyCsv(rows: SapOnlyRow[]): string {
 
 /** Order vs Delivery: field orders (Pine, EABL DMS, DataEdge, Centegy) against SAP invoices and deliveries, with exceptions. See
  *  lib/orderDelivery/analysis.ts. ?from=&to= (yyyy-mm-dd, inclusive, up to 92 days; default the last 30 days), ?source=A,B, ?status=,
- *  ?flag=, ?q=, ?page=; ?format=csv&view=orders|sap-only downloads the filtered list. */
+ *  ?flag=, ?q=, ?page=; ?format=csv&view=orders|sap-only|reconciliation downloads the filtered list. */
 export async function GET(req: NextRequest) {
   const session = await auth();
   if (!session?.user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
@@ -86,8 +93,9 @@ export async function GET(req: NextRequest) {
     const duplicates = buildDuplicateGroups(base);
 
     if (params.get("format") === "csv") {
-      const view = params.get("view") === "sap-only" ? "sap-only" : "orders";
-      const body = view === "sap-only" ? sapOnlyCsv(sapOnly) : ordersCsv(listed);
+      const requested = params.get("view");
+      const view = requested === "sap-only" || requested === "reconciliation" ? requested : "orders";
+      const body = view === "sap-only" ? sapOnlyCsv(sapOnly) : view === "reconciliation" ? reconciliationCsv(summarize(base, duplicates, sapOnly).reconciliation) : ordersCsv(listed);
       const name = `order-vs-delivery-${view}-${from.toISOString().slice(0, 10)}-to-${to.toISOString().slice(0, 10)}.csv`;
       return new NextResponse(`﻿${body}`, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "private, no-store" } });
     }

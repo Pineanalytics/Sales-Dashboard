@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeOrders, findDuplicates, type InvoiceInput, type Order360Input, type OrderInput } from "@/lib/orderDelivery/analysis";
+import { analyzeOrders, findDuplicates, reconciliation, reconciliationByRep, type InvoiceInput, type Order360Input, type OrderInput } from "@/lib/orderDelivery/analysis";
 import { buildSfaOrders, orderKeyForReference, sfaRefKey } from "@/lib/orderDelivery/sources";
 import { amountMatchesWithVat, itemSimilarity, nameSimilarity } from "@/lib/orderDelivery/similarity";
 import { summarize } from "@/lib/orderDelivery/load";
@@ -131,5 +131,42 @@ describe("order vs delivery", () => {
     const result = run([order({ id: "old", ref: "OI-9", orderDate: d("2026-10-25") })], [invoice({ numAtCard: "OI-9", docDate: d("2026-11-02") }), invoice({ numAtCard: null, docNum: "900", sfaCustomer: "Walk in", accountName: "Walk in" })]);
     expect(result.orders).toHaveLength(0);
     expect(result.sapOnly).toEqual([expect.objectContaining({ docNum: "900", source: null })]);
+  });
+});
+
+describe("invoices vs reconciled sales", () => {
+  it("counts a document as reconciled once it finds its SAP invoice, by count and by value", () => {
+    const { orders } = run(
+      [
+        order({ id: "a", ref: "OI-1", amount: 1000 }),
+        order({ id: "b", ref: "OI-2", amount: 3000, customerName: "Other Shop", customerCode: "88" }),
+        order({ id: "c", source: "PINE_SALE", ref: "SI-1-2", amount: 500, customerName: "Third Shop", customerCode: "99", repName: "Ben" }),
+      ],
+      [invoice({ numAtCard: "OI-1", netSales: 862.07 })],
+    );
+    const all = reconciliation("all", "All systems", orders);
+    expect(all).toMatchObject({ documents: 3, documentValue: 4500, reconciled: 1, reconciledValue: 1000, sapValue: 862.07, unreconciled: 2, unreconciledValue: 3500, countPct: 33.33, valuePct: 22.22 });
+  });
+
+  it("shows an order value only for systems that place an order ahead of the sale", () => {
+    const { orders } = run(
+      [order({ id: "a", ref: "OI-1", amount: 1000 }), order({ id: "c", source: "PINE_SALE", ref: "SI-1-2", amount: 500, customerName: "Third Shop", customerCode: "99" })],
+      [],
+    );
+    expect(reconciliation("PINE_ORDER", "Pine order", orders.filter((o) => o.source === "PINE_ORDER")).orderValue).toBe(1000);
+    expect(reconciliation("PINE_SALE", "Pine van sale", orders.filter((o) => o.source === "PINE_SALE")).orderValue).toBeNull();
+    expect(reconciliation("all", "All", orders).orderValue).toBe(1000);
+  });
+
+  it("handles an empty selection and ranks reps by what is still unreconciled", () => {
+    expect(reconciliation("all", "All", [])).toMatchObject({ documents: 0, countPct: null, valuePct: null, orderValue: null });
+    const { orders } = run(
+      [
+        order({ id: "a", ref: "OI-1", amount: 1000, repName: "Ann" }),
+        order({ id: "b", ref: "OI-2", amount: 3000, repName: "Ben", customerName: "Other Shop", customerCode: "88" }),
+      ],
+      [invoice({ numAtCard: "OI-1" })],
+    );
+    expect(reconciliationByRep(orders).map((r) => [r.label, r.unreconciledValue])).toEqual([["Ben", 3000], ["Ann", 0]]);
   });
 });

@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { FullPageSpinner } from "@/components/ui/Spinner";
 import { CHART_AXIS_COLOR, CHART_COLORS, CHART_GRID_COLOR, tooltipContentStyle, tooltipLabelStyle } from "@/components/charts/theme";
 import { formatCompact, formatNumber } from "@/lib/format";
-import type { DuplicateGroup, FunnelRow, OrderRow, OrderStatus, SapOnlyRow } from "@/lib/orderDelivery/analysis";
+import type { DuplicateGroup, FunnelRow, OrderRow, OrderStatus, ReconciliationRow, SapOnlyRow } from "@/lib/orderDelivery/analysis";
 import type { OrderDeliverySummary } from "@/lib/orderDelivery/load";
 import { SFA_SOURCE_LABELS, SFA_SOURCES, type SfaSource } from "@/lib/orderDelivery/sources";
 
@@ -22,6 +22,7 @@ interface Response {
   sapOnly: { rows: SapOnlyRow[]; total: number; page: number };
 }
 
+type View = "delivery" | "reconciliation";
 type Tab = "orders" | "duplicates" | "multi-invoiced" | "name-mismatch" | "matched-by-name" | "sap-only";
 const STATUSES: OrderStatus[] = ["Delivered", "Invoiced, not delivered", "Delivered, not invoiced", "Not invoiced"];
 const STATUS_STYLE: Record<OrderStatus, string> = {
@@ -90,6 +91,50 @@ function FunnelTable({ rows, totals }: { rows: FunnelRow[]; totals: FunnelRow })
               <Td align="right">{formatNumber(r.notInvoiced)} · {ksh(r.notInvoicedValue)}</Td>
               <Td align="right" className={r.deliveredNotInvoiced ? "font-semibold text-red-700" : ""}>{r.deliveredNotInvoiced ? `${formatNumber(r.deliveredNotInvoiced)} · ${ksh(r.deliveredNotInvoicedValue)}` : "—"}</Td>
               <Td align="right">{r.medianDaysToInvoice ?? "—"}</Td>
+            </>
+          );
+          return r.key === "all" ? <TotalRow key={r.key}>{cells}</TotalRow> : <tr key={r.key} className="hover:bg-background-elevated/60">{cells}</tr>;
+        })}
+      </tbody>
+    </TableWrap>
+  );
+}
+
+const pctValue = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}%`);
+
+/** Invoices vs Reconciled Sales: what each system (or rep) raised against what reached SAP as an invoice. */
+function ReconciliationTable({ rows, totals, firstColumn }: { rows: ReconciliationRow[]; totals?: ReconciliationRow; firstColumn: string }) {
+  return (
+    <TableWrap>
+      <Thead>
+        <Th>{firstColumn}</Th>
+        <Th align="right">Order value</Th>
+        <Th align="right">Invoices done</Th>
+        <Th align="right">Invoice value</Th>
+        <Th align="right">Reconciled</Th>
+        <Th align="right">Reconciled value</Th>
+        <Th align="right">% by count</Th>
+        <Th align="right">% by value</Th>
+        <Th align="right">Not reconciled</Th>
+        <Th align="right">Not reconciled value</Th>
+        <Th align="right">SAP net sales</Th>
+      </Thead>
+      <tbody>
+        {[...rows, ...(totals ? [totals] : [])].map((r) => {
+          const low = r.valuePct !== null && r.valuePct < 80;
+          const cells = (
+            <>
+              <Td className="font-semibold">{r.label}</Td>
+              <Td align="right">{r.orderValue === null ? "—" : ksh(r.orderValue)}</Td>
+              <Td align="right">{formatNumber(r.documents)}</Td>
+              <Td align="right">{ksh(r.documentValue)}</Td>
+              <Td align="right">{formatNumber(r.reconciled)}</Td>
+              <Td align="right">{ksh(r.reconciledValue)}</Td>
+              <Td align="right">{pctValue(r.countPct)}</Td>
+              <Td align="right" className={low ? "font-semibold text-red-700" : ""}>{pctValue(r.valuePct)}</Td>
+              <Td align="right">{formatNumber(r.unreconciled)}</Td>
+              <Td align="right">{ksh(r.unreconciledValue)}</Td>
+              <Td align="right">{ksh(r.sapValue)}</Td>
             </>
           );
           return r.key === "all" ? <TotalRow key={r.key}>{cells}</TotalRow> : <tr key={r.key} className="hover:bg-background-elevated/60">{cells}</tr>;
@@ -253,6 +298,8 @@ export function OrderDeliveryView() {
   const [status, setStatus] = useState<OrderStatus | "">("");
   const [query, setQuery] = useState("");
   const [q, setQ] = useState("");
+  const [view, setView] = useState<View>("delivery");
+  const [allReps, setAllReps] = useState(false);
   const [tab, setTab] = useState<Tab>("orders");
   const [page, setPage] = useState(1);
   const [sapPage, setSapPage] = useState(1);
@@ -310,12 +357,12 @@ export function OrderDeliveryView() {
     setSources((list) => (list.includes(s) ? list.filter((x) => x !== s) : [...list, s]));
     resetPaging();
   };
-  const csvHref = (view: "orders" | "sap-only") => {
+  const csvHref = (csvView: "orders" | "sap-only" | "reconciliation") => {
     const p = new URLSearchParams(params);
     p.delete("page");
     p.delete("sapPage");
     p.set("format", "csv");
-    p.set("view", view);
+    p.set("view", csvView);
     return `/api/order-vs-delivery?${p.toString()}`;
   };
 
@@ -331,6 +378,13 @@ export function OrderDeliveryView() {
           </p>
         </div>
         {loading && data ? <span className="text-xs text-muted">Updating…</span> : null}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {([["delivery", "Orders vs delivery"], ["reconciliation", "Invoices vs reconciled sales"]] as [View, string][]).map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setView(id)} className={`rounded-full px-4 py-1.5 text-xs font-semibold ${view === id ? "bg-dark-navy text-white" : "text-primary-blue ring-1 ring-border hover:bg-accent-blue-soft"}`}>
+            {label}
+          </button>
+        ))}
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
@@ -378,6 +432,45 @@ export function OrderDeliveryView() {
     { id: "matched-by-name", label: "Matched without reference", count: s.matchedByName },
     { id: "sap-only", label: "SAP invoices without a field order", count: s.sapOnly.count },
   ];
+
+  if (view === "reconciliation") {
+    const r = s.reconciliation;
+    const rt = r.totals;
+    const reps = allReps ? r.byRep : r.byRep.slice(0, 25);
+    return (
+      <div className="flex flex-col gap-4">
+        {header}
+        {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+        <KpiGrid>
+          <KpiCard size="md" accent="revenue" label="Invoices done" value={formatNumber(rt.documents)} sublabel={ksh(rt.documentValue)} />
+          <KpiCard size="md" accent="coverage" label="Reconciled sales" value={formatNumber(rt.reconciled)} sublabel={`${ksh(rt.reconciledValue)} · SAP ${ksh(rt.sapValue)}`} />
+          <KpiCard size="md" accent="growth" label="Reconciled by count" value={pctValue(rt.countPct)} sublabel={`${formatNumber(rt.reconciled)} of ${formatNumber(rt.documents)}`} />
+          <KpiCard size="md" accent="growth" label="Reconciled by value" value={pctValue(rt.valuePct)} sublabel={`${ksh(rt.reconciledValue)} of ${ksh(rt.documentValue)}`} />
+          <KpiCard size="md" accent="quarter" label="Not reconciled" value={formatNumber(rt.unreconciled)} sublabel={ksh(rt.unreconciledValue)} />
+          <KpiCard size="md" accent="mission" label="Order value" value={rt.orderValue === null ? "—" : ksh(rt.orderValue)} sublabel="Pine pre-orders only" />
+        </KpiGrid>
+
+        <SectionCard title="Invoices vs reconciled sales, by system">
+          <div className="mb-2 flex justify-end">
+            <a href={csvHref("reconciliation")} className="rounded-full border border-secondary-blue/30 px-4 py-1.5 text-xs font-semibold text-primary-blue hover:bg-accent-blue-soft">Download CSV</a>
+          </div>
+          <ReconciliationTable rows={r.bySource} totals={rt} firstColumn="System" />
+          <p className="mt-2 text-[11px] text-muted">
+            Invoices done: documents the field systems raised in the period (for Pine, the order placed). Reconciled: the document found its SAP invoice (by reference, else customer, amount and date), so it has become a sale. Order value: shown only where an order is placed ahead of the sale (Pine pre-orders). SAP net sales: what the matched SAP invoices carry, which is net of VAT and discount, so it can sit below the field value.
+          </p>
+        </SectionCard>
+
+        <SectionCard title="By rep: most unreconciled value first">
+          <ReconciliationTable rows={reps} firstColumn="Rep" />
+          {r.byRep.length > 25 ? (
+            <button type="button" onClick={() => setAllReps((x) => !x)} className="mt-2 text-xs font-semibold text-primary-blue underline">
+              {allReps ? "Show the top 25" : `Show all ${formatNumber(r.byRep.length)} reps`}
+            </button>
+          ) : null}
+        </SectionCard>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">
