@@ -22,7 +22,7 @@ import { getWeeksInMonth } from "./weeklyTargets";
 import { nairobiMinutesAfterMidnight, averageMinutes } from "./timeManagement";
 import { normalizePrincipalKey } from "./normalize";
 import { scopeClause } from "./timestampSummary";
-import { restrictToPrincipal, scopeNameClause, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "./teamLeaderScope";
+import { leverageScopeClause, restrictToPrincipal, scopeNameClause, UNILEVER_PRINCIPAL, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "./teamLeaderScope";
 
 export type TimeInTradeSource = "pine" | "eabl" | "upfield" | "unilever";
 
@@ -263,7 +263,7 @@ async function unileverRepDayRows(start: Date, end: Date, _roleFilter: TimeInTra
   const rows = await prisma.$queryRaw<{ date: Date; startTime: Date | null; closeTime: Date | null; visits: bigint }[]>(Prisma.sql`
     SELECT date, MIN("firstEntryTime") AS "startTime", MAX(COALESCE("lastEntryTime", "firstEntryTime")) AS "closeTime",
       SUM("outletsVisited")::bigint AS visits
-    FROM "PjpDsrDailyActivity" WHERE date >= ${start} AND date < ${end} ${scopeNameClause(scope, Prisma.sql`"dsrName"`)}
+    FROM "PjpDsrDailyActivity" WHERE date >= ${start} AND date < ${end} ${leverageScopeClause(restrictToPrincipal(scope, UNILEVER_PRINCIPAL), Prisma.sql`"dsrName"`, Prisma.sql`distributor`)}
     GROUP BY date, distributor, dsr`);
   return rows.map((r) => ({
     date: r.date, principalKey: "unilever", principal: "Unilever",

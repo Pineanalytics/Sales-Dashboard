@@ -16,7 +16,7 @@ vi.mock("@/auth", () => ({ auth: authMock }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 
 import { dayLabel, filterFacts, filterOptions, groupFacts, measure, weekStart } from "@/lib/callAnalysis/aggregate";
-import { mergeLeverage, teamLeaderByName } from "@/lib/callAnalysis/facts";
+import { leverageTeamLeader, mergeLeverage, teamLeaderByName } from "@/lib/callAnalysis/facts";
 import { clockTime, monthRange, nairobiToday, partialNote, presetRange, toReport } from "@/lib/callAnalysis/present";
 import type { CallAnalysisResult, RepDayFact } from "@/lib/callAnalysis/types";
 import { GET } from "@/app/api/coverage/call-analysis/route";
@@ -148,6 +148,16 @@ describe("Leverage and team leaders", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ repKey: "unilever:18048241:7", repName: "Jane (Nairobi)", teamLeader: "Lucy", calls: null, productive: 2, lines: 7, linesCalls: 2, firstMinutes: 495, lastMinutes: 900 });
     expect(rows[1]).toMatchObject({ firstMinutes: null, productive: 1, cases: 0, casesCalls: 0 });
+  });
+
+  it("finds a van's team leader through the roster's suffixed name, so Nairobi and Nyeri vans each reach their own", () => {
+    const roster = new Map([["van b1_ob (total)_18048241", "Nickley"], ["ny_van_a_ob_18058585", "Milkah Wambui"]]);
+    expect(leverageTeamLeader(roster, "VAN B1_OB (TOTAL)", "18048241")).toBe("Nickley");
+    expect(leverageTeamLeader(roster, "NY_VAN_A_OB", "18058585")).toBe("Milkah Wambui");
+    expect(leverageTeamLeader(roster, "NY_VAN_A_OB_18058585", "18058585")).toBe("Milkah Wambui");
+    // The same plain name at the other branch is not the same van.
+    expect(leverageTeamLeader(roster, "NY_VAN_A_OB", "18048241")).toBeNull();
+    expect(leverageTeamLeader(roster, "SAMPLING_OB", "18058585")).toBeNull();
   });
 
   it("leaves a name two team leaders claim unassigned", () => {

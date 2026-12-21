@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
 import { SALES_RETURNS_BRANCH_LABELS } from "@/lib/salesReturnsControl";
+import { leverageScopeClause, resolveScopeForSession, restrictToPrincipal, UNILEVER_PRINCIPAL } from "@/lib/teamLeaderScope";
+import { leverageTeamLeader, loadTeamLeaderNames } from "@/lib/callAnalysis/facts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,17 +70,20 @@ export async function GET(request: NextRequest) {
   const rep = request.nextUrl.searchParams.get("rep")?.trim() || null;
   if (rep && rep.length > 120) return NextResponse.json({ error: '"rep" is too long.' }, { status: 400 });
 
+  const scope = restrictToPrincipal(await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId), UNILEVER_PRINCIPAL);
   const range = localWindow(month, selectedDate);
   const baseConditions = [Prisma.sql`"deliveryDate" >= ${range.start}`, Prisma.sql`"deliveryDate" < ${range.end}`];
   if (distributor) baseConditions.push(Prisma.sql`"storageLocation" = ${distributor}`);
-  if (rep) baseConditions.push(Prisma.sql`"salesRepName" = ${rep}`);
-  const where = Prisma.join(baseConditions, " AND ");
+  // The page's rep filter lists the PJP feed's names, which leave off the distributor suffix the invoice feed adds.
+  if (rep) baseConditions.push(Prisma.sql`("salesRepName" = ${rep} OR REGEXP_REPLACE("salesRepName", '_[0-9]+$', '') = ${rep})`);
+  const where = Prisma.sql`${Prisma.join(baseConditions, " AND ")} ${leverageScopeClause(scope, Prisma.sql`"salesRepName"`, Prisma.sql`"storageLocation"`)}`;
 
   type MetricsRow = { customers: bigint; reps: bigint; transactions: bigint; netSales: number };
   type RepRow = { salesRepName: string; storageLocation: string; customers: bigint; transactions: bigint; netSales: number };
 
   try {
-    const [metrics, reps] = await Promise.all([
+    const [teamLeaders, metrics, reps] = await Promise.all([
+      loadTeamLeaderNames(),
       prisma.$queryRaw<MetricsRow[]>(Prisma.sql`
         SELECT COUNT(DISTINCT "customerCode") AS customers, COUNT(DISTINCT "salesRepCode") AS reps,
           COUNT(*)::int AS transactions, COALESCE(SUM("netSale"), 0)::double precision AS "netSales"
@@ -99,7 +104,7 @@ export async function GET(request: NextRequest) {
         transactions: number(metric?.transactions), netSales: metric?.netSales ?? 0,
       },
       reps: reps.map((r) => ({
-        salesRepName: r.salesRepName, distributor: r.storageLocation,
+        salesRepName: r.salesRepName, distributor: r.storageLocation, teamLeader: leverageTeamLeader(teamLeaders, r.salesRepName, r.storageLocation),
         distributorLabel: branchLabel(r.storageLocation), customers: number(r.customers),
         transactions: number(r.transactions), netSales: r.netSales,
       })),

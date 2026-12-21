@@ -12,7 +12,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizePrincipalKey } from "@/lib/normalize";
 import { principalEmployeeCodes, scopeClause, unmappedPrincipalsCte } from "@/lib/timestampSummary";
-import { restrictToPrincipal, scopeNameClause, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "@/lib/teamLeaderScope";
+import { leverageRosterName, leverageScopeClause, restrictToPrincipal, scopeNameClause, UNILEVER_PRINCIPAL, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "@/lib/teamLeaderScope";
 import { nairobiMinutesAfterMidnight } from "@/lib/timeManagement";
 import { SALES_RETURNS_BRANCH_LABELS } from "@/lib/salesReturnsControl";
 import { CALL_SOURCES, NO_TEAM_LEADER, type CallSource, type RepDayFact } from "./types";
@@ -28,7 +28,7 @@ export interface FactQuery {
   scope: TeamLeaderScope | null;
 }
 
-const nameKey = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+export const nameKey = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 const brand = (principal: string) => principal.split("-")[0].trim();
 const minutes = (value: Date | null): number | null => (value ? nairobiMinutesAfterMidnight(value.toISOString()) : null);
 
@@ -45,6 +45,11 @@ export function teamLeaderByName(rows: { names: (string | null)[]; teamLeader: s
     }
   }
   return new Map([...found].filter(([, leaders]) => leaders.size === 1).map(([name, leaders]) => [name, [...leaders][0]]));
+}
+
+/** Team Leader of a Leverage van. The roster and SAP know the van as "NAME_distributor"; the PJP feed writes it without the suffix. */
+export function leverageTeamLeader(teamLeaders: Map<string, string>, name: string, distributor: string): string | null {
+  return teamLeaders.get(nameKey(leverageRosterName(name, distributor))) ?? teamLeaders.get(nameKey(name)) ?? null;
 }
 
 export async function loadTeamLeaderNames(): Promise<Map<string, string>> {
@@ -152,14 +157,14 @@ async function pineFacts({ start, end, principals, scope }: FactQuery): Promise<
 }
 
 /** What the three single-principal systems share. */
-function namedFact(source: CallSource, principal: string, rep: { id: string; name: string }, teamLeaders: Map<string, string>) {
+function namedFact(source: CallSource, principal: string, rep: { id: string; name: string; teamLeader?: string | null }, teamLeaders: Map<string, string>) {
   return {
     source,
     repKey: `${source}:${rep.id}`,
     repName: rep.name,
     principalKey: normalizePrincipalKey(principal),
     principal,
-    teamLeader: teamLeaders.get(nameKey(rep.name)) ?? NO_TEAM_LEADER,
+    teamLeader: rep.teamLeader ?? teamLeaders.get(nameKey(rep.name)) ?? NO_TEAM_LEADER,
     role: "Primary Sales",
     cases: 0,
     casesCalls: 0,
@@ -278,7 +283,7 @@ export function mergeLeverage(times: LeverageTimeRow[], sales: LeverageSalesRow[
     const base = (time ?? sale)!;
     const name = (time?.dsrName ?? sale!.dsrName).replace(new RegExp(`_${base.distributor}$`), "").trim();
     const branch = SALES_RETURNS_BRANCH_LABELS[base.distributor] ?? base.distributor;
-    const fact = namedFact("unilever", "Unilever", { id: `${base.distributor}:${base.dsr}`, name }, teamLeaders);
+    const fact = namedFact("unilever", "Unilever", { id: `${base.distributor}:${base.dsr}`, name, teamLeader: leverageTeamLeader(teamLeaders, name, base.distributor) }, teamLeaders);
     return {
       ...fact,
       repName: `${name} (${branch})`,
@@ -299,13 +304,13 @@ export function mergeLeverage(times: LeverageTimeRow[], sales: LeverageSalesRow[
 }
 
 async function leverageFacts({ start, end, scope }: FactQuery, teamLeaders: Map<string, string>): Promise<RepDayFact[]> {
-  const own = restrictToPrincipal(scope, /^unilever/i);
+  const own = restrictToPrincipal(scope, UNILEVER_PRINCIPAL);
   const [times, sales] = await Promise.all([
     prisma.$queryRaw<LeverageTimeRow[]>(Prisma.sql`
       SELECT to_char(date, 'YYYY-MM-DD') AS date, distributor, dsr, MAX("dsrName") AS "dsrName",
         MIN("firstEntryTime") AS "firstEntry", MAX(COALESCE("lastEntryTime", "firstEntryTime")) AS "lastEntry"
       FROM "PjpDsrDailyActivity"
-      WHERE date >= ${start} AND date < ${end} ${scopeNameClause(own, Prisma.sql`"dsrName"`)}
+      WHERE date >= ${start} AND date < ${end} ${leverageScopeClause(own, Prisma.sql`"dsrName"`, Prisma.sql`distributor`)}
       GROUP BY 1, 2, 3
     `),
     // The invoice feed writes the rep as NAME_branch; the roster knows the plain name.
@@ -323,7 +328,7 @@ async function leverageFacts({ start, end, scope }: FactQuery, teamLeaders: Map<
           BOOL_AND(COALESCE("piecesPerCase", 0) > 0) AS cases_known
         FROM "SalesReturnLine"
         WHERE "deliveryDate" >= ${start} AND "deliveryDate" < ${end} AND "documentType" IN ('01', '06') AND "saleQtyPieces" > 0
-          ${scopeNameClause(own, Prisma.sql`REGEXP_REPLACE("salesRepName", '_[0-9]+$', '')`)}
+          ${leverageScopeClause(own, Prisma.sql`REGEXP_REPLACE("salesRepName", '_[0-9]+$', '')`, Prisma.sql`"storageLocation"`)}
         GROUP BY 1, 2, 3, "customerCode"
       ) outlet_day
       GROUP BY date, distributor, dsr

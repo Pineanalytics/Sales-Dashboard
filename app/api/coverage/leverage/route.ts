@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { getLeverageMonthlyCoverageRollup } from "@/lib/jpAdherence";
+import { resolveScopeForSession, restrictToPrincipal, UNILEVER_PRINCIPAL } from "@/lib/teamLeaderScope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,8 +15,10 @@ export async function GET() {
   if (!session?.user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
 
   try {
+    const scope = restrictToPrincipal(await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId), UNILEVER_PRINCIPAL);
     const rows = await getLeverageMonthlyCoverageRollup();
-    return NextResponse.json({ rows });
+    // Scoped viewers keep only their own vans (the rollup names each van with its distributor suffix, as the roster does).
+    return NextResponse.json({ rows: scope ? rows.filter((row) => scope.normalizedNames.has(row.employeeName.trim().toLowerCase())) : rows });
   } catch (error) {
     console.error("Failed to load Leverage monthly coverage", error);
     return NextResponse.json({ error: "Failed to load Leverage coverage." }, { status: 500 });

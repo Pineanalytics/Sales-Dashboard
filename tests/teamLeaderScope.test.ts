@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { restrictToPrincipal, scopeNameClause, teamLeaderSupervisesName, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "@/lib/teamLeaderScope";
+import { leverageRosterName, leverageScopeClause, restrictToPrincipal, scopeNameClause, teamLeaderSupervisesName, UNILEVER_PRINCIPAL, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "@/lib/teamLeaderScope";
 
 describe("teamLeaderSupervisesName", () => {
   it("matches a short TeamLeader name against the Roster's full Supervisor name", () => {
@@ -47,5 +47,32 @@ describe("restrictToPrincipal", () => {
     expect(restricted?.employeeCodes).toEqual([]);
     expect(restricted?.principals).toEqual(["Suntory-Nairobi"]);
     expect(scopeNameClause(restricted, Prisma.sql`fsr`).sql).toContain("false");
+  });
+});
+
+describe("Leverage vans", () => {
+  const scope = (principals: string[], names: string[]): TeamLeaderScope => ({ teamLeaderId: null, supervisorId: "s1", teamLeaderIds: ["t1"], principals, employeeCodes: [], normalizedNames: new Set(names) });
+
+  it("names a van the way the roster and SAP do, adding the distributor only when it is missing", () => {
+    expect(leverageRosterName("NY_VAN_A_OB", "18058585")).toBe("NY_VAN_A_OB_18058585");
+    expect(leverageRosterName(" NY_VAN_A_OB_18058585 ", "18058585")).toBe("NY_VAN_A_OB_18058585");
+    expect(leverageRosterName("VAN B1_OB (TOTAL)", "18048241")).toBe("VAN B1_OB (TOTAL)_18048241");
+  });
+
+  it("matches the roster's suffixed name against a feed that leaves the suffix off, and against one that keeps it", () => {
+    const clause = leverageScopeClause(scope(["Unilever-Nyeri"], ["ny_van_a_ob_18058585"]), Prisma.sql`"dsrName"`, Prisma.sql`distributor`);
+    expect(clause.sql).toContain(`LOWER("dsrName" || '_' || distributor) IN`);
+    expect(clause.sql).toContain(`LOWER("dsrName") IN`);
+    expect(clause.values).toEqual(["ny_van_a_ob_18058585", "ny_van_a_ob_18058585"]);
+  });
+
+  it("leaves everything alone for an unscoped session and shows nothing to a scope with no vans", () => {
+    expect(leverageScopeClause(null, Prisma.sql`n`, Prisma.sql`d`).sql.trim()).toBe("");
+    expect(leverageScopeClause(scope(["Unilever-Nyeri"], []), Prisma.sql`n`, Prisma.sql`d`).sql).toContain("false");
+  });
+
+  it("gives a Team Leader with no Unilever principal no Leverage vans, even if a name happens to match", () => {
+    const restricted = restrictToPrincipal(scope(["Suntory-Nairobi"], ["ny_van_a_ob_18058585"]), UNILEVER_PRINCIPAL);
+    expect(leverageScopeClause(restricted, Prisma.sql`n`, Prisma.sql`d`).sql).toContain("false");
   });
 });

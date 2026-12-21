@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
+import { resolveScopeForSession, restrictToPrincipal, UNILEVER_PRINCIPAL } from "@/lib/teamLeaderScope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,6 +50,12 @@ export async function GET(request: NextRequest) {
   if (month && !/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ error: '"month" must be YYYY-MM.' }, { status: 400 });
   const selectedDate = request.nextUrl.searchParams.get("date");
   if (selectedDate && !/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) return NextResponse.json({ error: '"date" must be YYYY-MM-DD.' }, { status: 400 });
+
+  // The invoice feed names a van with its distributor suffix, the same spelling the roster holds.
+  const scope = restrictToPrincipal(await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId), UNILEVER_PRINCIPAL);
+  if (scope && !scope.normalizedNames.has(salesRepName.toLowerCase())) {
+    return NextResponse.json({ error: "That rep isn't in your assigned team." }, { status: 403 });
+  }
 
   const monthRange = monthWindow(month);
   const range = selectedDate ? dayWindow(selectedDate) : monthRange;

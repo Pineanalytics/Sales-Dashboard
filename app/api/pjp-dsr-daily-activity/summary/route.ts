@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
 import { SALES_RETURNS_BRANCH_LABELS } from "@/lib/salesReturnsControl";
+import { leverageScopeClause, resolveScopeForSession, restrictToPrincipal, UNILEVER_PRINCIPAL } from "@/lib/teamLeaderScope";
+import { leverageTeamLeader, loadTeamLeaderNames } from "@/lib/callAnalysis/facts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,6 +56,10 @@ export async function GET(request: NextRequest) {
   const rep = request.nextUrl.searchParams.get("rep")?.trim() || null;
   if (rep && rep.length > 120) return NextResponse.json({ error: '"rep" is too long.' }, { status: 400 });
 
+  // A Team Leader or Supervisor sees only the vans on their own roster; before this the page showed every Leverage van to any signed-in user.
+  const scope = restrictToPrincipal(await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId), UNILEVER_PRINCIPAL);
+  const scopeSql = leverageScopeClause(scope, Prisma.sql`"dsrName"`, Prisma.sql`distributor`);
+
   const monthRange = localWindow(month, null);
   const activeRange = localWindow(month, selectedDate);
   const baseConditions = [
@@ -62,10 +68,10 @@ export async function GET(request: NextRequest) {
   ];
   if (distributor) baseConditions.push(Prisma.sql`distributor = ${distributor}`);
   if (rep) baseConditions.push(Prisma.sql`"dsrName" = ${rep}`);
-  const where = Prisma.join(baseConditions, " AND ");
+  const where = Prisma.sql`${Prisma.join(baseConditions, " AND ")} ${scopeSql}`;
   const monthConditions = [Prisma.sql`date >= ${monthRange.start}`, Prisma.sql`date < ${monthRange.end}`];
   if (distributor) monthConditions.push(Prisma.sql`distributor = ${distributor}`);
-  const monthWhere = Prisma.join(monthConditions, " AND ");
+  const monthWhere = Prisma.sql`${Prisma.join(monthConditions, " AND ")} ${scopeSql}`;
 
   type MetricsRow = {
     pjps: bigint; dsrs: bigint; transactions: number; outletVisits: number;
@@ -84,7 +90,8 @@ export async function GET(request: NextRequest) {
   type RouteRow = { distributor: string; pjp: string; route: string; activeDays: bigint; dsrs: bigint; transactions: number; outletVisits: number };
 
   try {
-    const [metrics, daily, repDays, coverage, routes, filterReps, filterDates, watermarks] = await Promise.all([
+    const [teamLeaders, metrics, daily, repDays, coverage, routes, filterReps, filterDates, watermarks] = await Promise.all([
+      loadTeamLeaderNames(),
       prisma.$queryRaw<MetricsRow[]>(Prisma.sql`
         SELECT COUNT(DISTINCT (distributor, pjp)) AS pjps,
           COUNT(DISTINCT (distributor, dsr)) AS dsrs,
@@ -140,10 +147,10 @@ export async function GET(request: NextRequest) {
       },
       daily: daily.map((row) => ({ date: day(row.date), transactions: row.transactions, outletVisits: row.outletVisits, dsrs: number(row.dsrs), pjps: number(row.pjps) })),
       repDays: repDays.map((row) => ({
-        ...row, date: day(row.date), distributorLabel: branchLabel(row.distributor),
+        ...row, date: day(row.date), distributorLabel: branchLabel(row.distributor), teamLeader: leverageTeamLeader(teamLeaders, row.dsrName, row.distributor),
         firstEntryTime: iso(row.firstEntryTime), lastEntryTime: iso(row.lastEntryTime),
       })),
-      coverage: coverage.map((row) => ({ ...row, distributorLabel: branchLabel(row.distributor), activeDays: number(row.activeDays) })),
+      coverage: coverage.map((row) => ({ ...row, distributorLabel: branchLabel(row.distributor), teamLeader: leverageTeamLeader(teamLeaders, row.dsrName, row.distributor), activeDays: number(row.activeDays) })),
       routes: routes.map((row) => ({ ...row, distributorLabel: branchLabel(row.distributor), activeDays: number(row.activeDays), dsrs: number(row.dsrs) })),
       filters: {
         reps: filterReps.map((row) => row.rep),
