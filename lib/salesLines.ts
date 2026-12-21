@@ -46,6 +46,10 @@ export interface SalesLineRecord {
   paymentTerm: string | null; // the document's SAP payment term, e.g. "14 Days"
   paymentTermDays: number | null;
   dueDate: string | null; // YYYY-MM-DD
+  /** SAP LineTotal (excluding VAT, credit notes negative): what was invoiced, before the stock-value rule that makes salesAmount. */
+  lineTotal: number | null;
+  /** The sales order's value for the quantity this invoice line carries; null when the line came from no order, and on credit notes. */
+  orderValue: number | null;
 }
 
 export type CustomerRefRemarks = "Original" | "Prefilled";

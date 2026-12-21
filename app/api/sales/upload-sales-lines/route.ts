@@ -39,6 +39,7 @@ const FIELD_CHECKS: { [K in keyof SalesLineRecord]: (value: unknown) => boolean 
   vatAmount: isNum, salesAmount: isNum, paidAmount: isNum, unitCost: orNull(isNum), createdBy: orNull(isString), creationDate: orNull(isDay),
   costCentre1: orNull(isString), costCentre2: orNull(isString), costCentre3: orNull(isString),
   paymentTerm: orNull(isString), paymentTermDays: orNull((v): v is number => Number.isInteger(v)), dueDate: orNull(isDay),
+  lineTotal: orNull(isNum), orderValue: orNull(isNum),
 };
 
 function isLine(value: unknown): value is SalesLineRecord {
@@ -52,7 +53,7 @@ const KEY_COLUMNS = new Set<string>(["docType", "docEntry", "lineNum"]);
 
 const DATE_COLUMNS = new Set<string>(["docDate", "creationDate", "dueDate"]);
 const INTEGER_COLUMNS = new Set<string>(["docEntry", "lineNum", "paymentTermDays"]);
-const FLOAT_COLUMNS = new Set<string>(["quantity", "inventoryQty", "packSize", "priceBeforeDiscount", "price", "discountPct", "vatAmount", "salesAmount", "paidAmount", "unitCost"]);
+const FLOAT_COLUMNS = new Set<string>(["quantity", "inventoryQty", "packSize", "priceBeforeDiscount", "price", "discountPct", "vatAmount", "salesAmount", "paidAmount", "unitCost", "lineTotal", "orderValue"]);
 const typeOf = (column: string) => (DATE_COLUMNS.has(column) ? "date" : INTEGER_COLUMNS.has(column) ? "integer" : FLOAT_COLUMNS.has(column) ? "double precision" : column === "printed" ? "boolean" : "text");
 
 const raw = (parts: string[]) => Prisma.raw(parts.join(", "));
