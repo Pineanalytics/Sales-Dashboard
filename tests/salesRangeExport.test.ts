@@ -126,4 +126,35 @@ describe("sales performance extract", () => {
     expect(periodAsRange({ kind: "Q1", year: "2026" }, "2026-12-09")).toEqual({ from: "2026-01-01", to: "2026-03-31", groupBy: "month" });
     expect(periodAsRange({ kind: "Q1", year: "2027" }, "2026-12-09")).toBeNull();
   });
+
+  it("adds each rep's item performance, the item ranking and the raw item lines to the rep extract", () => {
+    const item = (over: Partial<NonNullable<RangeExportInput["repItems"]>["totals"][number]> = {}) => ({
+      sapName: "PFL010-JANE", principal: "Mars-Nairobi", itemCode: "MARS001", itemName: "Snickers 50g", quantity: 240, cases: 10, revenue: 6000, ...over,
+    });
+    const sheets = buildRangeExport(base({
+      section: "reps",
+      repLines: [{ date: "2026-12-02", principal: "Mars-Nairobi", location: "Nairobi", sapName: "PFL010-JANE", employeeCode: "PFL010", employeeName: "Jane Wanjiru", revenue: 9000, grossProfit: 900, cases: 15 }],
+      repItems: {
+        totals: [item(), item({ itemCode: "MARS002", itemName: "Twix 50g", quantity: 120, cases: 5, revenue: 3000 }), item({ sapName: "PFL011-OKOTH", quantity: 60, cases: 2.5, revenue: 1500 })],
+        previous: [item({ revenue: 4000 })],
+        lines: [{ date: "2026-12-02", ...item() }],
+        lineCount: 1,
+        missingMonths: ["Nov 2026"],
+      },
+    }));
+    expect(sheets.map((s) => s.name)).toEqual(["Summary", "Reps", "Reps by Principal", "Reps by Day", "Rep Item Performance", "Item Performance", "Rep Daily Sales", "Rep Item Daily Lines"]);
+    const performance = sheet(sheets, "Rep Item Performance").rows;
+    // Jane's items by revenue, with her share of her own sales, her rank and the previous period; the rep's name comes from the rep sheets.
+    expect(performance[0]).toEqual(["PFL010", "Jane Wanjiru", "PFL010-JANE", "Mars-Nairobi", "MARS001", "Snickers 50g", 240, 10, 6000, 66.7, 1, 4000, 50]);
+    expect(performance[1].slice(4, 11)).toEqual(["MARS002", "Twix 50g", 120, 5, 3000, 33.3, 2]);
+    // A rep the rep sheets do not know keeps the SAP name.
+    expect(performance[2].slice(0, 3)).toEqual(["", "PFL011-OKOTH", "PFL011-OKOTH"]);
+    const items = sheet(sheets, "Item Performance").rows;
+    expect(items[0].slice(0, 9)).toEqual([1, "Mars-Nairobi", "MARS001", "Snickers 50g", 300, 12.5, 7500, 71.4, 2]);
+    expect(items[0].slice(9, 11)).toEqual(["Jane Wanjiru", 6000]);
+    expect(sheet(sheets, "Rep Item Daily Lines").rows[0]).toEqual(["2026-12-02", "Wed", "2026-11-30", "Mars-Nairobi", "PFL010", "Jane Wanjiru", "PFL010-JANE", "MARS001", "Snickers 50g", 240, 10, 6000]);
+    const notes = sheet(sheets, "Summary").rows.filter((r) => r[0] === "Note").map((r) => String(r[1]));
+    expect(notes.some((n) => n.includes("Nov 2026"))).toBe(true);
+    expect(notes.some((n) => n.includes("daily sales actuals"))).toBe(true);
+  });
 });
