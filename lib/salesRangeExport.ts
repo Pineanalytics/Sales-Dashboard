@@ -50,6 +50,32 @@ export interface RepLine {
   cases: number;
 }
 
+/** One rep's sales of one item (SAP product lines, invoices less credit notes), over the range, or on one day for the raw lines. */
+export interface RepItemTotal {
+  sapName: string;
+  principal: string;
+  itemCode: string;
+  itemName: string;
+  quantity: number;
+  cases: number;
+  revenue: number;
+}
+
+export interface RepItemLine extends RepItemTotal {
+  date: string;
+}
+
+export interface RepItemData {
+  /** Totals over the whole range and over the previous period, worked out by the database. */
+  totals: RepItemTotal[];
+  previous: RepItemTotal[];
+  /** The first RAW_ROW_LIMIT daily lines, of `lineCount`. */
+  lines: RepItemLine[];
+  lineCount: number;
+  /** Months of the range whose SAP product lines have not been loaded, as "Dec 2026". */
+  missingMonths: string[];
+}
+
 export interface CustomerLine {
   date: string;
   principal: string;
@@ -86,6 +112,8 @@ export interface RangeExportInput {
   /** Rep performance only. Previous-period revenue by rep key (`employeeCode|sapName`). */
   repLines?: RepLine[];
   repPrevious?: Map<string, number>;
+  /** Rep performance only: the item sales behind each rep (lib/salesRangeExportData.ts). */
+  repItems?: RepItemData;
   /** Customers & brands only: totals over the whole range (worked out by the database) and the daily lines, already cut to RAW_ROW_LIMIT. */
   customers?: CustomerData;
   customerDataFrom?: string | null;
@@ -272,7 +300,7 @@ function repSheets(input: RangeExportInput, totalRevenue: number, notes: string[
   const bucketTitle = GROUP_TITLES[input.groupBy];
   const sortedReps = [...reps.entries()].sort((a, b) => b[1].revenue - a[1].revenue);
   const sortedLines = [...lines].sort((a, b) => a.date.localeCompare(b.date) || a.sapName.localeCompare(b.sapName) || a.principal.localeCompare(b.principal));
-  return [
+  const repSheetList: ExtractSheet[] = [
     {
       name: "Reps",
       columns: ["Employee Code", "Rep", "SAP Name", "Principals", "Revenue", "Share %", "Gross Profit", "GP %", "Cases", "Previous Period Revenue", "vs Previous %"],
@@ -303,6 +331,92 @@ function repSheets(input: RangeExportInput, totalRevenue: number, notes: string[
       ]),
     },
   ];
+  if (!input.repItems) return repSheetList;
+  const [reps0, byPrincipal, byBucket, daily] = repSheetList;
+  const { performance, items, raw } = repItemSheets(input, input.repItems, notes);
+  return [reps0, byPrincipal, byBucket, performance, items, daily, raw];
+}
+
+/** Item performance behind the reps: each rep's items, each item's reps, and the raw daily lines of both. Built from the SAP product lines
+ *  (invoices less credit notes by document date), so a rep's items can differ slightly from the Reps sheet, which uses the daily sales actuals. */
+function repItemSheets(input: RangeExportInput, data: RepItemData, notes: string[]): { performance: ExtractSheet; items: ExtractSheet; raw: ExtractSheet } {
+  const identity = new Map<string, { code: string; name: string }>();
+  for (const line of input.repLines ?? []) {
+    if (!identity.has(line.sapName)) identity.set(line.sapName, { code: line.employeeCode ?? "", name: line.employeeName || line.sapName });
+  }
+  const who = (sapName: string) => identity.get(sapName) ?? { code: "", name: sapName };
+  const key = (row: RepItemTotal) => `${row.sapName}|${row.principal}|${row.itemCode}`;
+  const previous = new Map(data.previous.map((row) => [key(row), row.revenue]));
+  const repTotals = new Map<string, number>();
+  for (const row of data.totals) repTotals.set(row.sapName, (repTotals.get(row.sapName) ?? 0) + row.revenue);
+
+  const byRep = new Map<string, RepItemTotal[]>();
+  for (const row of data.totals) byRep.set(row.sapName, [...(byRep.get(row.sapName) ?? []), row]);
+  const performanceRows: ExtractCell[][] = [];
+  for (const [sapName, rows] of [...byRep.entries()].sort((a, b) => who(a[0]).name.localeCompare(who(b[0]).name))) {
+    const person = who(sapName);
+    rows.sort((a, b) => b.revenue - a.revenue).forEach((row, index) => {
+      const prior = previous.get(key(row)) ?? 0;
+      performanceRows.push([
+        person.code, person.name, sapName, row.principal, row.itemCode, row.itemName, cell(row.quantity, 1), cell(row.cases, 1), cell(row.revenue),
+        pct(row.revenue, repTotals.get(sapName)), index + 1, cell(prior), cell(growthPct(row.revenue, prior), 1),
+      ]);
+    });
+  }
+
+  const byItem = new Map<string, { principal: string; itemCode: string; itemName: string; quantity: number; cases: number; revenue: number; previous: number; reps: Map<string, number> }>();
+  for (const row of data.totals) {
+    const itemKey = `${row.principal}|${row.itemCode}`;
+    const item = byItem.get(itemKey) ?? { principal: row.principal, itemCode: row.itemCode, itemName: row.itemName, quantity: 0, cases: 0, revenue: 0, previous: 0, reps: new Map<string, number>() };
+    item.quantity += row.quantity;
+    item.cases += row.cases;
+    item.revenue += row.revenue;
+    item.reps.set(row.sapName, (item.reps.get(row.sapName) ?? 0) + row.revenue);
+    byItem.set(itemKey, item);
+  }
+  for (const row of data.previous) {
+    const item = byItem.get(`${row.principal}|${row.itemCode}`);
+    if (item) item.previous += row.revenue;
+  }
+  const itemsTotal = [...byItem.values()].reduce((sum, item) => sum + item.revenue, 0);
+  const itemRows = [...byItem.values()]
+    .sort((a, b) => b.revenue - a.revenue)
+    .map((item, index) => {
+      const top = [...item.reps.entries()].sort((a, b) => b[1] - a[1])[0];
+      return [
+        index + 1, item.principal, item.itemCode, item.itemName, cell(item.quantity, 1), cell(item.cases, 1), cell(item.revenue), pct(item.revenue, itemsTotal),
+        [...item.reps.values()].filter((revenue) => revenue > 0).length, top ? who(top[0]).name : "", top ? cell(top[1]) : "", cell(item.previous), cell(growthPct(item.revenue, item.previous), 1),
+      ];
+    });
+
+  if (data.missingMonths.length > 0) {
+    notes.push(`The item sheets have no SAP product lines for ${data.missingMonths.join(", ")}, so those months are missing from them; the other sheets are not affected.`);
+  }
+  if (data.lineCount > data.lines.length) {
+    notes.push(`Rep Item Daily Lines: the first ${data.lines.length.toLocaleString("en-US")} of ${data.lineCount.toLocaleString("en-US")} lines are included. Choose a shorter range for every line; the other sheets cover the whole range.`);
+  }
+  notes.push("Rep Item Performance, Item Performance and Rep Item Daily Lines come from the SAP invoice lines (invoices less credit notes, by document date, with sales as SAP counts them). They can differ slightly from the Reps sheets, which use the daily sales actuals.");
+
+  return {
+    performance: {
+      name: "Rep Item Performance",
+      columns: ["Employee Code", "Rep", "SAP Name", "Principal", "Item Code", "Item Name", "Qty", "Cases", "Revenue", "Share of Rep %", "Rank in Rep", "Previous Period Revenue", "vs Previous %"],
+      rows: performanceRows,
+    },
+    items: {
+      name: "Item Performance",
+      columns: ["Rank", "Principal", "Item Code", "Item Name", "Qty", "Cases", "Revenue", "Share %", "Reps Selling", "Top Rep", "Top Rep Revenue", "Previous Period Revenue", "vs Previous %"],
+      rows: itemRows,
+    },
+    raw: {
+      name: "Rep Item Daily Lines",
+      columns: ["Date", "Weekday", "Week Start", "Principal", "Employee Code", "Rep", "SAP Name", "Item Code", "Item Name", "Qty", "Cases", "Revenue"],
+      rows: data.lines.map((l) => {
+        const person = who(l.sapName);
+        return [l.date, weekday(l.date), bucketKey(l.date, "week"), l.principal, person.code, person.name, l.sapName, l.itemCode, l.itemName, cell(l.quantity, 1), cell(l.cases, 1), cell(l.revenue)];
+      }),
+    },
+  };
 }
 
 function customerSheets(input: RangeExportInput, notes: string[]): ExtractSheet[] {
