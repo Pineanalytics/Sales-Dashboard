@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { isRealTeamLeader } from "@/lib/teamLeaderKind";
+import { NEW_SUPERVISOR_VALUE } from "@/lib/supervisorEnsure";
 import { REPORT_MODULES, canAccessModule, isPageKey, type PageKey } from "@/lib/pageAccess";
 import {
   ALL_ROLES,
@@ -400,6 +401,7 @@ function UserEditor({
                       {s.label}
                     </option>
                   ))}
+                  <option value={NEW_SUPERVISOR_VALUE}>＋ Not on the list: create &quot;{user.name || user.email}&quot; as a Sales Supervisor</option>
                 </select>
                 {!user.supervisorId && user.suggestedSupervisorId ? <span className="text-[11px] text-accent-green">Suggested from their email — save to confirm.</span> : null}
               </label>
