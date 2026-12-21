@@ -15,7 +15,7 @@ import { SFA_KEY_TO_MODULE, type TimestampsModule } from "./types";
 interface RepDay {
   date: string; distributor: string; distributorLabel: string; dsr: string; dsrName: string; routes: string;
   firstEntryTime: string | null; lastEntryTime: string | null; transactions: number; outletVisits: number;
-  handheldTransactions: number; activeSpanMinutes: number | null;
+  handheldTransactions: number; activeSpanMinutes: number | null; teamLeader: string | null;
 }
 
 interface Summary {
@@ -26,18 +26,23 @@ interface Summary {
   };
   daily: Array<{ date: string; transactions: number; outletVisits: number; dsrs: number; pjps: number }>;
   repDays: RepDay[];
-  coverage: Array<{ distributor: string; distributorLabel: string; dsr: string; dsrName: string; activeDays: number; transactions: number; outletVisits: number; averageOutletsPerDay: number; handheldTransactions: number }>;
+  coverage: Array<{ distributor: string; distributorLabel: string; dsr: string; dsrName: string; teamLeader: string | null; activeDays: number; transactions: number; outletVisits: number; averageOutletsPerDay: number; handheldTransactions: number }>;
   routes: Array<{ distributor: string; distributorLabel: string; pjp: string; route: string; activeDays: number; dsrs: number; transactions: number; outletVisits: number }>;
   filters: { reps: string[]; dates: string[]; distributors: Array<{ code: string; label: string }> };
   freshness: { branches: Array<{ distributor: string; distributorLabel: string; syncedAt: string | null }> };
   definitions: { coverage: string; time: string };
 }
 
+/** A van the roster does not know has no team leader: say so, rather than leaving the cell blank. */
+function teamLeaderCell(teamLeader: string | null) {
+  return teamLeader ? <span className="text-brand-navy">{teamLeader}</span> : <span className="text-muted">Not on the roster</span>;
+}
+
 type AttentionFilter = "all" | "late" | "on-time";
 
 interface CustomersSummary {
   metrics: { customers: number; reps: number; transactions: number; netSales: number };
-  reps: Array<{ salesRepName: string; distributor: string; distributorLabel: string; customers: number; transactions: number; netSales: number }>;
+  reps: Array<{ salesRepName: string; distributor: string; distributorLabel: string; teamLeader: string | null; customers: number; transactions: number; netSales: number }>;
   definitions: { customers: string; strikeRate: string };
 }
 
@@ -290,15 +295,15 @@ export function LeverageView({ onNavigate }: { onNavigate: (key: TimestampsModul
 
     <SectionCard title="Daily activity" action={<span className="text-xs text-muted">Transactions and outlet visits across both branches</span>}><ResponsiveContainer width="100%" height={270}><LineChart data={summary.daily.map((row) => ({ ...row, label: dateLabel(row.date) }))}><CartesianGrid stroke={CHART_GRID_COLOR} strokeDasharray="3 3" vertical={false} /><XAxis dataKey="label" stroke={CHART_AXIS_COLOR} fontSize={10} /><YAxis stroke={CHART_AXIS_COLOR} fontSize={10} /><Tooltip contentStyle={tooltipContentStyle} labelStyle={tooltipLabelStyle} /><Legend /><Line type="monotone" dataKey="transactions" name="Transactions" stroke={CHART_COLORS[0]} strokeWidth={2} dot={false} /><Line type="monotone" dataKey="outletVisits" name="Outlet visits" stroke={CHART_COLORS[2]} strokeWidth={2} dot={false} /></LineChart></ResponsiveContainer></SectionCard>
 
-    <SectionCard title="Rep Daily Summary" action={<span className="text-xs text-muted">Attention rows are ranked first · times are the handheld&apos;s own capture</span>}><TableWrap><Thead><Th>Date</Th><Th>Branch</Th><Th>Sales rep (DSR)</Th><Th>Route(s)</Th><Th>First entry</Th><Th>Start status</Th><Th>Last entry</Th><Th>Closing remark</Th><Th align="right">Transactions</Th><Th align="right">Outlets</Th></Thead><tbody>{visibleRepDays.map((row) => { const late = row.firstEntryTime ? firstCallStatus(row.firstEntryTime) === "late" : false; return <tr key={`${row.date}-${row.distributor}-${row.dsr}`}><Td>{dateLabel(row.date)}</Td><Td>{row.distributorLabel}</Td><Td><span className="font-semibold text-brand-navy">{row.dsrName}</span>{handheldTag(row)}</Td><Td>{row.routes}</Td><Td>{startBadge(row.firstEntryTime)}</Td><Td>{row.firstEntryTime ? <span className={`font-semibold ${late ? "text-accent-red" : "text-accent-green"}`}>{late ? "Needs attention" : "On time"}</span> : <span className="text-muted">—</span>}</Td><Td>{timeLabel(row.lastEntryTime)}</Td><Td>{closingRemark(row)}</Td><Td align="right">{fmt(row.transactions)}</Td><Td align="right">{fmt(row.outletVisits)}</Td></tr>; })}</tbody></TableWrap></SectionCard>
+    <SectionCard title="Rep Daily Summary" action={<span className="text-xs text-muted">Attention rows are ranked first · times are the handheld&apos;s own capture</span>}><TableWrap><Thead><Th>Date</Th><Th>Branch</Th><Th>Sales rep (DSR)</Th><Th>Team leader</Th><Th>Route(s)</Th><Th>First entry</Th><Th>Start status</Th><Th>Last entry</Th><Th>Closing remark</Th><Th align="right">Transactions</Th><Th align="right">Outlets</Th></Thead><tbody>{visibleRepDays.map((row) => { const late = row.firstEntryTime ? firstCallStatus(row.firstEntryTime) === "late" : false; return <tr key={`${row.date}-${row.distributor}-${row.dsr}`}><Td>{dateLabel(row.date)}</Td><Td>{row.distributorLabel}</Td><Td><span className="font-semibold text-brand-navy">{row.dsrName}</span>{handheldTag(row)}</Td><Td>{teamLeaderCell(row.teamLeader)}</Td><Td>{row.routes}</Td><Td>{startBadge(row.firstEntryTime)}</Td><Td>{row.firstEntryTime ? <span className={`font-semibold ${late ? "text-accent-red" : "text-accent-green"}`}>{late ? "Needs attention" : "On time"}</span> : <span className="text-muted">—</span>}</Td><Td>{timeLabel(row.lastEntryTime)}</Td><Td>{closingRemark(row)}</Td><Td align="right">{fmt(row.transactions)}</Td><Td align="right">{fmt(row.outletVisits)}</Td></tr>; })}</tbody></TableWrap></SectionCard>
 
     <div className="grid gap-4 xl:grid-cols-2">
-      <SectionCard title="Visit activity by rep" action={<span className="text-xs text-muted">Outlet visits and transactions per DSR — repeat visits count each time</span>}><TableWrap><Thead><Th>Sales rep (DSR)</Th><Th>Branch</Th><Th align="right">Active days</Th><Th align="right">Outlet visits</Th><Th align="right">Avg/day</Th><Th align="right">Transactions</Th></Thead><tbody>{summary.coverage.map((row) => <tr key={`${row.distributor}-${row.dsr}`}><Td><span className="font-semibold text-brand-navy">{row.dsrName}</span></Td><Td>{row.distributorLabel}</Td><Td align="right">{fmt(row.activeDays)}</Td><Td align="right">{fmt(row.outletVisits)}</Td><Td align="right">{fmt(row.averageOutletsPerDay, 1)}</Td><Td align="right">{fmt(row.transactions)}</Td></tr>)}</tbody></TableWrap></SectionCard>
+      <SectionCard title="Visit activity by rep" action={<span className="text-xs text-muted">Outlet visits and transactions per DSR — repeat visits count each time</span>}><TableWrap><Thead><Th>Sales rep (DSR)</Th><Th>Team leader</Th><Th>Branch</Th><Th align="right">Active days</Th><Th align="right">Outlet visits</Th><Th align="right">Avg/day</Th><Th align="right">Transactions</Th></Thead><tbody>{summary.coverage.map((row) => <tr key={`${row.distributor}-${row.dsr}`}><Td><span className="font-semibold text-brand-navy">{row.dsrName}</span></Td><Td>{teamLeaderCell(row.teamLeader)}</Td><Td>{row.distributorLabel}</Td><Td align="right">{fmt(row.activeDays)}</Td><Td align="right">{fmt(row.outletVisits)}</Td><Td align="right">{fmt(row.averageOutletsPerDay, 1)}</Td><Td align="right">{fmt(row.transactions)}</Td></tr>)}</tbody></TableWrap></SectionCard>
       <SectionCard title="Route activity" action={<span className="text-xs text-muted">Top 25 PJPs by active days, then transactions</span>}><TableWrap><Thead><Th>Route (PJP)</Th><Th>Branch</Th><Th align="right">Active days</Th><Th align="right">Reps</Th><Th align="right">Transactions</Th><Th align="right">Outlet visits</Th></Thead><tbody>{summary.routes.map((row) => <tr key={`${row.distributor}-${row.pjp}`}><Td><span className="font-semibold text-brand-navy">{row.route}</span></Td><Td>{row.distributorLabel}</Td><Td align="right">{fmt(row.activeDays)}</Td><Td align="right">{fmt(row.dsrs)}</Td><Td align="right">{fmt(row.transactions)}</Td><Td align="right">{fmt(row.outletVisits)}</Td></tr>)}</tbody></TableWrap></SectionCard>
     </div>
 
     <SectionCard title="Customers by rep" action={<span className="text-xs text-muted">Open a rep to browse their invoiced customers · distinct customers from Sales &amp; Returns</span>}>
-      {customersSummary ? <TableWrap><Thead><Th>Sales rep</Th><Th>Branch</Th><Th align="right">Customers</Th><Th align="right">Transactions</Th><Th align="right">Net sales</Th></Thead><tbody>{customersSummary.reps.map((row) => <tr key={`${row.distributor}-${row.salesRepName}`}><Td><button type="button" onClick={() => setActiveRep(row.salesRepName)} className="font-semibold text-primary-blue hover:underline">{row.salesRepName}</button></Td><Td>{row.distributorLabel}</Td><Td align="right">{fmt(row.customers)}</Td><Td align="right">{fmt(row.transactions)}</Td><Td align="right">{currency(row.netSales)}</Td></tr>)}</tbody></TableWrap> : <p className="py-8 text-center text-sm text-muted">Loading customer detail…</p>}
+      {customersSummary ? <TableWrap><Thead><Th>Sales rep</Th><Th>Team leader</Th><Th>Branch</Th><Th align="right">Customers</Th><Th align="right">Transactions</Th><Th align="right">Net sales</Th></Thead><tbody>{customersSummary.reps.map((row) => <tr key={`${row.distributor}-${row.salesRepName}`}><Td><button type="button" onClick={() => setActiveRep(row.salesRepName)} className="font-semibold text-primary-blue hover:underline">{row.salesRepName}</button></Td><Td>{teamLeaderCell(row.teamLeader)}</Td><Td>{row.distributorLabel}</Td><Td align="right">{fmt(row.customers)}</Td><Td align="right">{fmt(row.transactions)}</Td><Td align="right">{currency(row.netSales)}</Td></tr>)}</tbody></TableWrap> : <p className="py-8 text-center text-sm text-muted">Loading customer detail…</p>}
     </SectionCard>
 
     <section className="rounded-xl border border-border bg-background-elevated/45 px-4 py-3 text-xs text-muted"><strong className="text-brand-navy">Metric boundary:</strong> {summary.definitions.coverage} {summary.definitions.time} This is route/rep daily activity from the Sales &amp; Returns bridge, not a per-invoice or GPS-visit feed — there is no drilldown below the daily PJP/DSR grain.</section>

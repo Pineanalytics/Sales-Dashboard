@@ -216,6 +216,25 @@ export function scopeNameClause(scope: TeamLeaderScope | null, nameExpression: P
   return Prisma.sql`AND LOWER(${nameExpression}) IN (${Prisma.join(Array.from(scope.normalizedNames))})`;
 }
 
+/** Principals whose data is Leverage's (Unilever's). */
+export const UNILEVER_PRINCIPAL = /^unilever/i;
+
+/** The name the roster and SAP know a Leverage van by: Leverage's own unit name with its distributor code on the end
+ *  ("NY_VAN_A_OB_18058585"). The PJP/DSR feed carries the name without that suffix, the invoice feed with it. */
+export function leverageRosterName(name: string, distributor: string): string {
+  const trimmed = name.trim();
+  return /_\d{6,}$/.test(trimmed) ? trimmed : `${trimmed}_${distributor}`;
+}
+
+/** Same as scopeNameClause, for a Leverage van: matches the roster's name whether the feed wrote the van with its distributor suffix
+ *  or without it. Without this a Team Leader's roster ("NY_VAN_A_OB_18058585") never matched the PJP feed's "NY_VAN_A_OB". */
+export function leverageScopeClause(scope: TeamLeaderScope | null, nameExpression: Prisma.Sql, distributorExpression: Prisma.Sql): Prisma.Sql {
+  if (!scope) return Prisma.empty;
+  if (scope.normalizedNames.size === 0) return Prisma.sql`AND false`;
+  const names = Array.from(scope.normalizedNames);
+  return Prisma.sql`AND (LOWER(${nameExpression}) IN (${Prisma.join(names)}) OR LOWER(${nameExpression} || '_' || ${distributorExpression}) IN (${Prisma.join(names)}))`;
+}
+
 /** Principals whose data is Upfield's. */
 export const UPFIELD_PRINCIPAL = /^upfield/i;
 
