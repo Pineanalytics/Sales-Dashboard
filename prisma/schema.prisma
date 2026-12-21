@@ -2813,6 +2813,11 @@ model SalesLine {
   paymentTerm         String?
   paymentTermDays     Int?
   dueDate             DateTime? @db.Date
+  // What the document says was invoiced on the line, before the sales rule behind salesAmount (SAP LineTotal, excluding VAT; credit
+  // notes negative), and the value of the sales order the line was raised from, for the quantity invoiced (null when it came from no
+  // order, and on credit notes). Null on a month last read before these were added: Order vs Delivery > Invoiced vs actual sales.
+  lineTotal           Float?
+  orderValue          Float?
   syncToken           String
   updatedAt           DateTime  @updatedAt
 

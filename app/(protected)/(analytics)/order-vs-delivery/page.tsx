@@ -1,5 +1,5 @@
-import { OrderDeliveryView } from "@/components/orderDelivery/OrderDeliveryView";
+import { OrderDeliveryShell } from "@/components/orderDelivery/OrderDeliveryShell";
 
 export default function OrderVsDeliveryPage() {
-  return <OrderDeliveryView />;
+  return <OrderDeliveryShell />;
 }

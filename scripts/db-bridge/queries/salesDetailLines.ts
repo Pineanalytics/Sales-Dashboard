@@ -47,6 +47,8 @@ interface SalesDetailRecord {
   PaymentTerm: string | null;
   PaymentTermDays: number | null;
   DocDueDate: Date | null;
+  LineTotal: number | null;
+  OrderValue: number | null;
 }
 
 const NO_REP = "'-No Sales Employee-'";
@@ -58,9 +60,14 @@ const SALES_AMOUNT = {
   CREDIT_NOTE: "CASE WHEN T1.StockSum = 0 THEN -T1.LineTotal ELSE -T1.StockSum END",
 };
 
+// The sales order an invoice line was raised from (BaseType 17), valued for the quantity the invoice carries so an order line invoiced in
+// two parts is not counted twice. Credit notes carry none.
+const ORDER_VALUE = "CASE WHEN R.DocEntry IS NULL THEN NULL WHEN R.Quantity <> 0 THEN R.LineTotal * T1.Quantity / R.Quantity ELSE R.LineTotal END";
+
 function documentSelect(docType: "INVOICE" | "CREDIT_NOTE"): string {
   const [header, line] = docType === "INVOICE" ? ["OINV", "INV1"] : ["ORIN", "RIN1"];
   const sign = docType === "INVOICE" ? "" : "-";
+  const orderValue = docType === "INVOICE" ? ORDER_VALUE : "CAST(NULL AS FLOAT)";
   return `
       SELECT
           '${docType}' AS DocType, T0.DocEntry, T1.LineNum, T0.DocNum, T0.TaxDate AS DocDate, T0.DocStatus, T0.Printed, T6.SeriesName,
@@ -75,7 +82,8 @@ function documentSelect(docType: "INVOICE" | "CREDIT_NOTE"): string {
           T0.PaidSum, PL.PurchasePrice AS UnitCost, T4.U_NAME AS CreatedBy, T0.CreateDate, T1.OcrCode, T1.OcrCode2, T1.OcrCode3,
           T10.PymntGroup AS PaymentTerm,
           CASE WHEN T10.GroupNum IS NULL THEN NULL ELSE ISNULL(T10.ExtraDays, 0) + ISNULL(T10.ExtraMonth, 0) * 30 END AS PaymentTermDays,
-          T0.DocDueDate
+          T0.DocDueDate,
+          ${sign}T1.LineTotal AS LineTotal, ${orderValue} AS OrderValue
       FROM ${header} T0
       INNER JOIN ${line} T1 ON T0.DocEntry = T1.DocEntry
       INNER JOIN OITM T2 ON T2.ItemCode = T1.ItemCode
@@ -88,7 +96,7 @@ function documentSelect(docType: "INVOICE" | "CREDIT_NOTE"): string {
       LEFT JOIN OHEM T9 ON T9.empID = T0.OwnerCode
       LEFT JOIN PurchasePrices PL ON PL.ItemCode = T1.ItemCode
       LEFT JOIN OCTG T10 ON T10.GroupNum = T0.GroupNum
-      WHERE T0.CANCELED = 'N' AND T0.TaxDate BETWEEN @StartDate AND @EndDate`;
+${docType === "INVOICE" ? "      LEFT JOIN RDR1 R ON T1.BaseType = 17 AND R.DocEntry = T1.BaseEntry AND R.LineNum = T1.BaseLine\n" : ""}      WHERE T0.CANCELED = 'N' AND T0.TaxDate BETWEEN @StartDate AND @EndDate`;
 }
 
 export const SALES_DETAIL_SQL = `
@@ -146,6 +154,8 @@ export function toSalesDetailLine(r: SalesDetailRecord): SapSalesDetailLine {
     paymentTerm: text(r.PaymentTerm),
     paymentTermDays: num(r.PaymentTermDays),
     dueDate: r.DocDueDate ? ymd(r.DocDueDate) : null,
+    lineTotal: num(r.LineTotal),
+    orderValue: num(r.OrderValue),
   };
 }
 
