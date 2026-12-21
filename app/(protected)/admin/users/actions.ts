@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
+import { ensureSupervisorForLogin, NEW_SUPERVISOR_VALUE } from "@/lib/supervisorEnsure";
 import { normalizeAllowedPages } from "@/lib/pageAccess";
 import { ROLE_DEFAULT_PAGES, ROLE_LABELS, isRole, roleUsesSupervisorLink, roleUsesTeamLeaderLink, type Role } from "@/lib/roles";
 import { sendApprovalEmail, sendAnnouncementEmail, ANNOUNCEMENT_TEMPLATE_KEY, DEFAULT_ANNOUNCEMENT_SUBJECT, DEFAULT_ANNOUNCEMENT_BODY } from "@/lib/email";
@@ -100,6 +101,12 @@ function readSupervisorId(formData: FormData, role: Role, userId?: string): stri
   return id;
 }
 
+// The picker's "create one" choice: a registered supervisor with no roster entry gets one (lib/supervisorEnsure.ts) and the login links to it.
+async function resolveNewSupervisor(supervisorId: string | null, login: { name: string | null; email: string }): Promise<string | null> {
+  if (supervisorId !== NEW_SUPERVISOR_VALUE) return supervisorId;
+  return (await prisma.$transaction((tx) => ensureSupervisorForLogin(tx, login))).supervisorId;
+}
+
 export async function createUserAction(formData: FormData) {
   await requireAdmin();
 
@@ -108,12 +115,13 @@ export async function createUserAction(formData: FormData) {
   const password = String(formData.get("password") || "");
   const role = readRole(formData);
   const teamLeaderId = readTeamLeaderId(formData, role);
-  const supervisorId = readSupervisorId(formData, role);
+  const pickedSupervisorId = readSupervisorId(formData, role);
   const employeeCode = await readEmployeeCode(formData);
 
   if (!email || !password || password.length < 8) {
     redirect("/admin/users?error=" + encodeURIComponent("Email is required and password must be at least 8 characters."));
   }
+  const supervisorId = await resolveNewSupervisor(pickedSupervisorId, { name: name || null, email });
 
   const passwordHash = await bcrypt.hash(password, 10);
 
@@ -253,9 +261,15 @@ export async function updateUserAccessAction(formData: FormData) {
   const userId = String(formData.get("userId") || "");
   const role = readRole(formData);
   const teamLeaderId = readTeamLeaderId(formData, role, userId);
-  const supervisorId = readSupervisorId(formData, role, userId);
+  const pickedSupervisorId = readSupervisorId(formData, role, userId);
   const employeeCode = await readEmployeeCode(formData, userId);
   if (role !== "ADMIN") await assertNotLastAdminDemotion(userId, currentUser);
+  let supervisorId = pickedSupervisorId;
+  if (pickedSupervisorId === NEW_SUPERVISOR_VALUE) {
+    const login = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } });
+    if (!login) redirect("/admin/users?error=" + encodeURIComponent("That login no longer exists.") + openSuffix(userId));
+    supervisorId = await resolveNewSupervisor(pickedSupervisorId, login);
+  }
 
   const pagesSubmitted = formData.get("pagesSubmitted") === "1";
   const principalsSubmitted = formData.get("principalsSubmitted") === "1";

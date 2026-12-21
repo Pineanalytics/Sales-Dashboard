@@ -4,6 +4,7 @@ import { useDashboardStore } from "@/lib/store";
 import { principalsByRevenueDesc } from "@/lib/selectors";
 import { AchievementBadge } from "@/components/ui/Badge";
 import { MultiSelectFilter } from "@/components/ui/MultiSelectFilter";
+import { MainPrincipalFilter } from "@/components/dashboard/MainPrincipalFilter";
 
 /** Principal filter — extracted from the old Sidebar so it can live in the
  *  GlobalFilterBar instead. Renders a compact dropdown rather than the old
@@ -25,6 +26,7 @@ export function PrincipalSelector({ bare = false }: { bare?: boolean } = {}) {
   // `bare` drops the boxed wrapper so it lines up with the label-over-control filters of a report's own filter row.
   return (
     <div className={bare ? "flex items-end gap-2" : "flex items-end gap-2 rounded-xl border border-border bg-background-elevated px-3 py-2"}>
+      <MainPrincipalFilter principals={principalOptions} selected={selectedPrincipalKeys} onChange={setPrincipalSelection} className={bare ? "!min-w-[150px]" : "!min-w-[160px]"} />
       <MultiSelectFilter
         label="Principal"
         options={principalOptions.map((principal) => ({ value: principal, label: principal }))}

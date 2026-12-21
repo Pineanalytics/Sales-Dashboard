@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { MultiSelectFilter } from "@/components/ui/MultiSelectFilter";
+import { MainPrincipalFilter } from "@/components/dashboard/MainPrincipalFilter";
 
 export interface DailyProjectionRow {
   id: string;
@@ -35,6 +36,7 @@ export function DailyProjectionTable({ rows }: { rows: DailyProjectionRow[] }) {
       <div className="rounded-2xl bg-surface p-6 shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
         <div className="flex flex-wrap items-end gap-3">
           <MultiSelectFilter label="Dates" options={availableDates.map((date) => ({ value: date, label: date }))} value={selectedDates} onChange={setSelectedDates} allLabel="All dates" />
+          <MainPrincipalFilter principals={availablePrincipals} selected={selectedPrincipals} onChange={setSelectedPrincipals} />
           <MultiSelectFilter label="Principals" options={availablePrincipals.map((principal) => ({ value: principal, label: principal }))} value={selectedPrincipals} onChange={setSelectedPrincipals} allLabel="All principals" />
           <MultiSelectFilter label="Team Leaders" options={availableTeamLeaders.map((teamLeader) => ({ value: teamLeader, label: teamLeader }))} value={selectedTeamLeaders} onChange={setSelectedTeamLeaders} allLabel="All Team Leaders" />
           {hasFilters ? <button type="button" onClick={() => { setSelectedDates([]); setSelectedPrincipals([]); setSelectedTeamLeaders([]); }} className="h-8 rounded-lg border border-border px-3 text-xs font-semibold text-primary-blue hover:bg-surface-hover">Clear filters</button> : null}

@@ -61,8 +61,13 @@ export interface MoveResult {
 }
 
 /** Makes `toTeamLeaderName` the rep's home Team Leader everywhere (see the file comment). Assumes the editor may do this (admins only). */
-export async function moveRepToTeamLeader(input: { employeeCode: string; toTeamLeaderName: string; userEmail: string }): Promise<MoveResult> {
-  return prisma.$transaction(async (tx) => {
+export async function moveRepToTeamLeader(input: { employeeCode: string; toTeamLeaderName: string; userEmail: string }, client?: Prisma.TransactionClient): Promise<MoveResult> {
+  // Inside the caller's transaction when it has one (a script that must be able to roll the whole run back), else in a transaction of its own.
+  if (client) return moveRepWithin(client, input);
+  return prisma.$transaction((tx) => moveRepWithin(tx, input));
+}
+
+async function moveRepWithin(tx: Prisma.TransactionClient, input: { employeeCode: string; toTeamLeaderName: string; userEmail: string }): Promise<MoveResult> {
     const employee = await tx.employeeMaster.findUnique({ where: { employeeCode: input.employeeCode } });
     if (!employee) throw new Error(`Employee ${input.employeeCode} not found.`);
     const target = await tx.teamLeader.findUnique({ where: { name: input.toTeamLeaderName }, select: { id: true, name: true, supervisorId: true } });
@@ -117,5 +122,4 @@ export async function moveRepToTeamLeader(input: { employeeCode: string; toTeamL
       data: { teamLeader: target.name, teamLeaderId: target.id, supervisorId: target.supervisorId },
     });
     return { fromTeamLeader: from?.name ?? null, toTeamLeader: target.name, assignmentsChanged: steps.length };
-  });
 }
