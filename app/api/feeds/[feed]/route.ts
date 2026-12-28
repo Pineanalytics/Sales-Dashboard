@@ -5,6 +5,8 @@ import {
   dataFeedById,
   EABL_TIMESTAMP_COLUMNS,
   EABL_TIMESTAMPS_FEED,
+  MARS_SALES_COLUMNS,
+  MARS_SALES_FEED,
   OUTLET_MASTER_FEED,
   parseFeedColumns,
   PRODUCT_FEED_COLUMNS,
@@ -34,6 +36,8 @@ import {
 import { eablTimestampCsv, loadEablTimestampRows, resolveEablTimestampPeriod } from "@/lib/eablTimestampFeed";
 import { verifyFeedKey } from "@/lib/dataFeeds";
 import { parseSince, sinceWindow } from "@/lib/feedSince";
+import { MARS_SALES_BUILDERS } from "@/lib/marsPineSales";
+import { openMarsPineSales } from "@/lib/marsPineSalesFeed";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { loadFrequencyReport, resolveFrequencyPeriod, type FrequencyReport } from "@/lib/outletUniverse/frequency";
 import { frequencyCsvColumns, OUTLET_COLUMNS } from "@/lib/outletUniverse/frequencyExport";
@@ -130,6 +134,37 @@ async function productMasterData(): Promise<ProductMasterData> {
   return data;
 }
 
+/** A feed too big to hold whole, written month by month as it is read (the app ran out of memory building a year at once). */
+function csvByMonth<T>(months: AsyncGenerator<T[]>, header: string, rowsText: (rows: T[]) => string, feedId: string): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let sentHeader = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        if (!sentHeader) {
+          sentHeader = true;
+          controller.enqueue(encoder.encode(header));
+          return;
+        }
+        const next = await months.next();
+        if (next.done) {
+          controller.close();
+          return;
+        }
+        const text = rowsText(next.value);
+        if (text) controller.enqueue(encoder.encode(text));
+      } catch (error) {
+        // Fail the download, never end it quietly short: a workbook would keep a partial year as if it were whole.
+        console.error(`[feeds] ${feedId} stream failed`, error);
+        controller.error(error);
+      }
+    },
+    cancel() {
+      void months.return(undefined);
+    },
+  });
+}
+
 /** A read-only data feed for an outside workbook (Power Query on SharePoint), authenticated by a feed key (X-Feed-Key header, or ?key=) that an
  *  admin creates on Admin > Data & sync — not by a dashboard login. Each feed is CSV, limited to the columns asked for (?columns=A|B|C, default:
  *  the feed's default columns).
@@ -139,6 +174,8 @@ async function productMasterData(): Promise<ProductMasterData> {
  *  - eabl-timestamps: every EABL DMS call (EablCall) in ?period=last30 (default), month, last90 or ytd, one row per customer visit with check-in/out.
  *  - unilever-products: Unilever's own SKU list from Centegy as the Sales & Returns sync stores it (lib/unileverProductList.ts), one row per SKU,
  *    no period; its sales columns cover the last 90 days.
+ *  - mars-sales: Mars sales from Pine as the mars-pine-sales job stores them (lib/marsPineSales.ts), one row per customer and month, for
+ *    ?period=2025-2026 (Mars years, the default), 2026 or 2025.
  *  - rep-universe, rep-calls, rep-days: each rep's outlet universe (?period=last3m, the default, or last90), every call in ?period=month
  *    (default), week, lastmonth, last30 or last90 measured against it, and each rep's working day (lib/repUniverse). */
 export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[feed]">) {
@@ -205,6 +242,15 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
         },
       });
     }
+    if (feed.id === MARS_SALES_FEED.id) {
+      const refused = singlePrincipal("mars");
+      if (refused) return refused;
+      const columns = parseFeedColumns(params.get("columns"), MARS_SALES_COLUMNS, feed.defaultColumns);
+      const data = await openMarsPineSales(period);
+      if (!data.syncedAt) return NextResponse.json({ error: "Mars sales have not been loaded yet (mars-pine-sales job)." }, { status: 503 });
+      const body = csvByMonth(data.months(), csvHeader(columns, MARS_SALES_BUILDERS), (rows) => csvRows(rows, columns, MARS_SALES_BUILDERS), feed.id);
+      return csvStreamResponse(body, data.label, data.syncedAt.toISOString());
+    }
     if (feed.id === EABL_TIMESTAMPS_FEED.id) {
       const refused = singlePrincipal("eabl");
       if (refused) return refused;
@@ -266,34 +312,7 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const columns = parseFeedColumns(params.get("columns"), PRINCIPAL_OUTLET_COLUMNS, feed.defaultColumns);
       // Over half a million rows for a year: written month by month as they are read, never held whole (the app ran out of memory doing that).
       const data = await openPrincipalOutletItems(period, since);
-      const months = data.months();
-      const encoder = new TextEncoder();
-      let sentHeader = false;
-      const body = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          try {
-            if (!sentHeader) {
-              sentHeader = true;
-              controller.enqueue(encoder.encode(csvHeader(columns, OUTLET_ITEM_BUILDERS)));
-              return;
-            }
-            const next = await months.next();
-            if (next.done) {
-              controller.close();
-              return;
-            }
-            const text = csvRows(keep(next.value, (r) => [r.principal]), columns, OUTLET_ITEM_BUILDERS);
-            if (text) controller.enqueue(encoder.encode(text));
-          } catch (error) {
-            // Fail the download, never end it quietly short: a workbook would keep a partial year as if it were whole.
-            console.error("[feeds] principal-outlets stream failed", error);
-            controller.error(error);
-          }
-        },
-        cancel() {
-          void months.return(undefined);
-        },
-      });
+      const body = csvByMonth(data.months(), csvHeader(columns, OUTLET_ITEM_BUILDERS), (rows) => csvRows(keep(rows, (r) => [r.principal]), columns, OUTLET_ITEM_BUILDERS), feed.id);
       return csvStreamResponse(body, [data.period.label, data.note].filter(Boolean).join("; "), new Date().toISOString(), allowed);
     }
     if (feed.id === PRINCIPAL_SKUS_FEED.id) {

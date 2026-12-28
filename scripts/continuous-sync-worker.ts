@@ -79,6 +79,9 @@ const jobs: Record<JobName, JobDefinition> = {
   // channel, segment and territory. Once a day after the line sync, and never on start.
   // Every order or sale the field systems recorded in the last 45 days (Pine, EABL DMS, DataEdge, Centegy), for Order vs Delivery.
   "sfa-orders": { name: "sfa-orders", entry: "scripts/db-bridge/sfa-orders/sync.ts", intervalEnv: "SFA_ORDERS_INTERVAL_SECONDS", defaultSeconds: 1800, args: ["--days=45"] },
+  // Mars sales by month and customer (MarsPineSale) for its data feed: the previous and current month, once a day. A history load is a
+  // separate, approved manual run.
+  "mars-pine-sales": { name: "mars-pine-sales", entry: "scripts/db-bridge/mars-pine-sales/sync.ts", intervalEnv: "MARS_PINE_SALES_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "MARS_PINE_SALES_DAILY_AT", runOnStartEnv: "MARS_PINE_SALES_RUN_ON_START", nodeOptions: "--max-old-space-size=600" },
   "customer-outlets": { name: "customer-outlets", entry: "scripts/db-bridge/customer-outlets/sync.ts", intervalEnv: "CUSTOMER_OUTLETS_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "CUSTOMER_OUTLETS_DAILY_AT", runOnStartEnv: "CUSTOMER_OUTLETS_RUN_ON_START", args: ["--months=2"] },
 };
 

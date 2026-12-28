@@ -275,6 +275,7 @@ export async function getSyncHealth(): Promise<SyncHealthRow[]> {
     jobRow("customer-outlets", "Daily at 22:15 Africa/Nairobi (current + previous month)", 30),
     jobRow("sales-collections", "Every 2 hours (current + previous month, plus older invoices paid lately)", 5),
     jobRow("sfa-orders", "Every 30 minutes (last 45 days: Pine, EABL DMS, DataEdge, Centegy)", 90 / 60),
+    jobRow("mars-pine-sales", "Daily at 23:00 Africa/Nairobi (current + previous month)", 30),
     row("upfieldTimestamps", "Timestamp & Coverage (Upfield DataEdge)", "Every 5 minutes", upfieldWatermark?.updatedAt ?? null, 20 / 60),
     // 4 fixed times/day (10:00/12:00/17:00/20:00 Africa/Nairobi); the
     // overnight 20:00->10:00 gap is ~14h, so the threshold allows a 1h buffer
