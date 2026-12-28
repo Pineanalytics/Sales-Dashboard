@@ -175,7 +175,7 @@ function csvByMonth<T>(months: AsyncGenerator<T[]>, header: string, rowsText: (r
  *  - unilever-products: Unilever's own SKU list from Centegy as the Sales & Returns sync stores it (lib/unileverProductList.ts), one row per SKU,
  *    no period; its sales columns cover the last 90 days.
  *  - mars-sales: Mars sales from Pine as the mars-pine-sales job stores them (lib/marsPineSales.ts), one row per customer and month, for
- *    ?period=2025-2026 (Mars years, the default), 2026 or 2025.
+ *    ?period=2025-2026 (calendar years, the default), 2026 or 2025; with "mars-" in front, the Mars fiscal years.
  *  - rep-universe, rep-calls, rep-days: each rep's outlet universe (?period=last3m, the default, or last90), every call in ?period=month
  *    (default), week, lastmonth, last30 or last90 measured against it, and each rep's working day (lib/repUniverse). */
 export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[feed]">) {

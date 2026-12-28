@@ -52,7 +52,15 @@ export function gramsPerUnit(name: string, scale: number): number {
   return inner ? scale * Number(inner[1]) : scale;
 }
 
+/** The main region (Nairobi, Central, Eastern): the selling rep's region in Pine, with Isiolo counted under Central, as in the Mars extract. */
+export function mainRegion(userRegion: string): string {
+  const region = userRegion.trim();
+  if (!region) return "Unknown";
+  return region.toLowerCase() === "isiolo" ? "Central" : region;
+}
+
 export interface MarsUser {
+  region: string;
   salesTeam: string;
   category: string;
   stockpoint: string;
@@ -103,6 +111,7 @@ export interface MarsSaleRow {
   channel: string;
   tradeChannel: string;
   pineChannel: string;
+  mainRegion: string;
   region: string;
   territory: string;
   location: string;
@@ -115,7 +124,7 @@ export interface MarsSaleRow {
 
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
 
-/** Sums lines to one row per calendar month, Mars year, sale type, team, stockpoint and customer. Lines outside the Mars calendar, of
+/** Sums lines to one row per calendar month, Mars year, sale type, team, stockpoint, main region and customer. Lines outside the Mars calendar, of
  *  another principal's product, or by a user the extract leaves out, are dropped. */
 export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLookups): MarsSaleRow[] {
   const rows = new Map<string, MarsSaleRow>();
@@ -127,7 +136,7 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
     if (MARS_EXCLUDED_USERS.has(line.userId) || user.category !== REP_CATEGORY || !MARS_TEAMS.includes(user.salesTeam)) continue;
     const year = Number(line.day.slice(0, 4));
     const month = Number(line.day.slice(5, 7));
-    const key = [year, month, fiscal, line.saleType, user.salesTeam, user.stockpoint, line.customerId].join("|");
+    const key = [year, month, fiscal, line.saleType, user.salesTeam, user.stockpoint, mainRegion(user.region), line.customerId].join("|");
     let row = rows.get(key);
     if (!row) {
       const outlet = lookups.outlets.get(line.customerId);
@@ -144,6 +153,7 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
         channel: channelGroup(outlet?.type ?? ""),
         tradeChannel: tradeChannel(line.customerId, user.salesTeam),
         pineChannel: outlet?.channel ?? "",
+        mainRegion: mainRegion(user.region),
         region: outlet?.region ?? "",
         territory: outlet?.territory ?? "",
         location: outlet?.location ?? "",
@@ -167,10 +177,10 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 /** The feed's columns, by name (lib/dataFeedScript.ts MARS_SALES_COLUMNS lists them in order). */
 export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | number> = {
-  "Mars Year": (r) => r.marsYear,
   Year: (r) => r.year,
   Month: (r) => MONTHS[r.month - 1],
   "Month Start": (r) => `${r.year}-${String(r.month).padStart(2, "0")}-01`,
+  "Mars Year": (r) => r.marsYear,
   "Sales Type": (r) => r.saleType,
   "Sales Level": (r) => salesLevel(r.salesTeam),
   "Sales Team": (r) => r.salesTeam,
@@ -181,6 +191,7 @@ export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | 
   Channel: (r) => r.channel,
   "Trade Channel": (r) => r.tradeChannel,
   "Pine Channel": (r) => r.pineChannel,
+  "Main Region": (r) => r.mainRegion,
   Region: (r) => r.region,
   Territory: (r) => r.territory,
   Location: (r) => r.location,
