@@ -3423,6 +3423,7 @@ model MarsPineSale {
   channel       String
   tradeChannel  String
   pineChannel   String
+  mainRegion    String   @default("")
   region        String
   territory     String
   location      String

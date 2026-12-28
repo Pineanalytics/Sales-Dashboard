@@ -761,10 +761,10 @@ export const PRINCIPAL_PACK: DataFeedDefinition = {
 };
 
 export const MARS_SALES_COLUMNS = [
-  "Mars Year",
   "Year",
   "Month",
   "Month Start",
+  "Mars Year",
   "Sales Type",
   "Sales Level",
   "Sales Team",
@@ -775,6 +775,7 @@ export const MARS_SALES_COLUMNS = [
   "Channel",
   "Trade Channel",
   "Pine Channel",
+  "Main Region",
   "Region",
   "Territory",
   "Location",
@@ -790,7 +791,7 @@ export const MARS_SALES_FEED: DataFeedDefinition = {
   id: "mars-sales",
   label: "Mars Sales (Pine)",
   description:
-    "Mars sales volume (cases, kg) and value from Pine for Mars years 2025 and 2026: one row per customer and month, with the customer's region, territory, location, customer type and channel. Van sales and orders net of returns, excluding VAT. Refreshed nightly.",
+    "Mars sales volume (cases, kg) and value from Pine for 2025 and 2026: one row per customer and calendar month (the Mars year is a column beside it), with the main region (Nairobi, Central, Eastern), the customer's area, territory and location, customer type and channel. Van sales and orders net of returns, excluding VAT. Refreshed nightly.",
   defaultColumns: MARS_SALES_COLUMNS.filter((column) => column !== "Pine Channel"),
   defaultRenames: {},
   numberColumns: ["Mars Year", "Year", "Units", "Cases", "Volume (kg)", "Revenue (KES)"],
@@ -798,12 +799,18 @@ export const MARS_SALES_FEED: DataFeedDefinition = {
   principalFilter: false,
   defaultPeriod: "2025-2026",
   periods: [
-    { value: "2025-2026", label: "Mars years 2025 and 2026" },
-    { value: "2026", label: "Mars year 2026" },
-    { value: "2025", label: "Mars year 2025" },
+    { value: "2025-2026", label: "Calendar years 2025 and 2026" },
+    { value: "2026", label: "Calendar year 2026" },
+    { value: "2025", label: "Calendar year 2025" },
+    { value: "mars-2025-2026", label: "Mars years 2025 and 2026" },
+    { value: "mars-2026", label: "Mars year 2026" },
+    { value: "mars-2025", label: "Mars year 2025" },
   ],
   servedColumns: MARS_SALES_COLUMNS,
   scriptNotes: [
+    "Main Region is the selling rep's region (Nairobi, Central, Eastern); Region, Territory and Location are the customer's area in Pine.",
+    "Year, Month and Month Start are the normal calendar; Mars Year is the Mars fiscal year. A calendar period holds whole calendar years,",
+    "so its Mars Year 2025 is short the three days 29-31 Dec 2024: choose a mars- period for exact Mars year totals.",
     "Both years are about 850,000 rows. Load with Close & Load To > Only Create Connection + Add this data to the Data Model, then build",
     "PivotTables from the model. Sum revenue and volume by Sales Level: Indirect (MBSR, TDR) is reported alongside Direct (DSR, KAMs), and",
     "only Direct compares with Pinefrost's SAP invoices.",

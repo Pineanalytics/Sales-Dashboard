@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { MARS_SALES_COLUMNS, MARS_SALES_FEED, powerQueryScript } from "@/lib/dataFeedScript";
-import { channelGroup, gramsPerUnit, MARS_SALES_BUILDERS, marsYear, summarizeMarsLines, tradeChannel, type MarsLine, type MarsLookups } from "@/lib/marsPineSales";
+import { channelGroup, gramsPerUnit, mainRegion, MARS_SALES_BUILDERS, marsYear, summarizeMarsLines, tradeChannel, type MarsLine, type MarsLookups } from "@/lib/marsPineSales";
 
 const lookups: MarsLookups = {
   users: new Map([
-    [10, { salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
-    [11, { salesTeam: "TDR", category: "12", stockpoint: "NAIROBI" }],
-    [12, { salesTeam: "Admins", category: "12", stockpoint: "NAIROBI" }],
-    [1, { salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
+    [10, { region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
+    [11, { region: "Isiolo", salesTeam: "TDR", category: "12", stockpoint: "NAIROBI" }],
+    [12, { region: "Nairobi", salesTeam: "Admins", category: "12", stockpoint: "NAIROBI" }],
+    [1, { region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
   ]),
   outlets: new Map([[500, { name: "Shop A", type: "Kiosk", channel: "retail", region: "Jericho", territory: "Jericho", location: "Stage", active: false }]]),
   products: new Map([
@@ -32,6 +32,12 @@ describe("Mars Pine sales", () => {
   it("groups customer types into channels, and takes the trade channel from the list, else the team", () => {
     expect(["Wholesaler", "Supermarket", "Minimarts", "Retail Shop", "Kiosk", "Chemist", ""].map(channelGroup)).toEqual(["Wholesale", "LMT", "LMT", "Small retailers", "Small retailers", "Other outlets", "Unknown"]);
     expect([tradeChannel(-1, "DSR"), tradeChannel(-1, "TDR")]).toEqual(["Independent", "Retail"]);
+  });
+
+  it("takes the main region from the rep, counting Isiolo under Central", () => {
+    expect(["Nairobi", "Eastern ", "Isiolo", ""].map(mainRegion)).toEqual(["Nairobi", "Eastern", "Central", "Unknown"]);
+    const rows = summarizeMarsLines([line(), line({ userId: 11 })], lookups);
+    expect(rows.map((row) => [MARS_SALES_BUILDERS["Main Region"](row), MARS_SALES_BUILDERS.Region(row)])).toEqual([["Nairobi", "Jericho"], ["Central", "Jericho"]]);
   });
 
   it("nets returns, converts to cases and kg, and keeps a deactivated shop's sales", () => {

@@ -54,6 +54,7 @@ const COLUMN_TYPES: Record<keyof MarsSaleRow, "int" | "text" | "float8"> = {
   channel: "text",
   tradeChannel: "text",
   pineChannel: "text",
+  mainRegion: "text",
   region: "text",
   territory: "text",
   location: "text",
@@ -124,7 +125,7 @@ async function main() {
       products: new Map(
         (await select("SELECT p_id, p_name, p_scale, p_unitper FROM pine.products WHERE p_skucode LIKE '%MAR%'")).map((r) => [Number(r.p_id), { name: text(r.p_name), scale: Number(r.p_scale) || 0, unitsPerCase: Number(r.p_unitper) || 0 }])
       ),
-      users: new Map((await select("SELECT id, salesgroup, category, company FROM pine.users")).map((r) => [Number(r.id), { salesTeam: text(r.salesgroup), category: text(r.category), stockpoint: text(r.company) }])),
+      users: new Map((await select("SELECT id, salesgroup, category, company, region FROM pine.users")).map((r) => [Number(r.id), { region: text(r.region), salesTeam: text(r.salesgroup), category: text(r.category), stockpoint: text(r.company) }])),
       outlets: new Map(
         (await select("SELECT o_id, o_name, o_typename, o_channel, o_region, o_county, o_location, o_status FROM pine.outlets")).map((r) => [
           Number(r.o_id),
