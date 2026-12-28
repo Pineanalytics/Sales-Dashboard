@@ -21,7 +21,7 @@ import { CANONICAL_MONTHS, resolvePeriodMonths, type PeriodSelection } from "./t
 import { getWeeksInMonth } from "./weeklyTargets";
 import { nairobiMinutesAfterMidnight, averageMinutes } from "./timeManagement";
 import { normalizePrincipalKey } from "./normalize";
-import { scopeClause } from "./timestampSummary";
+import { principalEmployeeCodes, scopeClause } from "./timestampSummary";
 import { leverageScopeClause, restrictToPrincipal, scopeNameClause, UNILEVER_PRINCIPAL, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "./teamLeaderScope";
 
 export type TimeInTradeSource = "pine" | "eabl" | "upfield" | "unilever";
@@ -180,14 +180,20 @@ function pineRoleClause(roleFilter: TimeInTradeRoleFilter): Prisma.Sql {
   return roleFilter === "all" ? Prisma.sql`` : Prisma.sql`AND r."salesRole" = ${roleFilter}`;
 }
 
-async function pineRepDayRows(start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null): Promise<RepDayRow[]> {
+/** Restricts Pine calls to the reps of the chosen principals; null = no principal chosen. */
+function pineRepClause(codes: string[] | null): Prisma.Sql {
+  if (codes === null) return Prisma.sql``;
+  return codes.length === 0 ? Prisma.sql`AND false` : Prisma.sql`AND r."employeeCode" IN (${Prisma.join(codes)})`;
+}
+
+async function pineRepDayRows(start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null, codes: string[] | null = null): Promise<RepDayRow[]> {
   const rows = await prisma.$queryRaw<{ date: Date; principal: string; startTime: Date; closeTime: Date; visits: bigint; productive: bigint }[]>(Prisma.sql`
     SELECT date, ${PINE_PRINCIPAL_EXPRESSION} AS principal,
       MIN("firstCallOfDay") AS "startTime", MAX("lastCallOfDay") AS "closeTime",
       COUNT(*)::bigint AS visits, COUNT(*) FILTER (WHERE "callOutcome" = 'Sale')::bigint AS productive
     FROM "RepCall" r
     ${pinePrincipalJoin(start, end)}
-    WHERE r.date >= ${start} AND r.date < ${end} ${pineRoleClause(roleFilter)} ${scopeClause(scope)}
+    WHERE r.date >= ${start} AND r.date < ${end} ${pineRoleClause(roleFilter)} ${scopeClause(scope)} ${pineRepClause(codes)}
     GROUP BY date, r."employeeCode", ${PINE_PRINCIPAL_EXPRESSION}`);
   return rows.map((r) => ({
     date: r.date,
@@ -200,12 +206,12 @@ async function pineRepDayRows(start: Date, end: Date, roleFilter: TimeInTradeRol
   }));
 }
 
-async function pineOutletRows(start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null): Promise<OutletRow[]> {
+async function pineOutletRows(start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null, codes: string[] | null = null): Promise<OutletRow[]> {
   const rows = await prisma.$queryRaw<{ date: Date; principal: string; outletKey: string }[]>(Prisma.sql`
     SELECT DISTINCT date, ${PINE_PRINCIPAL_EXPRESSION} AS principal, "outletId" AS "outletKey"
     FROM "RepCall" r
     ${pinePrincipalJoin(start, end)}
-    WHERE r.date >= ${start} AND r.date < ${end} ${pineRoleClause(roleFilter)} ${scopeClause(scope)}`);
+    WHERE r.date >= ${start} AND r.date < ${end} ${pineRoleClause(roleFilter)} ${scopeClause(scope)} ${pineRepClause(codes)}`);
   return rows.map((r) => ({ date: r.date, principalKey: normalizePrincipalKey(r.principal), outletKey: r.outletKey }));
 }
 
@@ -274,8 +280,9 @@ async function unileverRepDayRows(start: Date, end: Date, _roleFilter: TimeInTra
 const SOURCE_QUERIES: Record<
   TimeInTradeSource,
   {
-    repDays: (start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null) => Promise<RepDayRow[]>;
-    outlets: ((start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null) => Promise<OutletRow[]>) | null;
+    // `codes` (the reps of the chosen principals) narrows Pine, which covers many principals; the other systems are one principal each.
+    repDays: (start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null, codes?: string[] | null) => Promise<RepDayRow[]>;
+    outlets: ((start: Date, end: Date, roleFilter: TimeInTradeRoleFilter, scope: TeamLeaderScope | null, codes?: string[] | null) => Promise<OutletRow[]>) | null;
   }
 > = {
   pine: { repDays: pineRepDayRows, outlets: pineOutletRows },
@@ -300,7 +307,8 @@ export interface TimeInTradeTrend {
 export async function getTimeInTradeTrend(
   period: PeriodSelection,
   roleFilter: TimeInTradeRoleFilter = "all",
-  scope: TeamLeaderScope | null = null
+  scope: TeamLeaderScope | null = null,
+  principals: string[] = []
 ): Promise<TimeInTradeTrend> {
   const buckets = resolveTimeInTradeBuckets(period);
   if (buckets.length === 0) return { buckets: [], rows: [] };
@@ -308,12 +316,14 @@ export async function getTimeInTradeTrend(
   const rangeStart = buckets[0].start;
   const rangeEnd = buckets[buckets.length - 1].end;
 
+  const codes = principals.length > 0 ? await principalEmployeeCodes(principals, { start: rangeStart, end: rangeEnd }, scope) : null;
+
   const rows: TimeInTradeRow[] = [];
   for (const source of TIME_IN_TRADE_SOURCES) {
     const queries = SOURCE_QUERIES[source];
     const [repDayRows, outletRows] = await Promise.all([
-      queries.repDays(rangeStart, rangeEnd, roleFilter, scope),
-      queries.outlets ? queries.outlets(rangeStart, rangeEnd, roleFilter, scope) : Promise.resolve<OutletRow[]>([]),
+      queries.repDays(rangeStart, rangeEnd, roleFilter, scope, codes),
+      queries.outlets ? queries.outlets(rangeStart, rangeEnd, roleFilter, scope, codes) : Promise.resolve<OutletRow[]>([]),
     ]);
 
     // Every principal this source actually has data for, ranked by total

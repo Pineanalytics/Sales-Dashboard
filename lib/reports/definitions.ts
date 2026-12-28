@@ -26,6 +26,7 @@ import { normalizePrincipalKey } from "@/lib/normalize";
 import type { CustomerPortfolioSummary } from "@/lib/customerPortfolio";
 import type { PurchaseSummary } from "@/lib/purchaseReceipts/summary";
 import type { ReportContent } from "./types";
+import { principalMatcher } from "@/lib/principalSelection";
 
 export interface ReportContext {
   dataset: Dataset | null;
@@ -585,7 +586,7 @@ const jpAdherenceReport: ReportDefinition = {
     const repDaySummary = body.repDaySummary.filter((d) => matchesRep(d.employeeName, repFilter));
     const monthlyCoverage = body.monthlyCoverage.filter((m) => {
       if (!monthKeys.has(`${m.year}|${m.monthIndex}`)) return false;
-      if (principalKey && m.principalKey !== principalKey) return false;
+      if (principalKey && !principalMatcher([principalKey])(m.principal)) return false;
       if (!matchesRep(m.employeeName, repFilter)) return false;
       return true;
     });
@@ -770,7 +771,7 @@ function creditNoteMonths(period: PeriodSelection): string[] {
 
 function creditNoteParams(ctx: Pick<ReportContext, "period" | "principalKey" | "periodLabel">): URLSearchParams {
   const params = new URLSearchParams({ months: creditNoteMonths(ctx.period).join(","), label: ctx.periodLabel, principalLabel: ctx.principalKey ?? "All principals" });
-  if (ctx.principalKey) params.set("principals", normalizePrincipalKey(ctx.principalKey));
+  if (ctx.principalKey) params.set("principals", ctx.principalKey);
   return params;
 }
 

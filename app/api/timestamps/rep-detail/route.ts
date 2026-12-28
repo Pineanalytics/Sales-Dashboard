@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   const rawMonth = req.nextUrl.searchParams.get("month");
   const month = rawMonth && /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
   const filters: TimestampFilters = {
-    principalKey: req.nextUrl.searchParams.get("principal")?.trim() || null,
+    principals: req.nextUrl.searchParams.getAll("principal").map((name) => name.trim()).filter(Boolean),
     month,
     date: parseDate(req.nextUrl.searchParams.get("date")),
     employeeCode,

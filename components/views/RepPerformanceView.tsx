@@ -54,7 +54,7 @@ export function RepPerformanceView({ selectedPrincipalKey, period }: ViewProps) 
   const months = useMemo(() => resolvePeriodMonths(period), [period]);
 
   const teamLeaderOptions = useMemo(
-    () => Array.from(new Set(employees.map((e) => e.teamLeader).filter((name): name is string => !!name))).sort(),
+    () => Array.from(new Set(employees.flatMap((e) => [e.teamLeader, ...(e.sharedTeamLeaders ?? [])]).filter((name): name is string => !!name))).sort(),
     [employees]
   );
 

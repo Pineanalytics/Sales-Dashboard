@@ -32,7 +32,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
-    const trend = await getTimeInTradeTrend(period, role as TimeInTradeRoleFilter, scope);
+    const principals = request.nextUrl.searchParams.getAll("principal").map((name) => name.trim()).filter(Boolean);
+    const trend = await getTimeInTradeTrend(period, role as TimeInTradeRoleFilter, scope, principals);
     return NextResponse.json(trend);
   } catch (error) {
     console.error("Failed to load Time in Trade trend", error);

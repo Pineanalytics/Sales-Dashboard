@@ -14,6 +14,7 @@ import {
   type LinkConflict,
   type LinkProposal,
   type RosterEmployeeLite,
+  type SfaSource,
   type StoredLink,
 } from "./repLinkMatch";
 
@@ -53,7 +54,7 @@ async function scopedEmployeeCodes(actor: RosterActor): Promise<string[] | null>
 
 async function loadIdentities(): Promise<DirectoryIdentity[]> {
   const rows = await prisma.repDirectoryEntry.findMany({
-    where: { source: { in: ["SAP", "PINE"] } },
+    where: { source: { in: [...REP_SOURCES] } },
     select: { source: true, sourceKey: true, displayName: true, normalizedName: true, isActive: true },
   });
   return rows;
@@ -61,13 +62,14 @@ async function loadIdentities(): Promise<DirectoryIdentity[]> {
 
 export interface EmployeeCells {
   sap: CellInfo;
-  pine: CellInfo;
+  /** One cell per sales force system. */
+  sfa: Record<SfaSource, CellInfo>;
 }
 
-/** The SAP and Pine cell of each employee: linked, name-only (with its one-click proposal) or not linked. */
+/** The SAP cell and the sales force system cells of each employee: linked, name-only (with its one-click proposal) or not linked. */
 export async function getEmployeeCells(employees: RosterEmployeeLite[]): Promise<Map<string, EmployeeCells>> {
   const [links, identities, everyone] = await Promise.all([
-    prisma.employeeRepLink.findMany({ where: { source: { in: ["SAP", "PINE"] } }, select: { employeeCode: true, source: true, sourceKey: true } }),
+    prisma.employeeRepLink.findMany({ where: { source: { in: [...REP_SOURCES] } }, select: { employeeCode: true, source: true, sourceKey: true } }),
     loadIdentities(),
     // Shared-with names need every linked employee, not just the ones on screen.
     prisma.employeeMaster.findMany({ select: { employeeCode: true, pineName: true, sapName: true } }),
@@ -75,9 +77,14 @@ export async function getEmployeeCells(employees: RosterEmployeeLite[]): Promise
   const known = new Map(everyone.map((employee) => [employee.employeeCode, employee as RosterEmployeeLite]));
   for (const employee of employees) known.set(employee.employeeCode, employee);
   const all = Array.from(known.values());
-  const sap = buildLinkContext("SAP", all, links, identities);
-  const pine = buildLinkContext("PINE", all, links, identities);
-  return new Map(employees.map((employee) => [employee.employeeCode, { sap: buildCellInfo(employee, "SAP", sap), pine: buildCellInfo(employee, "PINE", pine) }]));
+  const context = new Map(REP_SOURCES.map((source) => [source, buildLinkContext(source, all, links, identities)]));
+  const cell = (employee: RosterEmployeeLite, source: RepSource) => buildCellInfo(employee, source, context.get(source)!);
+  return new Map(
+    employees.map((employee) => [
+      employee.employeeCode,
+      { sap: cell(employee, "SAP"), sfa: { PINE: cell(employee, "PINE"), DATAEDGE: cell(employee, "DATAEDGE"), LEVERAGE: cell(employee, "LEVERAGE"), EABL_DMS: cell(employee, "EABL_DMS") } },
+    ])
+  );
 }
 
 export interface IdentityHit {
@@ -105,7 +112,8 @@ export async function searchIdentities(source: RepSource, q: string, limit = 20)
       ...(text
         ? {
             OR: [
-              ...(normalized ? [{ normalizedName: { contains: normalized } }] : []),
+              // Every typed word, in any order: "Hussein Amina" and a name with a middle name both find it.
+              ...(normalized ? [{ AND: normalized.split(" ").map((word) => ({ normalizedName: { contains: word } })) }] : []),
               { sourceKey: { contains: text, mode: "insensitive" as const } },
               { loginName: { contains: text, mode: "insensitive" as const } },
             ],
@@ -145,19 +153,18 @@ export interface EmployeeHit {
   active: boolean;
 }
 
+/** A roster row matching typed text: its code, or a Pine or SAP name holding every typed word in any order. */
+export function rosterTextWhere(text: string) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const holdsAll = (field: "pineName" | "sapName") => ({ AND: words.map((word) => ({ [field]: { contains: word, mode: "insensitive" as const } })) });
+  return { OR: [holdsAll("pineName"), holdsAll("sapName"), { employeeCode: { contains: text, mode: "insensitive" as const } }] };
+}
+
 /** Roster employees matching typed text, and (given an identity's name) the ones that look like it, for the derived sources' picker. */
 export async function searchRosterEmployees(q: string, identityName: string | null, limit = 15): Promise<{ hits: EmployeeHit[]; suggestions: Array<EmployeeSuggestion & { sapName: string; principal: string; active: boolean }> }> {
   const text = q.trim();
   const rows = await prisma.employeeMaster.findMany({
-    where: text
-      ? {
-          OR: [
-            { pineName: { contains: text, mode: "insensitive" } },
-            { sapName: { contains: text, mode: "insensitive" } },
-            { employeeCode: { contains: text, mode: "insensitive" } },
-          ],
-        }
-      : {},
+    where: text ? rosterTextWhere(text) : {},
     select: { employeeCode: true, pineName: true, sapName: true, absolutePrincipal: true, active: true },
     orderBy: [{ active: "desc" }, { pineName: "asc" }],
     take: Math.min(Math.max(limit, 1), 40),

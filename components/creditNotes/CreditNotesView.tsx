@@ -5,7 +5,6 @@ import { ArrowDownload20Regular, Dismiss16Regular, Search16Regular } from "@flue
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useDashboardStore } from "@/lib/store";
-import { normalizePrincipalKey } from "@/lib/normalize";
 import { resolvePeriodMonths } from "@/lib/timeIntelligence";
 import { periodLabelFor, triggerDownload } from "@/lib/reports/download";
 import type { CreditNotesResponse } from "@/lib/creditNotes/types";
@@ -59,7 +58,7 @@ export function CreditNotesView() {
   const query = useMemo(() => {
     if (months.length === 0) return "";
     const params = new URLSearchParams({ months: months.join(",") });
-    const principals = Array.from(new Set(selectedPrincipalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean)));
+    const principals = Array.from(new Set(selectedPrincipalKeys));
     if (principals.length > 0) params.set("principals", principals.join(","));
     if (search) params.set("q", search);
     return params.toString();

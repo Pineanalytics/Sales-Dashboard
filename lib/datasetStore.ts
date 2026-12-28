@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
+import { filterDatasetToPrincipals } from "./datasetFilters";
 import { normalizePrincipalKey } from "./normalize";
 import { allocatePL } from "./plAllocation";
 import { encodeDataset, decodeDataset } from "./snapshotCodec";
@@ -332,7 +333,7 @@ async function overlayBrandCustomer(dataset: Dataset): Promise<Dataset> {
     if (r.year === currentYear && r.monthIndex === currentMonthIndex) continue; // current month comes from the daily table instead
     const date = `${r.year}-${String(r.monthIndex + 1).padStart(2, "0")}-01`;
     const principalKey = normalizePrincipalKey(r.principal);
-    const key = `${date}|${principalKey}|${r.brand}|${r.sapName}|${r.customerName}`;
+    const key = `${date}|${r.principal}|${r.brand}|${r.sapName}|${r.customerName}`;
     byKey.set(key, {
       date,
       year: r.year,
@@ -354,7 +355,7 @@ async function overlayBrandCustomer(dataset: Dataset): Promise<Dataset> {
     const dateKey = r.date.toISOString().slice(0, 10);
     if (dateKey < currentMonthStart) continue; // pre-current-month days are already covered by the monthly aggregate above
     const principalKey = normalizePrincipalKey(r.principal);
-    const key = `${dateKey}|${principalKey}|${r.brand}|${r.sapName}|${r.customerName}`;
+    const key = `${dateKey}|${r.principal}|${r.brand}|${r.sapName}|${r.customerName}`;
     byKey.set(key, {
       date: dateKey,
       year: String(r.date.getUTCFullYear()),
@@ -432,7 +433,7 @@ export async function getLiveBrandCustomerRows(periods: { year: string; monthInd
     if (currentPeriodRequested && row.year === currentYear && row.monthIndex === currentMonthIndex) continue;
     const date = `${row.year}-${String(row.monthIndex + 1).padStart(2, "0")}-01`;
     const principalKey = normalizePrincipalKey(row.principal);
-    const key = `${date}|${principalKey}|${row.brand}|${row.sapName}|${row.customerName}`;
+    const key = `${date}|${row.principal}|${row.brand}|${row.sapName}|${row.customerName}`;
     rows.set(key, {
       date,
       year: row.year,
@@ -452,7 +453,7 @@ export async function getLiveBrandCustomerRows(periods: { year: string; monthInd
   for (const row of dailyRows) {
     const date = row.date.toISOString().slice(0, 10);
     const principalKey = normalizePrincipalKey(row.principal);
-    const key = `${date}|${principalKey}|${row.brand}|${row.sapName}|${row.customerName}`;
+    const key = `${date}|${row.principal}|${row.brand}|${row.sapName}|${row.customerName}`;
     rows.set(key, {
       date,
       year: String(row.date.getUTCFullYear()),
@@ -743,30 +744,8 @@ export function stockTotalFromItems(stockItems: StockItem[]): StockTotal {
   };
 }
 
-/** Restricts a Dataset to a set of principals (a TEAM_LEADER session's own
- *  TeamLeaderAssignment-derived scope — see lib/teamLeaderScope.ts). Applied
- *  once, here, at the single upstream source every analytics page/report
- *  reads from — not threaded through lib/timeIntelligence.ts's many
- *  summarizers, none of which need to change. `principalKeys` are already-
- *  normalized (normalizePrincipalKey'd) values; every array is matched by
- *  its own normalized key so raw-string spelling differences between
- *  sources (Excel vs. Pine vs. SAP) don't cause false exclusions. stockTotal
- *  is fully recomputed from the filtered stockItems (reusing parseWorkbook's
- *  own weightedCoverDays/stockStatus formulas) rather than left as a stale
- *  company-wide figure next to a scoped item table. */
-export function filterDatasetToPrincipals(dataset: Dataset, principalKeys: Set<string>): Dataset {
-  const monthlySales = dataset.monthlySales.filter((r) => principalKeys.has(r.principalKey));
-  const monthlyCoverage = dataset.monthlyCoverage.filter((r) => principalKeys.has(r.principalKey));
-  const monthlyBrandCustomer = dataset.monthlyBrandCustomer.filter((r) => principalKeys.has(r.principalKey));
-  const monthlyPL = dataset.monthlyPL.filter((r) => principalKeys.has(r.principalKey));
-  const stockItems = dataset.stockItems.filter((i) => principalKeys.has(i.key));
-  const dormantStockItems = dataset.dormantStockItems?.filter((i) => principalKeys.has(i.key));
-
-  const emptiesStockItems = dataset.emptiesStockItems?.filter((i) => principalKeys.has(i.key));
-  const stockTotal = withDormantHeldStock(stockTotalFromItems(stockItems), dormantStockItems, emptiesStockItems);
-
-  return { ...dataset, monthlySales, monthlyCoverage, monthlyBrandCustomer, monthlyPL, stockItems, dormantStockItems, emptiesStockItems, stockTotal };
-}
+// Scoping a dataset to the chosen or permitted principals lives in lib/datasetFilters.ts, shared with the browser.
+export { filterDatasetToPrincipals };
 
 async function loadLiveDataset(includeBrandCustomer: boolean): Promise<Dataset | null> {
   const dataset = await overlayAdminData(emptyLiveDataset(), includeBrandCustomer);

@@ -74,10 +74,10 @@ export async function GET(req: NextRequest) {
   const region = parseRegion(req.nextUrl.searchParams.get("region"));
   if (region instanceof NextResponse) return region;
 
-  const principalKey = req.nextUrl.searchParams.get("principal")?.trim() || null;
+  const principals = req.nextUrl.searchParams.getAll("principal").map((name) => name.trim()).filter(Boolean);
   const employeeCode = req.nextUrl.searchParams.get("rep")?.trim() || null;
   const teamLeader = req.nextUrl.searchParams.get("teamLeader")?.trim() || null;
-  const filters: TimestampFilters = { principalKey, month, date, employeeCode, region, teamLeader, roleFilter, chartGranularity };
+  const filters: TimestampFilters = { principals, month, date, employeeCode, region, teamLeader, roleFilter, chartGranularity };
 
   try {
     const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);

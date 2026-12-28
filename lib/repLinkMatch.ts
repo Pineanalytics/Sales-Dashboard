@@ -1,10 +1,13 @@
 // Pure logic for linking roster employees to rep-directory identities (docs/rep-directory-scope.md, phase 2): what a link
 // state is, which exact match to propose, and how alike two names are. No database, so it is tested directly.
 
-import { normalizeRepName } from "./repDirectoryBuild";
+import { normalizeRepName, type RepSource } from "./repDirectoryBuild";
 
-/** The two columns the roster edits. Leverage, DataEdge and EABL links are made from the rep directory page. */
+/** The sources whose spelling is written back to the roster (and so are the ones accepted in bulk). */
 export type RosterLinkSource = "SAP" | "PINE";
+/** The sales force systems a roster rep can sell through, in the order the roster lists them. */
+export const SFA_SOURCES = ["PINE", "DATAEDGE", "LEVERAGE", "EABL_DMS"] as const;
+export type SfaSource = (typeof SFA_SOURCES)[number];
 
 export interface DirectoryIdentity {
   source: string;
@@ -44,22 +47,24 @@ export interface CellInfo {
 }
 
 /** The roster text that a column of this source holds. */
-export function rosterTextFor(employee: RosterEmployeeLite, source: RosterLinkSource): string {
+export function rosterTextFor(employee: RosterEmployeeLite, source: RepSource): string {
   return source === "SAP" ? employee.sapName : employee.pineName;
 }
 
 /** The one identity that is an exact match for an employee, or null. SAP: the identity whose name equals the employee's SAP name.
  *  Pine: the identity whose user id is the employee's code, else the one whose name equals the Pine name. Never guesses when a name
- *  matches two identities. */
-export function proposeIdentity(employee: RosterEmployeeLite, source: RosterLinkSource, identities: DirectoryIdentity[]): DirectoryIdentity | null {
+ *  matches two identities. A Pine user id equal to the code counts only when the two names share a word: roster codes and Pine ids are
+ *  separate numberings that collide (code 785 is one person, Pine user 785 another), and linking renames the employee to the Pine name.
+ *  DataEdge, Leverage and EABL DMS: the one whose name equals the Pine name or the SAP name. */
+export function proposeIdentity(employee: RosterEmployeeLite, source: RepSource, identities: DirectoryIdentity[]): DirectoryIdentity | null {
   const ofSource = identities.filter((identity) => identity.source === source);
   if (source === "PINE") {
     const byCode = ofSource.find((identity) => identity.sourceKey === employee.employeeCode);
-    if (byCode) return byCode;
+    if (byCode && Math.max(nameSimilarity(byCode.displayName, employee.pineName), nameSimilarity(byCode.displayName, employee.sapName)) > 0) return byCode;
   }
-  const wanted = normalizeRepName(rosterTextFor(employee, source));
-  if (!wanted) return null;
-  const matches = ofSource.filter((identity) => identity.normalizedName === wanted);
+  const texts = source === "SAP" || source === "PINE" ? [rosterTextFor(employee, source)] : [employee.pineName, employee.sapName];
+  const wanted = new Set(texts.map(normalizeRepName).filter(Boolean));
+  const matches = ofSource.filter((identity) => wanted.has(identity.normalizedName));
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -73,7 +78,7 @@ export interface LinkContext {
   identities: DirectoryIdentity[];
 }
 
-export function buildLinkContext(source: RosterLinkSource, employees: RosterEmployeeLite[], links: StoredLink[], identities: DirectoryIdentity[]): LinkContext {
+export function buildLinkContext(source: RepSource, employees: RosterEmployeeLite[], links: StoredLink[], identities: DirectoryIdentity[]): LinkContext {
   const linkByEmployee = new Map<string, StoredLink>();
   const linksByKey = new Map<string, StoredLink[]>();
   for (const link of links) {
@@ -92,7 +97,7 @@ export function buildLinkContext(source: RosterLinkSource, employees: RosterEmpl
 }
 
 /** What one roster cell shows: linked (explicit link), name-only (no link, but one identity matches the text exactly) or not linked. */
-export function buildCellInfo(employee: RosterEmployeeLite, source: RosterLinkSource, context: LinkContext): CellInfo {
+export function buildCellInfo(employee: RosterEmployeeLite, source: RepSource, context: LinkContext): CellInfo {
   const text = rosterTextFor(employee, source);
   const link = context.linkByEmployee.get(employee.employeeCode);
   const sharedWithOf = (key: string) =>

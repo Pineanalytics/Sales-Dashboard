@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
+import { loadLineLocator } from "@/lib/performanceAnalysis/lineLocation";
 import { getPerformanceMeta } from "@/lib/performanceAnalysis/store";
 import type { PerfLine } from "@/lib/performanceAnalysis/types";
 import { aggregateCreditNotes, priorWindow, shiftMonth, TREND_MONTHS } from "./aggregate";
@@ -31,7 +32,7 @@ function remember(key: string, lines: PerfLine[]): void {
 export interface CreditNotesRequest {
   /** YYYY-MM months of the selected period. */
   months: string[];
-  /** Selected principal keys (normalizePrincipalKey form); empty = all the viewer may see. */
+  /** Selected principal names ("Bidco-Nyeri", that location only) or brands; empty = all the viewer may see. */
   principalKeys: string[];
   /** Free-text narrowing across customer, item, rep, principal and branch. */
   query?: string;
@@ -108,12 +109,13 @@ export async function buildCreditNotesReport(request: CreditNotesRequest): Promi
   );
 
   const coveredMonths = new Set(perYear.flat().map((line) => line.month));
-  const wanted = new Set(request.principalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean));
+  const matches = principalMatcher(request.principalKeys);
+  const locate = await loadLineLocator();
   const lines = perYear
     .flat()
     .filter((line) => line.month >= earliest && line.month <= scopeMonths[scopeMonths.length - 1])
-    .filter((line) => wanted.size === 0 || wanted.has(normalizePrincipalKey(line.principal)))
-    .filter((line) => lineInScope(line, request.scope));
+    .filter((line) => request.principalKeys.length === 0 || matches(locate(line)))
+    .filter((line) => lineInScope({ principal: locate(line), rep: line.rep }, request.scope));
 
   const report = aggregateCreditNotes(lines, {
     asOf: meta.asOf,

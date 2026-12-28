@@ -180,7 +180,8 @@ describe("GET /api/receivables/trading-terms", () => {
   it("keeps to the viewer's own principals and the ones chosen", async () => {
     scopeMock.mockResolvedValue({ principals: ["Mars-Nairobi"] });
     await get("?from=2026-11&to=2026-11&principal=Mars&principal=Unilever");
-    expect(queried()[2]).toEqual(["Mars-Nairobi", "Mars-Nyeri"]);
+    // A viewer of one location stays in it, even when the brand is asked for.
+    expect(queried()[2]).toEqual(["Mars-Nairobi"]);
   });
 
   it("downloads the workbook and the CSV", async () => {

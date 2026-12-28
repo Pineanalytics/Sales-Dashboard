@@ -237,6 +237,25 @@ model TeamLeader {
   coveringReliefs     TeamLeaderRelief[]   @relation("CoveringReliefs")
   coveredReliefs      TeamLeaderRelief[]   @relation("CoveredReliefs")
   performanceTrackers PerformanceTracker[]
+  sharedRepsFirst     TeamLeaderSharedRep[] @relation("SharedRepFirst")
+  sharedRepsSecond    TeamLeaderSharedRep[] @relation("SharedRepSecond")
+}
+
+// A rep two Team Leaders share (Admin > Team Leaders > Shared reps): both see them in their own views; every other rep
+// stays with their own Team Leader only. The pair is stored in id order (lib/sharedReps.ts) so it is entered once.
+model TeamLeaderSharedRep {
+  id                 String   @id @default(cuid())
+  employeeCode       String
+  firstTeamLeaderId  String
+  secondTeamLeaderId String
+  createdByUserId    String?
+  createdAt          DateTime @default(now())
+
+  firstTeamLeader  TeamLeader @relation("SharedRepFirst", fields: [firstTeamLeaderId], references: [id], onDelete: Cascade)
+  secondTeamLeader TeamLeader @relation("SharedRepSecond", fields: [secondTeamLeaderId], references: [id], onDelete: Cascade)
+
+  @@unique([firstTeamLeaderId, secondTeamLeaderId, employeeCode])
+  @@index([secondTeamLeaderId])
 }
 
 // "Benson relieves Calvince" / "Benson holds fort for Calvince" — a peer Team

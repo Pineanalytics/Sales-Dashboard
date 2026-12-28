@@ -29,6 +29,8 @@ import {
   type RoleCategory,
 } from "@/lib/timeIntelligence";
 import { CHART_GRID_COLOR, CHART_AXIS_COLOR, tooltipContentStyle, tooltipLabelStyle } from "@/components/charts/theme";
+import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 
 const TOP_N_REPS = 12;
 
@@ -130,12 +132,13 @@ export function CoverageView({ dataset, selectedPrincipalKey, period }: ViewProp
     };
   });
 
+  const isSelected = principalMatcher(selectedPrincipalKey ? [selectedPrincipalKey] : []);
   const months = resolvePeriodMonths(period);
   const monthKeys = new Set(months.map((m) => `${m.year}|${m.monthIndex}`));
   const rowsInPeriod = dataset.monthlyCoverage.filter(
     (r) =>
       monthKeys.has(`${r.year}|${r.monthIndex}`) &&
-      (!selectedPrincipalKey || r.principalKey === selectedPrincipalKey) &&
+      (!selectedPrincipalKey || isSelected(r.principal)) &&
       r.salesRole.toLowerCase().includes(selectedRole)
   );
   // Group by principal, then by month within each principal (summing across reps in the
@@ -163,7 +166,7 @@ export function CoverageView({ dataset, selectedPrincipalKey, period }: ViewProp
     for (const target of dataset.monthlyCoverageTargets ?? []) {
       if (
         !monthKeys.has(`${target.year}|${target.monthIndex}`) ||
-        (selectedPrincipalKey && target.principalKey !== selectedPrincipalKey) ||
+        (selectedPrincipalKey && !isSelected(target.principal)) ||
         (target.coverageTarget === null && target.productivityTarget === null) ||
         byPrincipal.has(target.principalKey)
       ) continue;
@@ -214,9 +217,11 @@ export function CoverageView({ dataset, selectedPrincipalKey, period }: ViewProp
 
   // Only relevant when nothing else is selected, or Unilever itself is —
   // showing it alongside an unrelated principal's numbers would be confusing.
-  const showLeverage = !selectedPrincipalKey || selectedPrincipalKey === "unilever";
+  const showLeverage = !selectedPrincipalKey || normalizePrincipalKey(selectedPrincipalKey) === "unilever";
   const leverageMonthKeys = new Set(resolvePeriodMonths(period).map((m) => `${m.year}|${m.monthIndex}`));
-  const leverageRowsInPeriod = (leverageRows ?? []).filter((r) => leverageMonthKeys.has(`${r.year}|${r.monthIndex}`));
+  const leverageRowsInPeriod = (leverageRows ?? []).filter(
+    (r) => leverageMonthKeys.has(`${r.year}|${r.monthIndex}`) && (!selectedPrincipalKey || isSelected(`Unilever-${r.distributorLabel}`))
+  );
   // Per rep: average across the months present in the period (never sum —
   // the same outlet showing up in two months must not be double-counted).
   const leverageByRep = new Map<string, { name: string; distributor: string; byMonth: Map<string, number> }>();

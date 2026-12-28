@@ -11,6 +11,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { principalEmployeeCodes, scopeClause, unmappedPrincipalsCte } from "@/lib/timestampSummary";
 import { leverageRosterName, leverageScopeClause, restrictToPrincipal, scopeNameClause, UNILEVER_PRINCIPAL, UPFIELD_PRINCIPAL, type TeamLeaderScope } from "@/lib/teamLeaderScope";
 import { nairobiMinutesAfterMidnight } from "@/lib/timeManagement";
@@ -91,7 +92,7 @@ async function pineFacts({ start, end, principals, scope }: FactQuery): Promise<
   // A chosen principal: which reps it takes, and the name their rows go under.
   const selected = new Map<string, string>(); // employeeCode -> selected principal
   for (const principal of principals) {
-    for (const code of await principalEmployeeCodes(principal, range, scope)) if (!selected.has(code)) selected.set(code, principal);
+    for (const code of await principalEmployeeCodes([principal], range, scope)) if (!selected.has(code)) selected.set(code, principal);
   }
   if (principals.length > 0 && selected.size === 0) return [];
   const codeClause = principals.length > 0 ? Prisma.sql`AND r."employeeCode" IN (${Prisma.join([...selected.keys()])})` : Prisma.empty;
@@ -125,11 +126,10 @@ async function pineFacts({ start, end, principals, scope }: FactQuery): Promise<
     GROUP BY r.date, r."employeeCode"
   `);
 
-  const selectedKeys = new Map(principals.map((p) => [normalizePrincipalKey(p), p]));
   return rows.map((r) => {
     const own = r.principal?.trim() || "Unmapped";
     // With principals chosen, a rep goes under their own where it is one of them, otherwise under the one that brought them in.
-    const shown = principals.length === 0 ? own : (selectedKeys.get(normalizePrincipalKey(own)) ?? selected.get(r.employeeCode) ?? own);
+    const shown = principals.length === 0 ? own : (principals.find((p) => principalMatcher([p])(own)) ?? selected.get(r.employeeCode) ?? own);
     return {
       source: "pine",
       date: r.date,
@@ -303,7 +303,7 @@ export function mergeLeverage(times: LeverageTimeRow[], sales: LeverageSalesRow[
   });
 }
 
-async function leverageFacts({ start, end, scope }: FactQuery, teamLeaders: Map<string, string>): Promise<RepDayFact[]> {
+async function leverageFacts({ start, end, scope, principals }: FactQuery, teamLeaders: Map<string, string>): Promise<RepDayFact[]> {
   const own = restrictToPrincipal(scope, UNILEVER_PRINCIPAL);
   const [times, sales] = await Promise.all([
     prisma.$queryRaw<LeverageTimeRow[]>(Prisma.sql`
@@ -334,7 +334,11 @@ async function leverageFacts({ start, end, scope }: FactQuery, teamLeaders: Map<
       GROUP BY date, distributor, dsr
     `),
   ]);
-  return mergeLeverage(times, sales, teamLeaders);
+  // With locations chosen, only those Leverage branches.
+  const chosen = principals.length > 0 ? principalMatcher(principals) : null;
+  const atBranch = <T extends { distributor: string }>(rows: T[]) =>
+    chosen ? rows.filter((r) => chosen(`Unilever-${SALES_RETURNS_BRANCH_LABELS[r.distributor] ?? r.distributor}`)) : rows;
+  return mergeLeverage(atBranch(times), atBranch(sales), teamLeaders);
 }
 
 const NAMED_SOURCES = { eabl: eablFacts, upfield: upfieldFacts, unilever: leverageFacts } as const;

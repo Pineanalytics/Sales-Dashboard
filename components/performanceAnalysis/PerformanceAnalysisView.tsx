@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useDashboardStore } from "@/lib/store";
-import { normalizePrincipalKey } from "@/lib/normalize";
 import { CANONICAL_MONTHS, resolvePeriodMonths, type PeriodSelection } from "@/lib/timeIntelligence";
 import type { PerformanceResponse } from "@/lib/performanceAnalysis/types";
 import { periodLabelFor } from "@/lib/reports/download";
@@ -55,7 +54,7 @@ export function PerformanceAnalysisView() {
     const months = period.year ? resolvePeriodMonths(period).map((m) => monthKey(m.year, m.monthIndex)) : [];
     if (months.length === 0) return "";
     const params = new URLSearchParams({ months: months.join(",") });
-    const principals = Array.from(new Set(selectedPrincipalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean)));
+    const principals = Array.from(new Set(selectedPrincipalKeys));
     if (principals.length > 0) params.set("principals", principals.join(","));
     return params.toString();
   }, [selectedPeriod, hasUserSelectedPeriod, selectedPrincipalKeys]);

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "./principalSelection";
+import { sharedTeamLeadersByRep } from "@/lib/sharedReps";
 import type { TeamLeaderScope } from "@/lib/teamLeaderScope";
 
 export interface RepPerformanceEmployee {
@@ -12,6 +13,8 @@ export interface RepPerformanceEmployee {
   absolutePrincipal: string;
   active: boolean;
   contributions: { principal: string; contributionPct: number }[];
+  /** Team Leaders who share this rep (lib/sharedReps.ts). */
+  sharedTeamLeaders?: string[];
 }
 
 export interface RepMonthCoverage {
@@ -80,7 +83,7 @@ export async function getRepPerformanceData(year: string, scope: TeamLeaderScope
         : Prisma.sql`AND false`
       : Prisma.sql``;
 
-  const [employees, rawCoverage, targets, rawLines] = await Promise.all([
+  const [employees, rawCoverage, targets, rawLines, sharedWith] = await Promise.all([
     prisma.employeeMaster.findMany({
       where: employeeWhere,
       select: {
@@ -117,10 +120,11 @@ export async function getRepPerformanceData(year: string, scope: TeamLeaderScope
       ${scope ? Prisma.sql`AND principal IN (${Prisma.join(scope.principals.length > 0 ? scope.principals : ["__none__"])})` : Prisma.sql``}
       GROUP BY year, "monthIndex", principal, "sapName"
     `),
+    sharedTeamLeadersByRep(),
   ]);
 
   return {
-    employees: employees.map((e) => ({ ...e, contributions: e.contributions })),
+    employees: employees.map((e) => ({ ...e, sharedTeamLeaders: sharedWith.get(e.employeeCode) ?? [] })),
     coverageByRepMonth: rawCoverage.map((row) => ({
       employeeCode: row.employeeCode,
       year,
@@ -212,9 +216,9 @@ export function computeRepTarget(
   months: { year: string; monthIndex: number }[],
   principalKey: string | null
 ): number {
-  const normalizedPrincipalKey = principalKey ? normalizePrincipalKey(principalKey) : null;
+  const matches = principalKey ? principalMatcher([principalKey]) : null;
   const monthKeys = new Set(months.map((m) => `${m.year}|${m.monthIndex}`));
-  const relevant = normalizedPrincipalKey ? contributions.filter((c) => normalizePrincipalKey(c.principal) === normalizedPrincipalKey) : contributions;
+  const relevant = matches ? contributions.filter((c) => matches(c.principal)) : contributions;
   let total = 0;
   for (const contribution of relevant) {
     for (const t of targets) {
@@ -251,23 +255,20 @@ export interface BuildRepPerformanceRowsParams {
  *  sum of every principal a Primary rep serves. */
 export function buildRepPerformanceRows(params: BuildRepPerformanceRowsParams): RepPerformanceRow[] {
   const { employees, coverageByRepMonth, targets, sapRows, repLines, months, principalKey, teamLeaderFilter, salesRoleFilter } = params;
-  // The global multi-select stores raw principal labels while legacy callers
-  // use normalized brand keys. Normalize once at this boundary so both shapes
-  // drive the same EmployeeMaster, SAP, target, and product-line filters.
-  const normalizedPrincipalKey = principalKey ? normalizePrincipalKey(principalKey) : null;
+  // One rule for the EmployeeMaster, SAP, target and product-line filters: a
+  // location-suffixed principal keeps that location, a brand key all of them.
+  const matches = principalKey ? principalMatcher([principalKey]) : null;
   const monthKeys = new Set(months.map((m) => `${m.year}|${m.monthIndex}`));
 
   const rows = new Map<string, RepPerformanceRow & { employeeCode: string }>();
 
   for (const employee of employees) {
-    if (teamLeaderFilter && employee.teamLeader !== teamLeaderFilter) continue;
+    if (teamLeaderFilter && employee.teamLeader !== teamLeaderFilter && !employee.sharedTeamLeaders?.includes(teamLeaderFilter)) continue;
     if (salesRoleFilter && employee.salesRole !== salesRoleFilter) continue;
 
-    const absoluteMatches = !normalizedPrincipalKey || normalizePrincipalKey(employee.absolutePrincipal) === normalizedPrincipalKey;
-    const matchingContributions = normalizedPrincipalKey
-      ? employee.contributions.filter((c) => normalizePrincipalKey(c.principal) === normalizedPrincipalKey)
-      : employee.contributions;
-    if (normalizedPrincipalKey && !absoluteMatches && matchingContributions.length === 0) continue;
+    const absoluteMatches = !matches || matches(employee.absolutePrincipal);
+    const matchingContributions = matches ? employee.contributions.filter((c) => matches(c.principal)) : employee.contributions;
+    if (matches && !absoluteMatches && matchingContributions.length === 0) continue;
 
     let coverage: number | null = null;
     let productiveCalls: number | null = null;
@@ -280,7 +281,7 @@ export function buildRepPerformanceRows(params: BuildRepPerformanceRowsParams): 
       productivityPct = avg.productivityPct;
     }
 
-    const target = employee.salesRole === "Primary Sales" ? computeRepTarget(matchingContributions, targets, months, normalizedPrincipalKey) : null;
+    const target = employee.salesRole === "Primary Sales" ? computeRepTarget(matchingContributions, targets, months, principalKey) : null;
 
     rows.set(employee.employeeCode, {
       employeeCode: employee.employeeCode,
@@ -307,7 +308,7 @@ export function buildRepPerformanceRows(params: BuildRepPerformanceRowsParams): 
 
   for (const row of sapRows) {
     if (!monthKeys.has(`${row.year}|${row.monthIndex}`)) continue;
-    if (normalizedPrincipalKey && normalizePrincipalKey(row.principal) !== normalizedPrincipalKey) continue;
+    if (matches && !matches(row.principal)) continue;
 
     const label = row.employeeName || row.sapName;
     const matchedCode = row.employeeCode ?? employeeByFallbackKey.get(nameFallbackKey(label));
@@ -360,7 +361,7 @@ export function buildRepPerformanceRows(params: BuildRepPerformanceRowsParams): 
   // double-counts the same brand within one.
   for (const row of repLines) {
     if (!monthKeys.has(`${row.year}|${row.monthIndex}`)) continue;
-    if (normalizedPrincipalKey && normalizePrincipalKey(row.principal) !== normalizedPrincipalKey) continue;
+    if (matches && !matches(row.principal)) continue;
 
     const matchedCode = employeeByFallbackKey.get(nameFallbackKey(row.sapName));
     const existing = matchedCode ? rows.get(matchedCode) : undefined;

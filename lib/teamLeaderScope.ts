@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { PRINCIPAL_SCOPED_ROLES } from "./roles";
+import { sharedRepCodes } from "@/lib/sharedReps";
 
 /** A restricted session's own data scope — either a Team Leader's, resolved
  *  from their active TeamLeaderAssignment rows, or a principal-restricted
@@ -87,6 +88,16 @@ async function loadTeamLeaderBaseScope(teamLeaderId: string): Promise<TeamLeader
       for (const c of employee.contributions) principals.add(c.principal);
       normalizedNames.add(employee.pineName.trim().toLowerCase());
       normalizedNames.add(employee.sapName.trim().toLowerCase());
+    }
+  }
+
+  const shared = await sharedRepCodes({ id: teamLeaderId });
+  if (shared.length > 0) {
+    const reps = await prisma.employeeMaster.findMany({ where: { employeeCode: { in: shared } }, select: { pineName: true, sapName: true } });
+    for (const code of shared) employeeCodes.add(code);
+    for (const rep of reps) {
+      normalizedNames.add(rep.pineName.trim().toLowerCase());
+      normalizedNames.add(rep.sapName.trim().toLowerCase());
     }
   }
 

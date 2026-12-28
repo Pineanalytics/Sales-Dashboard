@@ -12,6 +12,7 @@ import { StockStatusPill } from "@/components/ui/StockPill";
 import { TableWrap, Thead, Th, Td } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FullPageSpinner } from "@/components/ui/Spinner";
+import { principalMatcher } from "@/lib/principalSelection";
 
 interface DormantStockItem {
   id: string;
@@ -47,7 +48,7 @@ export default function DormantStockPage() {
   }, []);
 
   const scopedItems = useMemo(
-    () => selectedPrincipalKey ? items.filter((item) => normalizePrincipalKey(item.principal) === selectedPrincipalKey) : items,
+    () => selectedPrincipalKey ? items.filter((item) => principalMatcher([selectedPrincipalKey])(item.principal)) : items,
     [items, selectedPrincipalKey]
   );
   const totalValue = scopedItems.reduce((total, item) => total + item.openingValue, 0);
@@ -80,7 +81,7 @@ export default function DormantStockPage() {
       .sort((a, b) => b.value - a.value);
   }, [dataset]);
   const scopedDormantPrincipals = selectedPrincipalKey
-    ? dormantPrincipals.filter((r) => r.key === selectedPrincipalKey)
+    ? dormantPrincipals.filter((r) => r.key === normalizePrincipalKey(selectedPrincipalKey))
     : dormantPrincipals;
 
   if (status === "loading") return <FullPageSpinner label="Loading dormant stock…" />;

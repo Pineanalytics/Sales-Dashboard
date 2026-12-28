@@ -7,7 +7,7 @@ import { AchievementBadge, Badge } from "@/components/ui/Badge";
 import { StockStatusPill } from "@/components/ui/StockPill";
 import { TableWrap, Td, Th, Thead } from "@/components/ui/Table";
 import { formatCompact, stockActionTier } from "@/lib/format";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import type { RankingDrillRow, RankingDrillSummary } from "@/lib/rankingDrill";
 import type { Dataset, StockItem } from "@/lib/types";
 import type { ManagerRankingResult, SupervisorRankingResult } from "@/lib/tlRanking";
@@ -182,9 +182,9 @@ export function RankingDrilldown({
   const totalRevenue = summary?.totals.revenue ?? 0;
   const totalGrossProfit = summary?.totals.grossProfit ?? 0;
   const totalCases = summary?.totals.cases ?? 0;
-  const principalKeys = new Set(effectivePrincipals.map(normalizePrincipalKey));
+  const inSelection = principalMatcher(effectivePrincipals);
   const stockItems = dataset.stockItems
-    .filter((item) => principalKeys.has(normalizePrincipalKey(item.principal)))
+    .filter((item) => inSelection(item.principal))
     .sort((a, b) => stockRiskRank[stockActionTier(a.action).tier] - stockRiskRank[stockActionTier(b.action).tier] || a.item.localeCompare(b.item));
   const stockByProduct = new Map<string, StockItem[]>();
   stockItems.forEach((item) => stockByProduct.set(normalizedProduct(item.item), [...(stockByProduct.get(normalizedProduct(item.item)) ?? []), item]));

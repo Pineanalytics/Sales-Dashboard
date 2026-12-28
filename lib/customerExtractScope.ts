@@ -2,7 +2,7 @@
 // (app/api/reports/brand-customer-extract) and the raw data CSV (app/api/reports/customer-raw-lines).
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
 import type { MonthRef } from "@/lib/sfaPortfolio";
 
@@ -24,13 +24,11 @@ export async function customerExtractAccess(request: NextRequest): Promise<{ ref
   if (session.user.role !== "ADMIN" && !(session.user.allowedPages ?? []).includes("customers")) {
     return { refusal: NextResponse.json({ error: "You do not have access to Customers & Brands." }, { status: 403 }) };
   }
-  const requestedKeys = new Set(request.nextUrl.searchParams.getAll("principal").map(normalizePrincipalKey));
+  const names = request.nextUrl.searchParams.getAll("principal");
+  const requested = names.length > 0 ? principalMatcher(names) : null;
   const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
-  const allowedKeys = scope ? new Set(scope.principals.map(normalizePrincipalKey)) : null;
+  const allowed = scope ? principalMatcher(scope.principals) : null;
   return {
-    inScope: (principal) => {
-      const key = normalizePrincipalKey(principal);
-      return (!allowedKeys || allowedKeys.has(key)) && (requestedKeys.size === 0 || requestedKeys.has(key));
-    },
+    inScope: (principal) => (!allowed || allowed(principal)) && (!requested || requested(principal)),
   };
 }

@@ -1,6 +1,5 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { normalizePrincipalKey } from "@/lib/normalize";
 import type { TeamLeaderScope } from "@/lib/teamLeaderScope";
 import { employeeCodeClause, resolveEmployeeCodeFilter, statusFor, type JpAdherenceFilters } from "@/lib/jpAdherence";
 
@@ -263,8 +262,7 @@ interface RepAggRaw {
 }
 
 async function resolveCodes(scope: TeamLeaderScope | null, filters: JpAdherenceFilters): Promise<string[] | "ALL"> {
-  const principalKey = filters.principalKey ? normalizePrincipalKey(filters.principalKey) : null;
-  return resolveEmployeeCodeFilter(scope, principalKey, filters.employeeCode, filters.teamLeader);
+  return resolveEmployeeCodeFilter(scope, filters.principalKey, filters.employeeCode, filters.teamLeader);
 }
 
 export async function getRoutePlanAdherence(

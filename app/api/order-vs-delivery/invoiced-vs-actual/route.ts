@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { canSeeReport } from "@/lib/pageAccess";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
 import { buildInvoicedVsActual, loadInvoicedGroups, type InvoicedVsActualRow } from "@/lib/invoicedVsActual";
 import { csvCell } from "@/lib/outletUniverse/frequencyExport";
@@ -48,8 +48,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
-    const allowed = scope ? new Set(scope.principals.map(normalizePrincipalKey)) : null;
-    const groups = await loadInvoicedGroups(monthStart(from), monthStart(to + 1), (principal) => !allowed || allowed.has(normalizePrincipalKey(principal)));
+    const allowed = scope ? principalMatcher(scope.principals) : null;
+    const groups = await loadInvoicedGroups(monthStart(from), monthStart(to + 1), (principal) => !allowed || allowed(principal));
     const data = buildInvoicedVsActual(groups);
 
     if (params.get("format") === "csv") {

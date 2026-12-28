@@ -28,7 +28,10 @@ type Hit = {
 
 const SOURCE_WORDS = {
   SAP: { label: "SAP rep", keyLabel: "SlpCode", placeholder: "Search SAP salespeople by name or code" },
-  PINE: { label: "SFA (Pine) rep", keyLabel: "Pine ID", placeholder: "Search Pine users by name or ID" },
+  PINE: { label: "Pine rep", keyLabel: "Pine ID", placeholder: "Search Pine users by name or ID" },
+  DATAEDGE: { label: "DataEdge rep", keyLabel: "FSR", placeholder: "Search DataEdge reps by name" },
+  LEVERAGE: { label: "Leverage route", keyLabel: "Route", placeholder: "Search Leverage routes by name or code" },
+  EABL_DMS: { label: "EABL DMS rep", keyLabel: "DMS", placeholder: "Search EABL DMS salesmen by name" },
 } as const;
 
 function activity(value: string | null): string {
@@ -36,9 +39,9 @@ function activity(value: string | null): string {
   return `last active ${new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
 }
 
-/** One inline edit point on a roster row, for either the SFA (Pine) rep or the SAP rep. Shows what the row is linked to, finds the right
+/** One inline edit point on a roster row, for the rep in one system (SAP or a sales force system). Shows what the row is linked to, finds the right
  *  rep by typing, and saves the moment one is picked. */
-export function RepLinkCell({ employeeCode, source, initial, canEdit }: { employeeCode: string; source: "SAP" | "PINE"; initial: RepLinkCellInfo; canEdit: boolean }) {
+export function RepLinkCell({ employeeCode, source, initial, canEdit }: { employeeCode: string; source: keyof typeof SOURCE_WORDS; initial: RepLinkCellInfo; canEdit: boolean }) {
   const words = SOURCE_WORDS[source];
   const router = useRouter();
   const [info, setInfo] = useState<RepLinkCellInfo>(initial);
@@ -99,7 +102,7 @@ export function RepLinkCell({ employeeCode, source, initial, canEdit }: { employ
         const response = await fetch("/api/rep-directory/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employeeCode, source, sourceKey }) });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not save the link.");
-        const cell = (source === "SAP" ? data.cells?.sap : data.cells?.pine) as RepLinkCellInfo | undefined;
+        const cell = (source === "SAP" ? data.cells?.sap : data.cells?.sfa?.[source]) as RepLinkCellInfo | undefined;
         if (cell) setInfo(cell);
         const shared = (data.sharedWith as Array<{ name: string }> | undefined) ?? [];
         setMessage({ kind: "ok", text: sourceKey === null ? "Link removed." : shared.length > 0 ? `Linked. Also linked to ${shared.map((s) => s.name).join(", ")}.` : "Linked." });

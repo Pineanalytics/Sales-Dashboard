@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { fileSlug } from "@/lib/customerExtractScope";
 import { extractToXlsxBuffer } from "@/lib/extractWorkbook";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { canSeeReport } from "@/lib/pageAccess";
 import { salesLineCoverage } from "@/lib/salesLinesData";
 import { getDashboardPrincipals } from "@/lib/sfaPortfolioData";
@@ -42,11 +42,11 @@ export async function GET(request: NextRequest) {
       getDashboardPrincipals(periods),
       salesLineCoverage(periods),
     ]);
-    const allowed = scope ? new Set(scope.principals.map(normalizePrincipalKey)) : null;
-    const visible = [...dashboardPrincipals].filter((principal) => !allowed || allowed.has(normalizePrincipalKey(principal))).sort();
+    const allowed = scope ? principalMatcher(scope.principals) : null;
+    const visible = [...dashboardPrincipals].filter((principal) => !allowed || allowed(principal)).sort();
     const requested = params.getAll("principal");
-    const requestedKeys = new Set(requested.map(normalizePrincipalKey));
-    const selected = visible.filter((principal) => requestedKeys.size === 0 || requestedKeys.has(normalizePrincipalKey(principal)));
+    const chosen = requested.length > 0 ? principalMatcher(requested) : null;
+    const selected = visible.filter((principal) => !chosen || chosen(principal));
 
     const [sales, { accounts, asOf }] = await Promise.all([loadTermSales(from, to, selected), loadTermAccounts()]);
     const report = buildTradingTerms(sales.monthRows, sales.customerRows, accounts);

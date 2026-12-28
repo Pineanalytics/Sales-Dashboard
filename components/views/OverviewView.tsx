@@ -21,6 +21,7 @@ import {
   tooltipContentStyle,
   tooltipLabelStyle,
 } from "@/components/charts/theme";
+import { principalMatcher } from "@/lib/principalSelection";
 
 export function OverviewView({ dataset, selectedPrincipalKey, period }: ViewProps) {
   const hasUserSelectedPeriod = useDashboardStore((s) => s.hasUserSelectedPeriod);
@@ -60,7 +61,7 @@ export function OverviewView({ dataset, selectedPrincipalKey, period }: ViewProp
 
   // Trailing revenue-by-month series (real data, not synthetic) for the Revenue KPI's sparkline.
   const revenueTrend = (() => {
-    const rows = selectedPrincipalKey ? dataset.monthlySales.filter((r) => r.principalKey === selectedPrincipalKey) : dataset.monthlySales;
+    const rows = selectedPrincipalKey ? dataset.monthlySales.filter((r) => principalMatcher([selectedPrincipalKey])(r.principal)) : dataset.monthlySales;
     const byMonth = new Map<string, number>();
     for (const r of rows) {
       const key = `${r.year}-${String(r.monthIndex).padStart(2, "0")}`;
