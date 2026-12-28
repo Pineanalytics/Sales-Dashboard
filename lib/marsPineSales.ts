@@ -1,0 +1,192 @@
+// Mars sales from Pine by month and customer, for the "Mars Sales (Pine)" data feed. The rules are those of the Mars raw data extract
+// (05_mars_raw_data_periodic.sql): products whose SKU code contains MAR; van sales and orders, less their returns; value is price x
+// quantity, excluding VAT; reps in the DSR, MBSR, TDR and KAMs groups. Unlike that extract, a shop since deactivated keeps its sales
+// (Outlet Status says which). Pure: shared by the sync job (scripts/db-bridge/mars-pine-sales) and the feed.
+import outletTypes from "./marsOutletTypes.json";
+
+export const MARS_TEAMS: readonly string[] = ["DSR", "MBSR", "TDR", "KAMs"];
+/** Pine accounts the Mars extract leaves out. */
+export const MARS_EXCLUDED_USERS: ReadonlySet<number> = new Set([325, 385, 324, 326, 1, 362, 371, 556]);
+/** Pine's user category for field reps. */
+const REP_CATEGORY = "12";
+
+// Mars years run from a Sunday (13 four-week periods; 2026 has 53 weeks). Add the next start before each new year.
+const MARS_YEAR_STARTS: [string, number][] = [
+  ["2028-01-02", 2028],
+  ["2027-01-03", 2027],
+  ["2025-12-28", 2026],
+  ["2024-12-29", 2025],
+];
+export const MARS_CALENDAR_START = "2024-12-29";
+
+export function marsYear(day: string): number | null {
+  return MARS_YEAR_STARTS.find(([start]) => day >= start)?.[1] ?? null;
+}
+
+/** Direct: Pinefrost's own selling teams (DSR, KAMs). Indirect: the MBSR and TDR teams, as the Mars extract labels them. */
+export function salesLevel(salesTeam: string): string {
+  return salesTeam === "DSR" || salesTeam === "KAMs" ? "Direct" : "Indirect";
+}
+
+/** Wholesale, LMT (modern trade), small retailers or other outlets, from Pine's customer type. */
+export function channelGroup(customerType: string): string {
+  const type = customerType.trim().toLowerCase();
+  if (!type) return "Unknown";
+  if (/wholesal|stockist|distributor/.test(type)) return "Wholesale";
+  if (/supermarket|hypermart|mini ?mart|petromart/.test(type)) return "LMT";
+  if (/retail|kiosk|table ?top|^shop$/.test(type)) return "Small retailers";
+  return "Other outlets";
+}
+
+const LISTED = new Map<number, string>(Object.entries(outletTypes as Record<string, number[]>).flatMap(([type, ids]) => ids.map((id) => [id, type] as [number, string])));
+
+/** The Mars trade channel: the reference list's entry for the customer (Stock Points, Maua, Independent), else by the selling team. */
+export function tradeChannel(customerId: number, salesTeam: string): string {
+  return LISTED.get(customerId) ?? (salesLevel(salesTeam) === "Direct" ? "Independent" : "Retail");
+}
+
+/** Grams in one unit sold. Pine's weight field holds that for every Mars line except Orbit, where it holds one tablet or one pack and the
+ *  name ends with how many of them a unit holds ("1.7gx50x20": 50 tablets; "14gx30x20": 30 packs). */
+export function gramsPerUnit(name: string, scale: number): number {
+  const inner = /g\s*x\s*(\d+)\s*x\s*\d+\s*$/i.exec(name.trim());
+  return inner ? scale * Number(inner[1]) : scale;
+}
+
+export interface MarsUser {
+  salesTeam: string;
+  category: string;
+  stockpoint: string;
+}
+export interface MarsOutlet {
+  name: string;
+  type: string;
+  channel: string;
+  region: string;
+  territory: string;
+  location: string;
+  active: boolean;
+}
+export interface MarsProduct {
+  name: string;
+  scale: number;
+  unitsPerCase: number;
+}
+export interface MarsLookups {
+  users: Map<number, MarsUser>;
+  outlets: Map<number, MarsOutlet>;
+  products: Map<number, MarsProduct>;
+}
+
+export type MarsSaleType = "Van sale" | "Order";
+
+/** One Pine sale, order or return line. A return has a negative quantity. */
+export interface MarsLine {
+  day: string;
+  saleType: MarsSaleType;
+  customerId: number;
+  userId: number;
+  productId: number;
+  qty: number;
+  price: number;
+}
+
+export interface MarsSaleRow {
+  year: number;
+  month: number;
+  marsYear: number;
+  saleType: string;
+  salesTeam: string;
+  stockpoint: string;
+  customerId: string;
+  customerName: string;
+  customerType: string;
+  channel: string;
+  tradeChannel: string;
+  pineChannel: string;
+  region: string;
+  territory: string;
+  location: string;
+  outletStatus: string;
+  units: number;
+  cases: number;
+  volumeKg: number;
+  revenue: number;
+}
+
+const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
+
+/** Sums lines to one row per calendar month, Mars year, sale type, team, stockpoint and customer. Lines outside the Mars calendar, of
+ *  another principal's product, or by a user the extract leaves out, are dropped. */
+export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLookups): MarsSaleRow[] {
+  const rows = new Map<string, MarsSaleRow>();
+  for (const line of lines) {
+    const product = lookups.products.get(line.productId);
+    const user = lookups.users.get(line.userId);
+    const fiscal = marsYear(line.day);
+    if (!product || !user || !fiscal || !line.qty) continue;
+    if (MARS_EXCLUDED_USERS.has(line.userId) || user.category !== REP_CATEGORY || !MARS_TEAMS.includes(user.salesTeam)) continue;
+    const year = Number(line.day.slice(0, 4));
+    const month = Number(line.day.slice(5, 7));
+    const key = [year, month, fiscal, line.saleType, user.salesTeam, user.stockpoint, line.customerId].join("|");
+    let row = rows.get(key);
+    if (!row) {
+      const outlet = lookups.outlets.get(line.customerId);
+      row = {
+        year,
+        month,
+        marsYear: fiscal,
+        saleType: line.saleType,
+        salesTeam: user.salesTeam,
+        stockpoint: user.stockpoint,
+        customerId: String(line.customerId),
+        customerName: outlet?.name ?? "",
+        customerType: outlet?.type || "Unknown",
+        channel: channelGroup(outlet?.type ?? ""),
+        tradeChannel: tradeChannel(line.customerId, user.salesTeam),
+        pineChannel: outlet?.channel ?? "",
+        region: outlet?.region ?? "",
+        territory: outlet?.territory ?? "",
+        location: outlet?.location ?? "",
+        outletStatus: !outlet ? "Not in Pine" : outlet.active ? "Active" : "Inactive",
+        units: 0,
+        cases: 0,
+        volumeKg: 0,
+        revenue: 0,
+      };
+      rows.set(key, row);
+    }
+    row.units += line.qty;
+    row.cases += product.unitsPerCase > 0 ? line.qty / product.unitsPerCase : 0;
+    row.volumeKg += (line.qty * gramsPerUnit(product.name, product.scale)) / 1000;
+    row.revenue += line.qty * line.price;
+  }
+  return [...rows.values()].map((row) => ({ ...row, units: round(row.units, 3), cases: round(row.cases, 4), volumeKg: round(row.volumeKg, 4), revenue: round(row.revenue, 2) }));
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The feed's columns, by name (lib/dataFeedScript.ts MARS_SALES_COLUMNS lists them in order). */
+export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | number> = {
+  "Mars Year": (r) => r.marsYear,
+  Year: (r) => r.year,
+  Month: (r) => MONTHS[r.month - 1],
+  "Month Start": (r) => `${r.year}-${String(r.month).padStart(2, "0")}-01`,
+  "Sales Type": (r) => r.saleType,
+  "Sales Level": (r) => salesLevel(r.salesTeam),
+  "Sales Team": (r) => r.salesTeam,
+  Stockpoint: (r) => r.stockpoint,
+  "Customer ID": (r) => r.customerId,
+  "Customer Name": (r) => r.customerName,
+  "Customer Type": (r) => r.customerType,
+  Channel: (r) => r.channel,
+  "Trade Channel": (r) => r.tradeChannel,
+  "Pine Channel": (r) => r.pineChannel,
+  Region: (r) => r.region,
+  Territory: (r) => r.territory,
+  Location: (r) => r.location,
+  "Outlet Status": (r) => r.outletStatus,
+  Units: (r) => r.units,
+  Cases: (r) => r.cases,
+  "Volume (kg)": (r) => r.volumeKg,
+  "Revenue (KES)": (r) => r.revenue,
+};

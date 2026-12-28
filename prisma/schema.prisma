@@ -3406,3 +3406,33 @@ model PurchaseReceiptLine {
   @@index([supplierCode])
   @@index([syncToken])
 }
+
+/// Mars sales from Pine summed by month and customer, for the "Mars Sales (Pine)" data feed (lib/marsPineSales.ts has the rules).
+/// Van sales and orders net of returns, value excluding VAT. Each month is replaced whole by scripts/db-bridge/mars-pine-sales/sync.ts.
+model MarsPineSale {
+  id            Int      @id @default(autoincrement())
+  year          Int
+  month         Int
+  marsYear      Int
+  saleType      String // Van sale | Order
+  salesTeam     String
+  stockpoint    String
+  customerId    String
+  customerName  String
+  customerType  String
+  channel       String
+  tradeChannel  String
+  pineChannel   String
+  region        String
+  territory     String
+  location      String
+  outletStatus  String
+  units         Float
+  cases         Float
+  volumeKg      Float
+  revenue       Float
+  syncedAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([marsYear, year, month])
+}

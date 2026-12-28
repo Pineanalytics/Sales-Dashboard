@@ -39,6 +39,8 @@ export interface DataFeedDefinition {
    *  Supplier Code / Supplier / Supplier Code Source from SAP's preferred supplier, then this table, then the last goods receipt; those three columns are made in the
    *  workbook, not served. */
   prefixSuppliers?: PrefixSupplier[];
+  /** Comment lines added at the top of this feed's script. */
+  scriptNotes?: string[];
 }
 
 export interface PrefixSupplier {
@@ -758,6 +760,56 @@ export const PRINCIPAL_PACK: DataFeedDefinition = {
   bundle: ["principal-summary", "principal-monthly", "principal-daily", "principal-outlets", "principal-skus", "principal-debt"],
 };
 
+export const MARS_SALES_COLUMNS = [
+  "Mars Year",
+  "Year",
+  "Month",
+  "Month Start",
+  "Sales Type",
+  "Sales Level",
+  "Sales Team",
+  "Stockpoint",
+  "Customer ID",
+  "Customer Name",
+  "Customer Type",
+  "Channel",
+  "Trade Channel",
+  "Pine Channel",
+  "Region",
+  "Territory",
+  "Location",
+  "Outlet Status",
+  "Units",
+  "Cases",
+  "Volume (kg)",
+  "Revenue (KES)",
+];
+
+/** Mars sales volume and value from Pine, one row per customer and month (lib/marsPineSales.ts has the rules). */
+export const MARS_SALES_FEED: DataFeedDefinition = {
+  id: "mars-sales",
+  label: "Mars Sales (Pine)",
+  description:
+    "Mars sales volume (cases, kg) and value from Pine for Mars years 2025 and 2026: one row per customer and month, with the customer's region, territory, location, customer type and channel. Van sales and orders net of returns, excluding VAT. Refreshed nightly.",
+  defaultColumns: MARS_SALES_COLUMNS.filter((column) => column !== "Pine Channel"),
+  defaultRenames: {},
+  numberColumns: ["Mars Year", "Year", "Units", "Cases", "Volume (kg)", "Revenue (KES)"],
+  dateColumns: ["Month Start"],
+  principalFilter: false,
+  defaultPeriod: "2025-2026",
+  periods: [
+    { value: "2025-2026", label: "Mars years 2025 and 2026" },
+    { value: "2026", label: "Mars year 2026" },
+    { value: "2025", label: "Mars year 2025" },
+  ],
+  servedColumns: MARS_SALES_COLUMNS,
+  scriptNotes: [
+    "Both years are about 850,000 rows. Load with Close & Load To > Only Create Connection + Add this data to the Data Model, then build",
+    "PivotTables from the model. Sum revenue and volume by Sales Level: Indirect (MBSR, TDR) is reported alongside Direct (DSR, KAMs), and",
+    "only Direct compares with Pinefrost's SAP invoices.",
+  ],
+};
+
 /** The feeds a key made for `keyFeed` may read: the feed itself, or every feed of a pack. */
 export function feedsForKey(keyFeed: string): string[] {
   const feed = DATA_FEEDS.find((item) => item.id === keyFeed);
@@ -769,6 +821,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   PRODUCT_MASTER_FEED,
   EABL_TIMESTAMPS_FEED,
   UNILEVER_PRODUCTS_FEED,
+  MARS_SALES_FEED,
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,
@@ -878,6 +931,7 @@ export function powerQueryScript(input: {
       ? [`// Principals: principal brands to keep, e.g. {"Mars", "EABL"}; {} = every principal this key allows (a key limited to some principals never returns others).`]
       : []),
     `// Columns: any of the feed's column names, in the order you want them. Renames: feed name -> name in this workbook.`,
+    ...(feed.scriptNotes ?? []).map((note) => `// ${note}`),
     ...(feed.servedColumns ? [`// The feed's columns: ${[...feed.servedColumns, ...(suppliers ? PRODUCT_SUPPLIER_COLUMNS : [])].join(", ")}.`] : []),
     `let`,
     `    FeedKey = ${mText(input.key)},`,
