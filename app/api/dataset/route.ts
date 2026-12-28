@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getLiveDataset, getSnapshotById, filterDatasetToPrincipals } from "@/lib/datasetStore";
 import { auth } from "@/auth";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
-import { normalizePrincipalKey } from "@/lib/normalize";
 import type { Dataset } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -35,8 +34,7 @@ export async function GET(req: NextRequest) {
     // summarizer need no changes: they already just read whatever's in this object.
     const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
     if (scope && dataset) {
-      const principalKeys = new Set(scope.principals.map(normalizePrincipalKey));
-      dataset = filterDatasetToPrincipals(dataset, principalKeys);
+      dataset = filterDatasetToPrincipals(dataset, new Set(scope.principals));
     }
 
     // The dataset is a ~1.5 MB JSON document that the browser must download before most analytics pages can

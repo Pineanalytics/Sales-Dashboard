@@ -565,7 +565,7 @@ export function TimestampsPineView({ onNavigate }: { onNavigate: (key: Timestamp
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ role: roleFilter, granularity: chartGranularity });
-    if (selectedPrincipalKey) params.set("principal", selectedPrincipalKey);
+    for (const name of selectedPrincipalKeys) params.append("principal", name);
     if (selectedMonth) params.set("month", selectedMonth);
     if (selectedDate) params.set("date", selectedDate);
     if (selectedRep) params.set("rep", selectedRep);
@@ -591,7 +591,7 @@ export function TimestampsPineView({ onNavigate }: { onNavigate: (key: Timestamp
     })();
 
     return () => controller.abort();
-  }, [selectedPrincipalKey, selectedMonth, selectedDate, selectedRep, selectedRegion, selectedTeamLeader, roleFilter, chartGranularity, refreshRevision]);
+  }, [selectedPrincipalKeys, selectedMonth, selectedDate, selectedRep, selectedRegion, selectedTeamLeader, roleFilter, chartGranularity, refreshRevision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -617,7 +617,7 @@ export function TimestampsPineView({ onNavigate }: { onNavigate: (key: Timestamp
     if (!drilldownRep) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ rep: drilldownRep, role: roleFilter, granularity: chartGranularity });
-    if (selectedPrincipalKey) params.set("principal", selectedPrincipalKey);
+    for (const name of selectedPrincipalKeys) params.append("principal", name);
     if (selectedMonth) params.set("month", selectedMonth);
     if (selectedDate) params.set("date", selectedDate);
     if (selectedRegion) params.set("region", selectedRegion);
@@ -645,7 +645,7 @@ export function TimestampsPineView({ onNavigate }: { onNavigate: (key: Timestamp
         }
       });
     return () => controller.abort();
-  }, [drilldownRep, selectedPrincipalKey, selectedMonth, selectedDate, selectedRegion, selectedTeamLeader, roleFilter, chartGranularity]);
+  }, [drilldownRep, selectedPrincipalKeys, selectedMonth, selectedDate, selectedRegion, selectedTeamLeader, roleFilter, chartGranularity]);
 
   if (status === "loading") return <FullPageSpinner label="Loading Timestamps..." />;
   if (status === "error" || !summary) {

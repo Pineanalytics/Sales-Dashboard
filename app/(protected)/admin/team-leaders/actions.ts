@@ -11,6 +11,7 @@ import { resolveScopeForSession, type TeamLeaderScope } from "@/lib/teamLeaderSc
 import { isPageKey } from "@/lib/pageAccess";
 import { isEmail, ownSalesPrincipals, parseReportsTo, parseSupervisorLine, type ReportingLine } from "@/lib/teamLeaderEntry";
 import { normalizeTeamLeaderKind } from "@/lib/teamLeaderKind";
+import { sharedPair } from "@/lib/sharedReps";
 import type { TeamLeaderAssignment } from "@prisma/client";
 
 async function requireAdmin() {
@@ -1214,6 +1215,39 @@ export async function deleteAssignmentAction(formData: FormData) {
  *  temporary access to another Team Leader's own scope. A SUPERVISOR may
  *  only set this up within their own group (both sides checked against
  *  scope.teamLeaderIds) — same breadth as every other action on this page. */
+export async function saveSharedRepsAction(formData: FormData) {
+  const { user, scope } = await requireAdminOrSupervisor();
+  const firstId = str(formData, "firstTeamLeaderId");
+  const secondId = str(formData, "secondTeamLeaderId");
+  if (!firstId || !secondId || firstId === secondId) {
+    redirect("/admin/team-leaders?error=" + encodeURIComponent("Choose two different Team Leaders."));
+  }
+  assertOwnsTeamLeader(scope, firstId);
+  assertOwnsTeamLeader(scope, secondId);
+
+  const teamLeaders = await prisma.teamLeader.findMany({ where: { id: { in: [firstId, secondId] } }, select: { name: true } });
+  if (teamLeaders.length !== 2) redirect("/admin/team-leaders?error=" + encodeURIComponent("Unknown Team Leader."));
+
+  const employeeCodes = Array.from(new Set(formData.getAll("employeeCode").map(String).filter(Boolean)));
+  // A Supervisor can only share reps who are already in their group.
+  if (scope) {
+    const own = await prisma.employeeMaster.findMany({ where: { teamLeader: { in: teamLeaders.map((tl) => tl.name) } }, select: { employeeCode: true } });
+    const allowed = new Set([...scope.employeeCodes, ...own.map((rep) => rep.employeeCode)]);
+    if (employeeCodes.some((code) => !allowed.has(code))) {
+      redirect("/admin/team-leaders?error=" + encodeURIComponent("You can only share your own Sales Supervisor group's reps."));
+    }
+  }
+
+  const pair = sharedPair(firstId, secondId);
+  await prisma.$transaction([
+    prisma.teamLeaderSharedRep.deleteMany({ where: pair }),
+    prisma.teamLeaderSharedRep.createMany({ data: employeeCodes.map((employeeCode) => ({ ...pair, employeeCode, createdByUserId: user.id })) }),
+  ]);
+
+  const names = teamLeaders.map((tl) => tl.name).join(" and ");
+  redirect("/admin/team-leaders?success=" + encodeURIComponent(employeeCodes.length > 0 ? `${names} now share ${employeeCodes.length} rep(s).` : `${names} no longer share any reps.`));
+}
+
 export async function createReliefAction(formData: FormData) {
   const { user, scope } = await requireAdminOrSupervisor();
   const coveringTeamLeaderId = str(formData, "coveringTeamLeaderId");

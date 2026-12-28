@@ -20,7 +20,9 @@ import {
   createReliefAction,
   endReliefAction,
   deleteReliefAction,
+  saveSharedRepsAction,
 } from "./actions";
+import { SharedRepsPanel, type SharedRepCandidate } from "./SharedRepsPanel";
 import { RosterAssignmentsCascade } from "./RosterAssignmentsCascade";
 import { RosterHierarchyTree } from "./RosterHierarchyTree";
 import { RosterTargetsPanel } from "./RosterTargetsPanel";
@@ -109,6 +111,34 @@ export default async function AdminTeamLeadersPage({
   ]);
 
   const contributionWarnings = validateContributionTotals(assignments);
+
+  const [sharedLinks, rosterReps] = await Promise.all([
+    prisma.teamLeaderSharedRep.findMany({
+      where: scope ? { firstTeamLeaderId: { in: scope.teamLeaderIds }, secondTeamLeaderId: { in: scope.teamLeaderIds } } : {},
+      select: { employeeCode: true, firstTeamLeaderId: true, secondTeamLeaderId: true },
+    }),
+    prisma.employeeMaster.findMany({
+      where: { active: true },
+      select: { employeeCode: true, pineName: true, sapName: true, teamLeader: true, teamLeaderId: true, absolutePrincipal: true },
+    }),
+  ]);
+  // Who each rep is with today: the Team Leader on their roster row, and any holding an active assignment of theirs.
+  const teamLeaderIdByName = new Map(teamLeaders.map((tl) => [tl.name.trim().toLowerCase(), tl.id]));
+  const linkedCodes = new Set(sharedLinks.map((link) => link.employeeCode));
+  const sharedRepCandidates: SharedRepCandidate[] = rosterReps
+    .map((rep) => {
+      const mine = assignments.filter((a) => a.active && a.employeeCode === rep.employeeCode);
+      const home = teamLeaderIdByName.get((rep.teamLeader ?? "").trim().toLowerCase()) ?? rep.teamLeaderId;
+      const ids = [home, ...mine.map((a) => a.teamLeaderId)].filter((id): id is string => Boolean(id));
+      return {
+        employeeCode: rep.employeeCode,
+        name: rep.pineName || rep.sapName,
+        homeTeamLeader: rep.teamLeader?.trim() ?? "",
+        teamLeaderIds: Array.from(new Set(ids)),
+        principals: Array.from(new Set([rep.absolutePrincipal, ...mine.map((a) => a.principal)].filter(Boolean))).sort(),
+      };
+    })
+    .filter((rep) => linkedCodes.has(rep.employeeCode) || rep.teamLeaderIds.some((id) => teamLeaders.some((tl) => tl.id === id)));
 
   // What a Team Leader entry links to (admin only): Employee Roster profiles and dashboard logins.
   const [rosterProfiles, logins] = isAdmin
@@ -451,6 +481,26 @@ export default async function AdminTeamLeadersPage({
             labelClass={labelClass}
           />
         ) : null}
+
+        <AdminDisclosure
+          title="Shared reps"
+          badge={linkedCodes.size > 0 ? <AdminBadge tone="good">{linkedCodes.size} shared</AdminBadge> : null}
+          description="Link two Team Leaders who share sales reps, and pick the reps they share."
+        >
+          <p className="mb-4 text-[13px] text-muted">
+            A rep shows under their own Team Leader only. Tick them here and both Team Leaders see them in Timestamps,
+            JP Adherence, Rep Performance and their own login. Principal and location filters still apply, and their
+            assignments and targets don&apos;t change.
+          </p>
+          <SharedRepsPanel
+            teamLeaders={teamLeaders.map((tl) => ({ id: tl.id, name: tl.name, kind: tl.kind }))}
+            reps={sharedRepCandidates}
+            links={sharedLinks}
+            saveAction={saveSharedRepsAction}
+            inputClass={inputClass}
+            labelClass={labelClass}
+          />
+        </AdminDisclosure>
 
         <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
         <AdminDisclosure

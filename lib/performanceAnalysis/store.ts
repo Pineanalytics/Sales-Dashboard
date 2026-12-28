@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db";
 import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
+import { loadLineLocator } from "./lineLocation";
 import { aggregatePerformance } from "./aggregate";
 import { buildPerformanceDetail, type PerformanceDetail } from "./detail";
 import { buildTargetComparison, type TargetInput } from "./targets";
@@ -44,9 +46,9 @@ export async function getPerformanceMeta(year?: number): Promise<PerformanceMeta
 
 const monthKey = (year: number, monthIndex: number) => `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
 
-/** The stored lines of a year, narrowed to the selected principal brands (an empty list means every principal). */
-async function loadLines(meta: PerformanceMeta, principalKeys: string[]): Promise<PerfLine[]> {
-  const wanted = new Set(principalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean));
+/** The stored lines of a year, narrowed to the selected principals (an empty list means every principal). */
+async function loadLines(meta: PerformanceMeta, selected: string[]): Promise<PerfLine[]> {
+  const wanted = new Set(selected.map((key) => normalizePrincipalKey(key)).filter(Boolean));
   const stored = await prisma.performanceLine.groupBy({ by: ["principal"], where: { year: meta.year } });
   const labels = stored.map((row) => row.principal).filter((label) => wanted.size === 0 || wanted.has(normalizePrincipalKey(label)));
   if (labels.length === 0) return [];
@@ -77,13 +79,20 @@ async function loadLines(meta: PerformanceMeta, principalKeys: string[]): Promis
   return lines;
 }
 
+/** The brand's lines narrowed to the selected locations (lib/principalSelection.ts). */
+async function atSelectedLocations(lines: PerfLine[], selected: string[]): Promise<PerfLine[]> {
+  if (selected.length === 0) return lines;
+  const [locate, matches] = [await loadLineLocator(), principalMatcher(selected)];
+  return lines.filter((line) => matches(locate(line)));
+}
+
 /** Brand-level principal name, as the performance lines are labelled (scripts/db-bridge/transform/buildPerformanceLines.ts principalBrand). */
 const principalBrand = (name: string) => (name.trim().toLowerCase() === "eabl" ? "EABL" : name.trim());
 
 /** The year's monthly value targets, summed per brand-level principal (each target row is a principal branch, e.g. "Mars-Nairobi",
  *  whose brand is its Principal row's main principal), narrowed to the selected principals. */
-async function loadTargets(year: number, principalKeys: string[]): Promise<TargetInput[]> {
-  const wanted = new Set(principalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean));
+async function loadTargets(year: number, selected: string[]): Promise<TargetInput[]> {
+  const matches = principalMatcher(selected);
   const [targets, principals] = await Promise.all([
     prisma.target.findMany({ where: { year: String(year), valueTarget: { not: null } }, select: { principal: true, mainPrincipal: true, monthIndex: true, valueTarget: true } }),
     prisma.principal.findMany({ select: { principal: true, mainPrincipal: true } }),
@@ -93,7 +102,7 @@ async function loadTargets(year: number, principalKeys: string[]): Promise<Targe
   for (const t of targets) {
     if (t.valueTarget === null || t.monthIndex < 0 || t.monthIndex > 11) continue;
     const brand = principalBrand(mainOf.get(t.principal) || t.mainPrincipal || t.principal.split("-")[0]);
-    if (wanted.size > 0 && !wanted.has(normalizePrincipalKey(brand))) continue;
+    if (selected.length > 0 && !matches(t.principal)) continue;
     out.push({ month: monthKey(year, t.monthIndex), principal: brand, target: t.valueTarget });
   }
   return out;
@@ -102,7 +111,7 @@ async function loadTargets(year: number, principalKeys: string[]): Promise<Targe
 export interface PerformanceReportRequest {
   /** YYYY-MM months of the selected period. Months outside the year of the last one are ignored. */
   months: string[];
-  /** Selected principal keys (normalizePrincipalKey form); empty = all. */
+  /** Selected principal names ("Bidco-Nyeri", that location only) or brands; empty = all. */
   principalKeys: string[];
 }
 
@@ -131,7 +140,7 @@ async function readPerformance(request: PerformanceReportRequest): Promise<{ met
   const scopeMonths = months.filter((month) => month.startsWith(`${meta.year}-`) && month <= asOfMonth);
   if (scopeMonths.length === 0) return { meta, report: null, lines: [], scopeMonths };
 
-  const [lines, targets] = await Promise.all([loadLines(meta, request.principalKeys), loadTargets(meta.year, request.principalKeys)]);
+  const [lines, targets] = await Promise.all([loadLines(meta, request.principalKeys).then((lines) => atSelectedLocations(lines, request.principalKeys)), loadTargets(meta.year, request.principalKeys)]);
   const report = aggregatePerformance(lines, { asOf: meta.asOf, scopeMonths });
   report.targets = buildTargetComparison(lines, targets, { scope: report.scope, asOf: meta.asOf, mtd: report.mtd });
   return { meta, report, lines, scopeMonths };

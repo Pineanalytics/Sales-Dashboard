@@ -31,6 +31,7 @@
 // deletes it.
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
+import { sharedPair } from "./sharedReps";
 
 /** The client inside an open transaction, so a caller (such as a one-off migration that must be able to roll back as a
  *  whole) can run a merge as one step of its own transaction. */
@@ -110,6 +111,24 @@ export async function mergeTeamLeadersInTx(tx: MergeTx, winnerId: string, loserI
       reliefsMoved++;
     }
     reassigned.reliefs = reliefsMoved;
+
+    // TeamLeaderSharedRep — move each link to the winner; drop it where that makes the winner share with themselves
+    // or repeats a link they already have.
+    const shares = await tx.teamLeaderSharedRep.findMany({ where: { OR: [{ firstTeamLeaderId: loserId }, { secondTeamLeaderId: loserId }] } });
+    let sharesMoved = 0;
+    for (const share of shares) {
+      const a = share.firstTeamLeaderId === loserId ? winnerId : share.firstTeamLeaderId;
+      const b = share.secondTeamLeaderId === loserId ? winnerId : share.secondTeamLeaderId;
+      const pair = sharedPair(a, b);
+      const repeated = a !== b && (await tx.teamLeaderSharedRep.findFirst({ where: { ...pair, employeeCode: share.employeeCode }, select: { id: true } }));
+      if (a === b || repeated) {
+        await tx.teamLeaderSharedRep.delete({ where: { id: share.id } });
+        continue;
+      }
+      await tx.teamLeaderSharedRep.update({ where: { id: share.id }, data: pair });
+      sharesMoved++;
+    }
+    reassigned.sharedReps = sharesMoved;
 
     // PerformanceTracker — unique on (type, periodMonth, teamLeaderId); a
     // period the winner already has their own tracker for is left on the

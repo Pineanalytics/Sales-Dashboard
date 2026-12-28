@@ -25,6 +25,7 @@ import {
   type PeriodSelection,
   type RoleCategory,
 } from "@/lib/timeIntelligence";
+import { principalMatcher } from "@/lib/principalSelection";
 
 function Row({ label, value, negative }: { label: string; value: string; negative?: boolean }) {
   return (
@@ -71,7 +72,7 @@ export default function DashboardPage({ embedded = false }: { embedded?: boolean
       : null;
   const monthBalance = monthSummary.target !== null ? monthSummary.target - monthSummary.revenue : null;
   const principalRevenue = Array.from(summarizeSalesByPrincipal(dataset, selectedMonth).values())
-    .filter((r) => !selectedPrincipalKey || r.principalKey === selectedPrincipalKey)
+    .filter((r) => !selectedPrincipalKey || principalMatcher([selectedPrincipalKey])(r.principal))
     .map((r) => ({ principal: r.principal, revenue: r.revenue }));
   const h1Summary = summarizeSalesForPeriod(dataset, { kind: "H1", year: period.year }, selectedPrincipalKey);
   const h2Summary = summarizeSalesForPeriod(dataset, { kind: "H2", year: period.year }, selectedPrincipalKey);

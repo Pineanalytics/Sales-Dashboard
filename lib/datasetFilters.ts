@@ -1,3 +1,5 @@
+import { normalizePrincipalKey } from "./normalize";
+import { principalMatcher } from "./principalSelection";
 import { OUT_OF_STOCK_DAYS, RUNNING_OUT_DAYS } from "./stockThresholds";
 import type { Dataset, DormantStockItem, StockItem, StockTotal } from "./types";
 
@@ -35,21 +37,28 @@ export function withDormantHeldStock(total: StockTotal, dormantStockItems: Dorma
   };
 }
 
-/** Browser-safe dataset scoping shared by the global multi-principal filter. */
-export function filterDatasetToPrincipals(dataset: Dataset, principalKeys: Set<string>): Dataset {
-  const monthlySales = dataset.monthlySales.filter((row) => principalKeys.has(row.principalKey));
-  const monthlyCoverage = dataset.monthlyCoverage.filter((row) => principalKeys.has(row.principalKey));
-  // Customers counted once per principal stay valid for the principals kept. The all-principals rows do not (they span every principal), except
-  // that a single kept principal IS the whole selection, so its own rows stand in for them. Several kept principals have no overlap-free
-  // figure and fall back to the rep sums.
-  const keptDistinct = (dataset.monthlyCoverageDistinct ?? []).filter((row) => principalKeys.has(row.principalKey));
-  const monthlyCoverageDistinct = principalKeys.size === 1
+/** Browser-safe dataset scoping shared by the global multi-principal filter and the server's session restriction. `selected` holds principal
+ *  names ("Bidco-Nyeri", that location only) or brand keys ("bidco", every location); see lib/principalSelection.ts. */
+export function filterDatasetToPrincipals(dataset: Dataset, selected: Set<string>): Dataset {
+  const matches = principalMatcher(selected);
+  const monthlySales = dataset.monthlySales.filter((row) => matches(row.principal));
+  const monthlyCoverage = dataset.monthlyCoverage.filter((row) => matches(row.principal));
+  // Customers counted once per principal are counted per brand, so they stay valid only for a brand the selection keeps whole: with one of
+  // its locations left out they would still include it, and the rep sums are used instead. The all-principals rows never stay valid (they
+  // span every principal), except that a single kept brand IS the whole selection, so its own rows stand in for them.
+  const partBrands = new Set(
+    [...dataset.monthlySales, ...dataset.monthlyCoverage].filter((row) => !matches(row.principal)).map((row) => normalizePrincipalKey(row.principal))
+  );
+  const keptBrands = new Set([...selected].map(normalizePrincipalKey));
+  const keptDistinct = (dataset.monthlyCoverageDistinct ?? []).filter((row) => keptBrands.has(row.principalKey) && !partBrands.has(row.principalKey));
+  const monthlyCoverageDistinct = keptBrands.size === 1
     ? [...keptDistinct, ...keptDistinct.map((row) => ({ ...row, principalKey: "*" }))]
     : keptDistinct;
-  const monthlyBrandCustomer = dataset.monthlyBrandCustomer.filter((row) => principalKeys.has(row.principalKey));
-  const monthlyPL = dataset.monthlyPL.filter((row) => principalKeys.has(row.principalKey));
-  const stockItems = dataset.stockItems.filter((item) => principalKeys.has(item.key));
-  const dormantStockItems = dataset.dormantStockItems?.filter((item) => principalKeys.has(item.key));
-  const emptiesStockItems = dataset.emptiesStockItems?.filter((item) => principalKeys.has(item.key));
-  return { ...dataset, monthlySales, monthlyCoverage, monthlyCoverageDistinct, monthlyBrandCustomer, monthlyPL, stockItems, dormantStockItems, emptiesStockItems, stockTotal: withDormantHeldStock(stockTotalFromItems(stockItems), dormantStockItems, emptiesStockItems) };
+  const monthlyCoverageTargets = dataset.monthlyCoverageTargets?.filter((row) => matches(row.principal));
+  const monthlyBrandCustomer = dataset.monthlyBrandCustomer.filter((row) => matches(row.principal));
+  const monthlyPL = dataset.monthlyPL.filter((row) => matches(row.principal));
+  const stockItems = dataset.stockItems.filter((item) => matches(item.principal));
+  const dormantStockItems = dataset.dormantStockItems?.filter((item) => matches(item.principal));
+  const emptiesStockItems = dataset.emptiesStockItems?.filter((item) => matches(item.principal));
+  return { ...dataset, monthlySales, monthlyCoverage, monthlyCoverageDistinct, monthlyCoverageTargets, monthlyBrandCustomer, monthlyPL, stockItems, dormantStockItems, emptiesStockItems, stockTotal: withDormantHeldStock(stockTotalFromItems(stockItems), dormantStockItems, emptiesStockItems) };
 }

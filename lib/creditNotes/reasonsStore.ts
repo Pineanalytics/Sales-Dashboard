@@ -3,7 +3,7 @@
 // credit note and principal in the database. Principals are named and scoped as in the rest of the Credit Notes report.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { buildReasonReport, type ReasonReport, type ReasonRow } from "./reasons";
 import { lineInScope, type LineScope } from "./scope";
 
@@ -94,14 +94,15 @@ export async function buildCreditNoteReasons(request: ReasonRequest): Promise<Re
       GROUP BY s."docEntry", s."docNum", s."docDate", s."cardCode", s.principal`,
   ]);
 
-  const wanted = new Set(request.principalKeys.map((key) => normalizePrincipalKey(key)).filter(Boolean));
+  const matches = principalMatcher(request.principalKeys);
   const rows: ReasonRow[] = [];
   for (const row of stored) {
     // A line under no active principal is left out, as in the report's other figures.
     const principal = brands.get(row.principal);
     if (!principal) continue;
-    if (wanted.size > 0 && !wanted.has(normalizePrincipalKey(principal))) continue;
-    if (!lineInScope({ principal, rep: row.rep }, request.scope)) continue;
+    // The sales line itself carries the branch principal, so the location is read from it.
+    if (request.principalKeys.length > 0 && !matches(row.principal)) continue;
+    if (!lineInScope({ principal: row.principal, rep: row.rep }, request.scope)) continue;
     rows.push({
       docEntry: row.docEntry,
       docNum: row.docNum,

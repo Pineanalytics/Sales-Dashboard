@@ -46,8 +46,8 @@ const UPFIELD_REP = Prisma.sql`REGEXP_REPLACE(BTRIM(fsr), '\\s+', ' ', 'g')`;
 
 /** `WITH ..., calls AS (...)`: every call from [start, end), one row per rep, outlet and day, in one shape for all four systems. */
 function callsCte(start: Date, end: Date): Prisma.Sql {
-  // Pine: a visit counts for the rep's roster principal and for every principal their Team Leader is actively assigned (the dashboard's
-  // own rule when a principal is chosen, lib/timestampSummary.ts teamLeaderPrincipalMatchClause), and a sale also for each brand
+  // Pine: a visit counts for the rep's roster principal and for every principal their Team Leader is actively assigned (principals here
+  // are brands, with no location split), and a sale also for each brand
   // bought on it (RepCall.costCentresBought), so a rep rostered elsewhere who sells the principal is in its universe. basis_rank says
   // which: 1 roster (or a single-principal system), 2 Team Leader assignment, 3 sold on the visit. A visit's value and lines are not
   // split by principal, so a sold-on-the-visit row carries none.

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { getLiveBrandCustomerRows, getLiveDailyBrandCustomerRows } from "@/lib/datasetStore";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
 import { summarizeRankingDrill } from "@/lib/rankingDrill";
 
@@ -29,17 +29,15 @@ export async function GET(request: NextRequest) {
   }
 
   const requestedPrincipalNames = request.nextUrl.searchParams.getAll("principal");
-  const requestedPrincipals = new Set(requestedPrincipalNames.map(normalizePrincipalKey));
   const scope = await resolveScopeForSession(
     session.user.role,
     session.user.teamLeaderId,
     session.user.allowedPrincipals,
     session.user.supervisorId
   );
-  const allowedPrincipals = scope ? new Set(scope.principals.map(normalizePrincipalKey)) : null;
-  const inScope = (row: { principalKey: string }) =>
-    (!allowedPrincipals || allowedPrincipals.has(row.principalKey)) &&
-    (requestedPrincipals.size === 0 || requestedPrincipals.has(row.principalKey));
+  const requested = requestedPrincipalNames.length > 0 ? principalMatcher(requestedPrincipalNames) : null;
+  const allowed = scope ? principalMatcher(scope.principals) : null;
+  const inScope = (row: { principal: string }) => (!allowed || allowed(row.principal)) && (!requested || requested(row.principal));
 
   try {
     if (request.nextUrl.searchParams.get("summary") === "daily") {

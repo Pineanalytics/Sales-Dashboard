@@ -403,13 +403,12 @@ describe("coverage summaries", () => {
     expect(byRep.every((r) => r.coverage > 0)).toBe(true);
   });
 
-  it("summarizeCoverageByRep also accepts a raw location principal, normalizing it to the brand key — coverage has no location split, so selecting either EABL location shows the same combined reps", () => {
+  it("summarizeCoverageByRep keeps to the selected location", () => {
     const byRep = summarizeCoverageByRep(dataset, { kind: "MTD", year: "2026", month: "June" }, "EABL-Nyeri");
-    expect(byRep).toHaveLength(2); // still both Jane Doe and John Smith, same as the "eabl" brand key
-    expect(byRep.find((r) => r.employeeName === "John Smith")?.coverage).toBe(60);
+    expect(byRep.map((r) => r.employeeName)).toEqual(["Jane Doe"]);
   });
 
-  it("rolls same-brand count targets together and ignores zero or blank target entries", () => {
+  it("rolls a brand's count targets together, or takes one location's, and ignores zero or blank target entries", () => {
     const targetDataset = buildDataset({
       monthlyCoverageTargets: [
         coverageTargetRow({ year: "2026", month: "June", monthIndex: 5, principal: "EABL-Nyeri", principalKey: "eabl", coverageTarget: 100, productivityTarget: 80 }),
@@ -419,9 +418,11 @@ describe("coverage summaries", () => {
       ],
     });
 
-    const summary = summarizeCoverageTargetsForPeriod(targetDataset, { kind: "YTD", year: "2026", month: "July" }, "EABL-Nyeri");
-    // June: 160 coverage and 170 productive-call target. July: 200 coverage and 75 productive calls.
-    expect(summary).toEqual({ coverageTarget: 180, productivityTarget: 123, monthsTargeted: 2 });
+    const period = { kind: "YTD" as const, year: "2026", month: "July" };
+    // The brand. June: 160 coverage and 170 productive-call target. July: 200 coverage and 75 productive calls.
+    expect(summarizeCoverageTargetsForPeriod(targetDataset, period, "eabl")).toEqual({ coverageTarget: 180, productivityTarget: 123, monthsTargeted: 2 });
+    // Nyeri alone. June: 100 and 80. July: 200 and 75.
+    expect(summarizeCoverageTargetsForPeriod(targetDataset, period, "EABL-Nyeri")).toEqual({ coverageTarget: 150, productivityTarget: 78, monthsTargeted: 2 });
   });
 
   describe("multi-month periods average, not sum, since coverage counts unique outlets", () => {

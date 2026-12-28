@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/db";
 import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
+import { sharedRepCodes } from "@/lib/sharedReps";
 import { SALES_RETURNS_BRANCH_LABELS } from "@/lib/salesReturnsControl";
 import type { TeamLeaderScope } from "@/lib/teamLeaderScope";
 
@@ -171,8 +173,11 @@ export function monthWindow(year: string, monthIndex: number): { start: Date; en
  *  count is identical under each of their contributed principals — there is no way to
  *  attribute a specific planned visit to one principal over another from the source file. */
 async function teamLeaderEligibleEmployeeCodes(teamLeader: string): Promise<string[]> {
-  const rows = await prisma.employeeMaster.findMany({ where: { teamLeader }, select: { employeeCode: true } });
-  return rows.map((r) => r.employeeCode);
+  const [rows, shared] = await Promise.all([
+    prisma.employeeMaster.findMany({ where: { teamLeader }, select: { employeeCode: true } }),
+    sharedRepCodes({ name: teamLeader }),
+  ]);
+  return Array.from(new Set([...rows.map((r) => r.employeeCode), ...shared]));
 }
 
 /** Reps whose absolute principal or contribution membership matches the selected
@@ -184,17 +189,14 @@ async function teamLeaderEligibleEmployeeCodes(teamLeader: string): Promise<stri
  *  own call volume is small relative to the whole company's — confirmed live:
  *  Suntory's true scoped adherence was 15.29%, showing as 2.09% (and rounding to
  *  0.0% under a narrower date filter) before this fix. */
-async function principalEligibleEmployeeCodes(principalKey: string): Promise<string[]> {
+async function principalEligibleEmployeeCodes(principal: string): Promise<string[]> {
+  const matches = principalMatcher([principal]);
   const employees = await prisma.employeeMaster.findMany({
     where: { active: true },
     select: { employeeCode: true, absolutePrincipal: true, contributions: { select: { principal: true } } },
   });
   return employees
-    .filter(
-      (e) =>
-        normalizePrincipalKey(e.absolutePrincipal) === principalKey ||
-        e.contributions.some((c) => normalizePrincipalKey(c.principal) === principalKey)
-    )
+    .filter((e) => matches(e.absolutePrincipal) || e.contributions.some((c) => matches(c.principal)))
     .map((e) => e.employeeCode);
 }
 
@@ -267,15 +269,15 @@ async function getRepDayRows(range: { start: Date; end: Date }, scope: TeamLeade
   // string so same-brand different-location principals like
   // "EABL-Nyeri"/"EABL-Nyahururu" list separately) actually sends the raw
   // display name, e.g. "Suntory-Nairobi" — never pre-normalized. Every other
-  // working principal-filtered feature normalizes at the point of use
-  // (lib/timestampSummary.ts's timestampPrincipalKey) rather than trusting
-  // the caller; this file never did, so both the PJP-owned-outlets match
+  // working principal-filtered feature handles that at the point of use
+  // rather than trusting the caller; this file never did, so both the PJP-owned-outlets match
   // below and the rep-eligibility filter always compared a normalized
   // left-hand side against an un-normalized filters.principalKey and never
   // matched anything — confirmed live: filtering by "Suntory-Nairobi"
   // produced zero PJP-aligned visits, not just diluted ones.
   const principalKey = filters.principalKey ? normalizePrincipalKey(filters.principalKey) : null;
-  const codes = await resolveEmployeeCodeFilter(scope, principalKey, filters.employeeCode, filters.teamLeader);
+  // Reps are chosen by the name as selected, so the location counts; outlets below are matched by brand.
+  const codes = await resolveEmployeeCodeFilter(scope, filters.principalKey, filters.employeeCode, filters.teamLeader);
   // Filters by the rep's own EmployeeMaster.salesRole (Employee Roster's
   // fixed classification), not RepCall.salesRole (a per-call tag) — see
   // JpRepDaySummaryRow.salesRole's own comment for why: a rep's per-call tag
@@ -386,7 +388,8 @@ export async function getPatternAdherenceSummary(
   filters: JpAdherenceFilters
 ): Promise<JpPatternAdherenceSummary> {
   const principalKey = filters.principalKey ? normalizePrincipalKey(filters.principalKey) : null;
-  const codes = await resolveEmployeeCodeFilter(scope, principalKey, filters.employeeCode, filters.teamLeader);
+  // Reps are chosen by the name as selected, so the location counts; outlets below are matched by brand.
+  const codes = await resolveEmployeeCodeFilter(scope, filters.principalKey, filters.employeeCode, filters.teamLeader);
   const roleClause = filters.roleFilter === "all" ? EMPTY_SQL : Prisma.sql`AND e."salesRole" = ${filters.roleFilter}`;
   const dateClause = filters.date
     ? Prisma.sql`AND r.date >= ${filters.date} AND r.date < ${new Date(filters.date.getTime() + 86400000)}`

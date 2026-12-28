@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { getLiveBrandCustomerRows, getLiveDailyBrandCustomerRows } from "@/lib/datasetStore";
 import { prisma } from "@/lib/db";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
 import { resolveScopeForSession } from "@/lib/teamLeaderScope";
 import { applyCanonicalPortfolioComparisons, summarizeCustomerPortfolio, type CustomerPortfolioSummary } from "@/lib/customerPortfolio";
 import { missingSfaPeriods, onlyPrincipals, sfaDocumentsToPortfolioRows, sfaOutletKey, sfaOutletRowsToPortfolioRows } from "@/lib/sfaPortfolio";
@@ -44,13 +44,10 @@ export async function GET(request: NextRequest) {
   const latest = latestPeriods[0] ?? currentPeriods[currentPeriods.length - 1];
   const previous = previousPeriods[0] ?? previousPeriod(latest);
   const requestedPrincipalNames = request.nextUrl.searchParams.getAll("principal");
-  const requestedPrincipalKeys = new Set(requestedPrincipalNames.map(normalizePrincipalKey));
+  const requested = requestedPrincipalNames.length > 0 ? principalMatcher(requestedPrincipalNames) : null;
   const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
-  const allowedKeys = scope ? new Set(scope.principals.map(normalizePrincipalKey)) : null;
-  const inScope = (principal: string) => {
-    const key = normalizePrincipalKey(principal);
-    return (!allowedKeys || allowedKeys.has(key)) && (requestedPrincipalKeys.size === 0 || requestedPrincipalKeys.has(key));
-  };
+  const allowed = scope ? principalMatcher(scope.principals) : null;
+  const inScope = (principal: string) => (!allowed || allowed(principal)) && (!requested || requested(principal));
   const allPeriods = [...currentPeriods, ...latestPeriods, ...previousPeriods, ...priorYearPeriods];
   const currentKeys = keySet(currentPeriods);
   const latestKeys = keySet(latestPeriods.length > 0 ? latestPeriods : [latest]);

@@ -74,6 +74,7 @@ export function TimeInTradeView({ period: periodOverride, role, principals, embe
   const [data, setData] = useState<TimeInTradeResponse | null>(null);
   const [ownRoleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const roleFilter = role ?? ownRoleFilter;
+  const principalList = (principals ?? []).join("\n");
 
   useEffect(() => {
     let cancelled = false;
@@ -84,6 +85,8 @@ export function TimeInTradeView({ period: periodOverride, role, principals, embe
         if (period.month) params.set("month", period.month);
         if (period.toYear) params.set("toYear", period.toYear);
         if (period.toMonth) params.set("toMonth", period.toMonth);
+        // The server keeps to the reps of the chosen principals, location included.
+        for (const name of principalList ? principalList.split("\n") : []) params.append("principal", name);
         const res = await fetch(`/api/coverage/time-in-trade?${params.toString()}`, { cache: "no-store" });
         const body = await res.json();
         if (!res.ok) throw new Error(body.error || "Failed to load Time in Trade data.");
@@ -98,7 +101,7 @@ export function TimeInTradeView({ period: periodOverride, role, principals, embe
     return () => {
       cancelled = true;
     };
-  }, [period.kind, period.year, period.month, period.toYear, period.toMonth, roleFilter]);
+  }, [period.kind, period.year, period.month, period.toYear, period.toMonth, roleFilter, principalList]);
 
   if (status === "loading") return <FullPageSpinner label="Loading Time in Trade…" />;
   if (status === "error" || !data) {

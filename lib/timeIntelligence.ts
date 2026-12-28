@@ -13,6 +13,7 @@
 import type { CoverageDistinctRow, Dataset, MonthlySalesRow, MonthlyCoverageRow, MonthlyCoverageTargetRow, MonthlyPLRow } from "./types";
 import { normalizePrincipalKey } from "./normalize";
 import { getWeeksInMonth } from "./weeklyTargets";
+import { principalMatcher } from "./principalSelection";
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
@@ -434,10 +435,13 @@ export function summarizeCoverageForPeriod(
 ): PeriodCoverageSummary {
   const months = resolvePeriodMonths(selection);
   const brandKey = principalKey ? normalizePrincipalKey(principalKey) : null;
+  const matches = principalMatcher(principalKey ? [principalKey] : []);
   const rows = dataset.monthlyCoverage.filter(
-    (r) => (!brandKey || r.principalKey === brandKey) && (!roleCategory || classifyRole(r.salesRole) === roleCategory)
+    (r) => (!principalKey || matches(r.principal)) && (!roleCategory || classifyRole(r.salesRole) === roleCategory)
   );
-  return summarizeCoverageRows(rows, months, dataset.monthlyCoverageDistinct, brandKey, roleCategory);
+  // Customers counted once are counted per brand: not usable for one location of a brand the data holds in several.
+  const partOfBrand = dataset.monthlyCoverage.some((r) => r.principalKey === brandKey && !matches(r.principal));
+  return summarizeCoverageRows(rows, months, partOfBrand ? undefined : dataset.monthlyCoverageDistinct, brandKey, roleCategory);
 }
 
 export interface PeriodCoverageTargetSummary {
@@ -448,8 +452,7 @@ export interface PeriodCoverageTargetSummary {
 
 /** Primary Sales is the only target-bearing operating scope. Both Coverage and
  * Productivity targets are counts, so period values are average monthly targets.
- * Coverage is sourced at normalized-brand level, so a selected location rolls
- * up the same-brand target rows too. */
+ * A selected location takes its own target rows only. */
 export function summarizeCoverageTargetsForPeriod(
   dataset: Dataset,
   selection: PeriodSelection,
@@ -458,12 +461,8 @@ export function summarizeCoverageTargetsForPeriod(
   const rows = dataset.monthlyCoverageTargets ?? [];
   const months = resolvePeriodMonths(selection);
   const keys = periodKeySet(months);
-  const brandKey = principal ? normalizePrincipalKey(principal) : null;
-  const matched = rows.filter(
-    (row) =>
-      keys.has(rowKey(row.year, row.monthIndex)) &&
-      (!brandKey || row.principalKey === brandKey)
-  );
+  const matches = principalMatcher(principal ? [principal] : []);
+  const matched = rows.filter((row) => keys.has(rowKey(row.year, row.monthIndex)) && (!principal || matches(row.principal)));
   const byMonth = new Map<string, MonthlyCoverageTargetRow[]>();
   for (const row of matched) {
     const key = rowKey(row.year, row.monthIndex);
@@ -517,11 +516,11 @@ export function summarizeCoverageByRep(
   roleCategory?: RoleCategory
 ): RepCoverageSummary[] {
   const keys = periodKeySet(resolvePeriodMonths(selection));
-  const brandKey = principalKey ? normalizePrincipalKey(principalKey) : null;
+  const matches = principalMatcher(principalKey ? [principalKey] : []);
   const filtered = dataset.monthlyCoverage.filter(
     (r) =>
       keys.has(rowKey(r.year, r.monthIndex)) &&
-      (!brandKey || r.principalKey === brandKey) &&
+      (!principalKey || matches(r.principal)) &&
       (!roleCategory || classifyRole(r.salesRole) === roleCategory)
   );
 
@@ -860,7 +859,8 @@ function summarizePLRows(rows: MonthlyPLRow[], months: MonthRef[]): PeriodPLSumm
  *  matched "mars" and a filtered P&L came out blank.) */
 export function plRowMatchesPrincipal(row: MonthlyPLRow, principalKey: string | null): boolean {
   if (!principalKey) return true;
-  return row.principal === principalKey || row.principalKey === normalizePrincipalKey(principalKey);
+  // A ledger row has no location, so any location of its brand selects it.
+  return principalMatcher([principalKey])(row.principal);
 }
 
 /** `principalKey` is the selected brand (see plRowMatchesPrincipal); null means every principal. */

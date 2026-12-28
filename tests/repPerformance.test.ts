@@ -203,6 +203,25 @@ describe("buildRepPerformanceRows", () => {
     expect(byRole.map((r) => r.employeeCode)).toEqual(["E2"]);
   });
 
+  it("lists a shared rep under both Team Leaders, and nobody else's reps", () => {
+    const rows = buildRepPerformanceRows({
+      employees: [
+        employee({ employeeCode: "E1", teamLeader: "Eve", sharedTeamLeaders: ["Eve", "Nickley"] }),
+        employee({ employeeCode: "E2", teamLeader: "Eve" }),
+        employee({ employeeCode: "E3", teamLeader: "Nickley" }),
+      ],
+      coverageByRepMonth: [],
+      targets: [],
+      sapRows: [],
+      repLines: [],
+      months,
+      principalKey: null,
+      teamLeaderFilter: "Nickley",
+      salesRoleFilter: null,
+    });
+    expect(rows.map((r) => r.employeeCode).sort()).toEqual(["E1", "E3"]);
+  });
+
   it("keeps unmatched SAP revenue visible with no team leader, excluded once a team leader filter is active", () => {
     const sapRows = [{ year: "2026", monthIndex: 6, principal: "Bic-Nairobi", sapName: "Ghost Rep", employeeCode: null, employeeName: "Ghost Rep", salesRole: null, cases: 1, revenue: 10_000, grossProfit: 1_000 }];
     const withoutFilter = buildRepPerformanceRows({ employees: [], coverageByRepMonth: [], targets: [], sapRows, repLines: [], months, principalKey: null, teamLeaderFilter: null, salesRoleFilter: null });

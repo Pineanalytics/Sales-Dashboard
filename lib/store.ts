@@ -3,7 +3,6 @@ import type { Dataset, DatasetSnapshotSummary } from "./types";
 import { getDefaultPeriod, type PeriodSelection } from "./timeIntelligence";
 import type { SalesDateRange } from "./salesRange";
 import { filterDatasetToPrincipals } from "./datasetFilters";
-import { normalizePrincipalKey } from "./normalize";
 
 interface DashboardState {
   dataset: Dataset | null;
@@ -11,7 +10,7 @@ interface DashboardState {
   sourceDataset: Dataset | null;
   status: "idle" | "loading" | "error";
   error: string | null;
-  selectedPrincipalKey: string | null; // normalized brand key, or null for "All Principals"
+  selectedPrincipalKey: string | null; // the one selected principal name ("Bidco-Nyeri"), or null for none or several
   selectedPrincipalKeys: string[];
   selectedPeriod: PeriodSelection;
   // True once the user has actively touched the period slicer. While false, Overview
@@ -84,7 +83,7 @@ function uniqueKeys(keys: string[]) {
 }
 
 function scopedDataset(dataset: Dataset | null, keys: string[]) {
-  return dataset && keys.length > 0 ? filterDatasetToPrincipals(dataset, new Set(keys.map(normalizePrincipalKey))) : dataset;
+  return dataset && keys.length > 0 ? filterDatasetToPrincipals(dataset, new Set(keys)) : dataset;
 }
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({

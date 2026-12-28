@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/db";
-import { normalizePrincipalKey } from "@/lib/normalize";
+import { principalMatcher } from "@/lib/principalSelection";
+import { sharedRepCodes } from "@/lib/sharedReps";
 import type { TeamLeaderScope } from "@/lib/teamLeaderScope";
 import { kenyaPublicHolidaysInRange } from "@/lib/kenyaBusinessCalendar";
 
@@ -9,7 +10,8 @@ export type TimestampRoleFilter = "all" | "Primary Sales" | "Secondary Sales";
 export type TimestampChartGranularity = "Hourly" | "Daily" | "Weekly";
 
 export interface TimestampFilters {
-  principalKey: string | null;
+  /** Selected principal names ("Bidco-Nyeri") or brands; empty = all. */
+  principals: string[];
   /** "YYYY-MM"; null defaults to the current calendar month. */
   month: string | null;
   date: Date | null;
@@ -174,41 +176,6 @@ export function kenyaWorkingDayClause(dateExpression: Prisma.Sql, range: { start
   `;
 }
 
-/** The global principal selector uses this normalized brand key, whereas
- * Timestamps stores the full Cost Centre name (for example, `Mars-Nairobi`). */
-export function timestampPrincipalKey(principalKey: string): string {
-  return normalizePrincipalKey(principalKey);
-}
-
-/** Tests the canonical absolute principal from Employee Roaster. Timestamps
- * are an operational Pine report, so a rep's complete day is never reassigned
- * according to a call's sale cost-centre or their multi-principal JPA
- * contribution allocation. */
-function absolutePrincipalMatchClause(principalKey: string, absolutePrincipal: Prisma.Sql): Prisma.Sql {
-  const selectorKey = timestampPrincipalKey(principalKey);
-  return Prisma.sql`
-    lower(regexp_replace(split_part(BTRIM(${absolutePrincipal}), '-', 1), '[^a-zA-Z0-9]', '', 'g')) = ${selectorKey}
-  `;
-}
-
-/** The selected principal, read through the Team Leader. A Team Leader's reps sell more than one principal (one team can carry EFL,
- * Bidco, Bennet, Highchem and Milly Fruits), but the roster holds a single absolute principal per rep, so filtering on that alone
- * hid most of a team's day whenever a principal was chosen. A rep now matches when their Team Leader has an active assignment on
- * the principal, and the rep's whole day is then shown. Exported for tests. */
-export function teamLeaderPrincipalMatchClause(principalKey: string): Prisma.Sql {
-  const selectorKey = timestampPrincipalKey(principalKey);
-  return Prisma.sql`
-    EXISTS (
-      SELECT 1
-      FROM "TeamLeaderAssignment" tla
-      JOIN "TeamLeader" tl ON tl.id = tla."teamLeaderId"
-      WHERE tla.active
-        AND (tl.id = em."teamLeaderId" OR tl.name = em."teamLeader")
-        AND lower(regexp_replace(split_part(BTRIM(tla.principal), '-', 1), '[^a-zA-Z0-9]', '', 'g')) = ${selectorKey}
-    )
-  `;
-}
-
 /** A historical fallback for a true Employee Roaster gap only (rostered reps always use absolutePrincipal, including mornings before
  * their first sale). Two CTEs: `unmapped`, the reps with calls in the window and no Employee Roaster row (with their name and call
  * count), and `inferred`, each such rep's principal: the cost centre on most of their sale calls across all history, ties to the most
@@ -235,23 +202,25 @@ export function unmappedPrincipalsCte(monthRange: { start: Date; end: Date }, sc
   `;
 }
 
-/** The reps a selected principal covers, worked out once per request instead of once per call row: rostered reps whose own roster
- * principal is the selected one or whose Team Leader has an active assignment on it, and unrostered reps whose inferred principal
- * (unmappedPrincipalsCte) is the selected one. The aggregate queries then filter calls by this list. */
-export async function principalEmployeeCodes(principalKey: string, monthRange: { start: Date; end: Date }, scope: TeamLeaderScope | null): Promise<string[]> {
-  const [rostered, unrostered] = await Promise.all([
-    prisma.$queryRaw<{ employeeCode: string }[]>(Prisma.sql`
-      SELECT em."employeeCode" AS "employeeCode"
-      FROM "EmployeeMaster" em
-      WHERE ${absolutePrincipalMatchClause(principalKey, Prisma.sql`em."absolutePrincipal"`)} OR ${teamLeaderPrincipalMatchClause(principalKey)}
-    `),
-    prisma.$queryRaw<{ employeeCode: string }[]>(Prisma.sql`
+/** The reps the selected principals cover, worked out once per request instead of once per call row. A rep belongs to a principal when
+ * their own roster principal is it, or they hold an active assignment on it; an unrostered rep by their inferred principal
+ * (unmappedPrincipalsCte). Location counts: "Bidco-Nyeri" never brings in Bidco-Nairobi's reps. A rep is never pulled in because someone
+ * else on their team sells the principal. The aggregate queries then filter calls by this list, keeping each rep's whole day. */
+export async function principalEmployeeCodes(principals: string[], monthRange: { start: Date; end: Date }, scope: TeamLeaderScope | null): Promise<string[]> {
+  const matches = principalMatcher(principals);
+  const [employees, assignments, unrostered] = await Promise.all([
+    prisma.employeeMaster.findMany({ select: { employeeCode: true, absolutePrincipal: true } }),
+    prisma.teamLeaderAssignment.findMany({ where: { active: true }, select: { employeeCode: true, principal: true } }),
+    prisma.$queryRaw<{ employeeCode: string; principal: string }[]>(Prisma.sql`
       WITH ${unmappedPrincipalsCte(monthRange, scope)}
-      SELECT inferred."employeeCode" AS "employeeCode" FROM inferred
-      WHERE ${absolutePrincipalMatchClause(principalKey, Prisma.sql`inferred.principal`)}
+      SELECT inferred."employeeCode" AS "employeeCode", inferred.principal AS principal FROM inferred
     `),
   ]);
-  return [...new Set([...rostered, ...unrostered].map((row) => row.employeeCode))];
+  return [...new Set([
+    ...employees.filter((row) => matches(row.absolutePrincipal)).map((row) => row.employeeCode),
+    ...assignments.filter((row) => matches(row.principal)).map((row) => row.employeeCode),
+    ...unrostered.filter((row) => matches(row.principal)).map((row) => row.employeeCode),
+  ])];
 }
 
 /** Scope restriction shared by every query below, factored out so the
@@ -297,14 +266,14 @@ export function scopeClause(scope: TeamLeaderScope | null): Prisma.Sql {
 async function sourceQuery(
   monthRange: { start: Date; end: Date },
   scope: TeamLeaderScope | null,
-  principalKey: string | null
+  principals: string[]
 ): Promise<{ from: Prisma.Sql; baseWhere: Prisma.Sql; salesRole: Prisma.Sql }> {
   const { start, end } = monthRange;
   const teamClause = scopeClause(scope);
   const from = Prisma.sql`FROM "RepCall" r LEFT JOIN "EmployeeMaster" em ON em."employeeCode" = r."employeeCode"`;
   const salesRole = Prisma.sql`COALESCE(NULLIF(BTRIM(em."salesRole"), ''), r."salesRole")`;
 
-  if (!principalKey) {
+  if (principals.length === 0) {
     return {
       from,
       baseWhere: Prisma.sql`WHERE r.date >= ${start} AND r.date < ${end} AND COALESCE(em.active, true) ${teamClause}`,
@@ -312,14 +281,9 @@ async function sourceQuery(
     };
   }
 
-  // Principal-scoped Timestamps follow the Team Leader: a rep is in when their own roster principal is the selected one, or when
-  // their Team Leader has an active assignment on it, and then the rep's complete day is shown (never trimmed per call's sale
-  // cost-centre, so a first call with no sale stays). A rep with no roster row, hence no principal or Team Leader to read,
-  // correctly falls out of any one specific-principal filter (genuinely unknown, not guessable), but stays visible in the
-  // unfiltered view above and in the General Team Leader bucket below.
-  // The rule is per rep (roster principal, Team Leader assignment, or inferred principal), so the reps are resolved once
-  // (principalEmployeeCodes) and calls filtered by that list.
-  const codes = await principalEmployeeCodes(principalKey, monthRange, scope);
+  // Principal-scoped Timestamps follow the rep (principalEmployeeCodes): a rep who belongs to a selected principal is shown with their
+  // complete day, never trimmed per call's sale cost-centre, so a first call with no sale stays.
+  const codes = await principalEmployeeCodes(principals, monthRange, scope);
   const principalClause = codes.length > 0 ? Prisma.sql`AND r."employeeCode" IN (${Prisma.join(codes)})` : Prisma.sql`AND false`;
   return {
     from,
@@ -340,14 +304,15 @@ function selectedRegionClause(filters: TimestampFilters): Prisma.Sql {
   return filters.region ? Prisma.sql`AND COALESCE(NULLIF(BTRIM(r.region), ''), 'Unassigned') = ${filters.region}` : EMPTY_SQL;
 }
 
-function selectedTeamLeaderClause(filters: TimestampFilters): Prisma.Sql {
+function selectedTeamLeaderClause(filters: TimestampFilters, sharedCodes: string[]): Prisma.Sql {
   if (!filters.teamLeader) return EMPTY_SQL;
   // A NULL/blank em."teamLeader" can never equal a specific selected name —
   // GENERAL_TEAM_LEADER is the one value that must match that gap directly.
   if (filters.teamLeader === GENERAL_TEAM_LEADER) {
     return Prisma.sql`AND NULLIF(BTRIM(em."teamLeader"), '') IS NULL`;
   }
-  return Prisma.sql`AND em."teamLeader" = ${filters.teamLeader}`;
+  if (sharedCodes.length === 0) return Prisma.sql`AND em."teamLeader" = ${filters.teamLeader}`;
+  return Prisma.sql`AND (em."teamLeader" = ${filters.teamLeader} OR r."employeeCode" IN (${Prisma.join(sharedCodes)}))`;
 }
 
 /**
@@ -400,11 +365,11 @@ export async function getTimestampSummary(
   filters: TimestampFilters
 ): Promise<TimestampSummaryData> {
   const monthRange = resolveMonthWindow(now, filters.month);
-  const { from, baseWhere, salesRole } = await sourceQuery(monthRange, scope, filters.principalKey);
+  const { from, baseWhere, salesRole } = await sourceQuery(monthRange, scope, filters.principals);
   const dateClause = selectedDateClause(filters);
   const repClause = selectedRepClause(filters);
   const regionClause = selectedRegionClause(filters);
-  const teamLeaderClause = selectedTeamLeaderClause(filters);
+  const teamLeaderClause = selectedTeamLeaderClause(filters, filters.teamLeader ? await sharedRepCodes({ name: filters.teamLeader }) : []);
   const roleClause = selectedRoleClause(filters, salesRole);
   const salesExpression = Prisma.sql`r.sales`;
   const bucket = chartBucket(filters.chartGranularity);
@@ -557,11 +522,11 @@ export async function getTimestampRepDetail(
   if (!filters.employeeCode) return { rep: null, overall: emptyStats(), dailyTrend: [], weeklyTrend: [], visits: [] };
 
   const monthRange = resolveMonthWindow(now, filters.month);
-  const { from, baseWhere, salesRole } = await sourceQuery(monthRange, scope, filters.principalKey);
+  const { from, baseWhere, salesRole } = await sourceQuery(monthRange, scope, filters.principals);
   const dateClause = selectedDateClause(filters);
   const repClause = selectedRepClause(filters);
   const regionClause = selectedRegionClause(filters);
-  const teamLeaderClause = selectedTeamLeaderClause(filters);
+  const teamLeaderClause = selectedTeamLeaderClause(filters, filters.teamLeader ? await sharedRepCodes({ name: filters.teamLeader }) : []);
   const roleClause = selectedRoleClause(filters, salesRole);
   const filtersSql = Prisma.sql`${baseWhere} ${dateClause} ${repClause} ${regionClause} ${teamLeaderClause} ${roleClause}`;
   const casesExpression = Prisma.sql`

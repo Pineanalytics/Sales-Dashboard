@@ -24,7 +24,9 @@ describe("proposeIdentity", () => {
   });
 
   it("matches Pine by user id equal to the roster code before looking at names, then by exact name", () => {
-    expect(proposeIdentity(employee("1249", "Someone Else"), "PINE", IDENTITIES)?.sourceKey).toBe("1249");
+    expect(proposeIdentity(employee("1249", "Robert M"), "PINE", IDENTITIES)?.sourceKey).toBe("1249");
+    // The same number held by a different person is not a match.
+    expect(proposeIdentity(employee("1249", "Someone Else"), "PINE", IDENTITIES)).toBeNull();
     expect(proposeIdentity(employee("X9", "Robert Macharia"), "PINE", IDENTITIES)?.sourceKey).toBe("1249");
     expect(proposeIdentity(employee("X9", "Nobody Known"), "PINE", IDENTITIES)).toBeNull();
   });
