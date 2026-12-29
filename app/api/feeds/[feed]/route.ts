@@ -44,6 +44,9 @@ import { frequencyCsvColumns, OUTLET_COLUMNS } from "@/lib/outletUniverse/freque
 import { parseOutletFilters } from "@/lib/outletUniverse/query";
 import { itemPrincipal, loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
 import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/feedPrincipals";
+import { repFeedCsv, resolveRepFeedPeriod } from "@/lib/repReport/feed";
+import { REP_REPORT_PACK } from "@/lib/repReport/feedDefinitions";
+import { loadRepReportForFeed } from "@/lib/repReport/load";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
 import { callBuilders, coverageMonthBuilders, csvHeader, csvRows, repDayBuilders, toCsv, universeBuilders } from "@/lib/repUniverse/build";
 import { loadCalls, loadCoverageMonths, loadRepDays, loadUniverse } from "@/lib/repUniverse/load";
@@ -176,6 +179,8 @@ function csvByMonth<T>(months: AsyncGenerator<T[]>, header: string, rowsText: (r
  *    no period; its sales columns cover the last 90 days.
  *  - mars-sales: Mars sales from Pine as the mars-pine-sales job stores them (lib/marsPineSales.ts), one row per customer and month, for
  *    ?period=2025-2026 (calendar years, the default), 2026 or 2025; with "mars-" in front, the Mars fiscal years.
+ *  - sap-sfa-combined, -sales, -coverage, -compare, -daily, -classes, -focus: the SAP vs SFA report (lib/repReport), one table each, for
+ *    ?period=month (default), lastmonth, last3, last6, ytd or last12.
  *  - rep-universe, rep-calls, rep-days: each rep's outlet universe (?period=last3m, the default, or last90), every call in ?period=month
  *    (default), week, lastmonth, last30 or last90 measured against it, and each rep's working day (lib/repUniverse). */
 export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[feed]">) {
@@ -250,6 +255,13 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       if (!data.syncedAt) return NextResponse.json({ error: "Mars sales have not been loaded yet (mars-pine-sales job)." }, { status: 503 });
       const body = csvByMonth(data.months(), csvHeader(columns, MARS_SALES_BUILDERS), (rows) => csvRows(rows, columns, MARS_SALES_BUILDERS), feed.id);
       return csvStreamResponse(body, data.label, data.syncedAt.toISOString());
+    }
+    if (REP_REPORT_PACK.bundle!.includes(feed.id)) {
+      const columns = parseFeedColumns(params.get("columns"), feed.servedColumns!, feed.defaultColumns);
+      const resolved = resolveRepFeedPeriod(period);
+      const { report, meta } = await loadRepReportForFeed(resolved);
+      const table = repFeedCsv(feed.id, report, columns, (principal) => principalAllowed(allowed, principal))!;
+      return csvResponse(table.csv, `${resolved.label}; SAP to ${meta.sapAsOf}, SFA to ${meta.sfaAsOf}`, new Date().toISOString(), table.rows, allowed);
     }
     if (feed.id === EABL_TIMESTAMPS_FEED.id) {
       const refused = singlePrincipal("eabl");

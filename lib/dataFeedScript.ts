@@ -2,6 +2,7 @@
 // Pure and client-safe: no keys are made or checked here (lib/dataFeeds.ts does that on the server).
 
 import { MAX_SINCE_DAYS } from "./feedSince";
+import { REP_REPORT_FEEDS } from "./repReport/feedDefinitions";
 
 export interface DataFeedDefinition {
   id: string;
@@ -829,6 +830,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   EABL_TIMESTAMPS_FEED,
   UNILEVER_PRODUCTS_FEED,
   MARS_SALES_FEED,
+  ...REP_REPORT_FEEDS,
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,

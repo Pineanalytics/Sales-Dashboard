@@ -3456,3 +3456,28 @@ model MarsPineSale {
   @@index([year, month])
   @@index([marsYear, year, month])
 }
+
+// A sales rep's monthly targets by principal, uploaded from the Target Management workbook (its TargetsRaw sheet) for the SAP vs SFA report.
+// lineItem "MTD" is the whole principal and "DAILY" its figure for one working day; any other value is a focus line named after a product
+// classification ("PET", "Aroma Pouch"). An upload replaces the months and principals the file holds.
+model RepTarget {
+  id           String   @id @default(cuid())
+  month        DateTime @db.Date // first day of the month
+  userId       String // the rep's Pine user id, which is also their roster code
+  repName      String
+  principal    String // dashboard spelling, e.g. "Suntory-Nairobi"
+  lineItem     String
+  volume       Float?
+  value        Float?
+  lppc         Float?
+  dropSize     Float?
+  coverage     Float?
+  productivity Float?
+  inferred     Boolean  @default(false)
+  uploadedBy   String?
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
+
+  @@unique([month, userId, principal, lineItem])
+  @@index([month, principal])
+}
