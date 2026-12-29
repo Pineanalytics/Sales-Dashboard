@@ -117,8 +117,12 @@ export interface SalesFact {
   invoices: number[];
 }
 
+/** SAP salespeople whose sales are direct sales here whatever the roster calls them (user, 29 Dec 2026). */
+const DIRECT_SELLERS = new Set(["Admin Nairobi", "Isabellah Nderitu"].map(nameKey));
+
 /** A SAP salesperson's role on the roster. Several people can sell under one SAP name: the name's own row decides, else Secondary only when all are. */
 export function salespersonRole(roster: Roster, salesRep: string): SalesRole {
+  if (DIRECT_SELLERS.has(nameKey(salesRep))) return "Primary Sales";
   const entries = roster.bySapName.get(nameKey(salesRep)) ?? [];
   const own = entries.filter((entry) => nameKey(entry.pineName) === nameKey(salesRep));
   const deciding = own.length > 0 ? own : entries;

@@ -76,7 +76,10 @@ const ask = (query: string): CustomerRequest => { const { request, error } = par
 
 describe("Primary and Secondary reps", () => {
   const entry = (pineName: string, sapName: string, role: string): RosterEntry => ({ employeeCode: pineName, pineName, sapName, absolutePrincipal: "Mars-Nairobi", salesRole: role, workGroup: null, region: null, teamLeader: null, active: true });
-  const roster = buildRoster([entry("Admin Nairobi", "Admin Nairobi", "Primary Sales"), entry("Belinda", "Admin Nairobi", "Secondary Sales"), entry("Francis", "Savali Musau", "Primary Sales"), entry("Savali Musau", "Savali Musau", "Secondary Sales"), entry("Derrick", "Van Eagle", "Primary Sales"), entry("Amina", "Van Kite", "Secondary Sales")]);
+  const roster = buildRoster([entry("Admin Nairobi", "Admin Nairobi", "Primary Sales"), entry("Belinda", "Admin Nairobi", "Secondary Sales"), entry("Francis", "Savali Musau", "Primary Sales"), entry("Savali Musau", "Savali Musau", "Secondary Sales"), entry("Derrick", "Van Eagle", "Primary Sales"), entry("Amina", "Van Kite", "Secondary Sales"), entry("Isabellah Nderitu", "Isabellah Nderitu", "Secondary Sales")]);
+  it("counts the named direct sellers as Primary whatever the roster says", () => {
+    expect(["Isabellah Nderitu", "ISABELLAH  NDERITU", "Admin Nairobi"].map((name) => salespersonRole(roster, name))).toEqual(Array(3).fill("Primary Sales"));
+  });
   it("takes the role of the SAP salesperson's own roster row, and Primary for anyone not on it", () => {
     expect(["Admin Nairobi", "savali  musau", "Van Eagle", "Van Kite", "PFL009-KEY  ACCOUNTS"].map((name) => salespersonRole(roster, name))).toEqual(["Primary Sales", "Secondary Sales", "Primary Sales", "Secondary Sales", "Primary Sales"]);
   });
