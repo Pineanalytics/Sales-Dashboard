@@ -5,7 +5,7 @@ import { changesOver, sellsForDistributor, vanOf } from "./assignments";
 import { daysOfMonth, isSellingDay } from "./calendar";
 import type { MonthFacts, FieldFact } from "./facts";
 import { canonicalPrincipal, locationOf, nameKey, OFFICE_ACCOUNT, repKey, rosterRep, salesRepOf, type Roster, type RosterEntry } from "./names";
-import { DAILY_LINE, WHOLE_LINE } from "./targets";
+import { DAILY_LINE, dayFigures, WHOLE_LINE } from "./targetTable";
 import type { ClassRow, CompareRow, CoverageRow, DailyRow, DailyVisitRow, FieldSystem, FocusRow, MonthCalendar, RepReport, SalesRow, TargetLine, UnmappedProduct } from "./types";
 
 export interface BuildInput {
@@ -114,9 +114,8 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       userIds: Set<string>;
       sales: SalesRow;
       compare: CompareRow;
-      /** Sales of an indirect team in cases, and each rep's month and day target. */
+      /** Sales of an indirect team in cases. */
       indirectCases: number | null;
-      targets: Map<string, { whole: TargetLine | null; daily: TargetLine | null }>;
       hasSales: boolean;
       hasField: boolean;
       hasTarget: boolean;
@@ -137,7 +136,6 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
         sales: { ...shared, targetCases: null, targetValue: null, dailyTargetCases: null, dailyTargetValue: null, actualCases: 0, actualValue: 0, targetBasis: "SAP", targetedCases: null, targetedValue: null },
         compare: { ...shared, sfaCases: null, sfaValue: 0, vanValue: 0, indirectValue: 0, notInSapOrders: 0, notInSapValue: 0, invoicedCases: 0, invoicedValue: 0, creditCases: 0, creditValue: 0, sapCases: 0, sapValue: 0, comparedSapCases: null, comparedSapValue: null },
         indirectCases: null,
-        targets: new Map(),
         hasSales: false,
         hasField: false,
         hasTarget: false,
@@ -317,7 +315,7 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
 
     // ---- Targets --------------------------------------------------------------------------------------------
     for (const t of monthTargets) {
-      if (!keepPrincipal(t.principal)) continue;
+      if (t.lineItem === DAILY_LINE || !keepPrincipal(t.principal)) continue; // a day is worked out below, whatever an old upload stored
       const entry = roster.byCode.get(t.userId.toLowerCase()) ?? roster.byPineName.get(nameKey(t.repName)) ?? null;
       const name = entry?.pineName.trim() || t.repName;
       const rep = fieldRep("PINE", name);
@@ -325,10 +323,8 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       unit.reps.set(rep.name, rep.entry);
       unit.userIds.add(t.userId);
       report.targets.push(t);
-      const own = unit.targets.get(t.userId) ?? unit.targets.set(t.userId, { whole: null, daily: null }).get(t.userId)!;
-      if (t.lineItem === DAILY_LINE) own.daily = t;
-      else if (t.lineItem === WHOLE_LINE) {
-        own.whole = t;
+      if (t.lineItem === WHOLE_LINE) {
+        report.targets.push({ ...t, ...dayFigures(t, calendar.workingDays), lineItem: DAILY_LINE, inferred: true });
         if (sellsForDistributor(rep.entry)) unit.sales.targetBasis = "SFA";
         unit.hasTarget = unit.hasTarget || Boolean(t.volume || t.value || t.coverage);
         unit.sales.targetCases = add(unit.sales.targetCases, t.volume);
@@ -371,12 +367,9 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       if (!keepRep([unit.salesRep, ...shared.reps, ...onRoster])) continue;
       visible.add(`${unit.principal.toLowerCase()}|${nameKey(unit.salesRep)}`);
       const s = unit.sales;
-      // Each rep's own day target, or their month's spread over its working days where the workbook gives none.
-      for (const { whole, daily: day } of unit.targets.values()) {
-        const spread = (month: number | null | undefined) => (month == null || calendar.workingDays === 0 ? null : month / calendar.workingDays);
-        s.dailyTargetCases = add(s.dailyTargetCases, day?.volume || spread(whole?.volume));
-        s.dailyTargetValue = add(s.dailyTargetValue, day?.value || spread(whole?.value));
-      }
+      const spread = (month: number | null) => (month === null || calendar.workingDays === 0 ? null : month / calendar.workingDays);
+      s.dailyTargetCases = spread(s.targetCases);
+      s.dailyTargetValue = spread(s.targetValue);
       const onSfa = s.targetBasis === "SFA";
       if (s.targetCases) s.targetedCases = onSfa ? (unit.indirectCases ?? 0) : s.actualCases;
       if (s.targetValue) s.targetedValue = onSfa ? unit.compare.indirectValue : s.actualValue;

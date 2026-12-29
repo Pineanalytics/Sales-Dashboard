@@ -38,4 +38,7 @@ export const changesOver = (entry: Coded, month: string): boolean => {
   return Boolean(from) && from!.slice(0, 7) === month && !from!.endsWith("-01");
 };
 
-export const sellsForDistributor = (entry: Coded): boolean => Boolean(entry && DISTRIBUTOR_REPS[entry.employeeCode]);
+/** The distributor whose stock a rep sells, or null for everyone else. */
+export const distributorOf = (entry: Coded): string | null => (entry && DISTRIBUTOR_REPS[entry.employeeCode]) || null;
+
+export const sellsForDistributor = (entry: Coded): boolean => distributorOf(entry) !== null;

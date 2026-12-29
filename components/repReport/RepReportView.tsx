@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownload20Regular, ArrowUpload20Regular } from "@fluentui/react-icons";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowDownload20Regular } from "@fluentui/react-icons";
 import { count, Note, Panel, pct as pctText, Segmented } from "@/components/performanceAnalysis/shared";
 import { Button } from "@/components/ui/Button";
 import { KpiCard } from "@/components/ui/KpiCard";
@@ -29,14 +30,13 @@ interface LoadState {
 
 const messageOf = async (res: Response, fallback: string) => ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? fallback;
 
-export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
+export function RepReportView({ canEditTargets }: { canEditTargets: boolean }) {
   const selectedPeriod = useDashboardStore((s) => s.selectedPeriod);
   const selectedPrincipalKeys = useDashboardStore((s) => s.selectedPrincipalKeys);
   const [tab, setTab] = useState<Tab>("sales");
   const [by, setBy] = useState<GroupBy>("rep");
   const [rep, setRep] = useState("");
   const [search, setSearch] = useState("");
-  const [version, setVersion] = useState(0);
   const [state, setState] = useState<LoadState>({ key: "" });
 
   const query = useMemo(() => {
@@ -48,7 +48,6 @@ export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
     return params.toString();
   }, [selectedPeriod, selectedPrincipalKeys]);
   const request = query ? `${query}${rep ? `&rep=${encodeURIComponent(rep)}` : ""}` : "";
-  const key = `${request}#${version}`;
 
   useEffect(() => {
     if (!request) return;
@@ -58,15 +57,15 @@ export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
         if (!res.ok) throw new Error(await messageOf(res, `HTTP ${res.status}`));
         return (await res.json()) as RepReportResponse;
       })
-      .then((response) => setState({ key, response }))
+      .then((response) => setState({ key: request, response }))
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        setState({ key, error: error instanceof Error ? error.message : "The report could not be loaded." });
+        setState({ key: request, error: error instanceof Error ? error.message : "The report could not be loaded." });
       });
     return () => controller.abort();
-  }, [request, key]);
+  }, [request]);
 
-  const loading = request !== "" && state.key !== key;
+  const loading = request !== "" && state.key !== request;
   const data = state.response;
   const needle = search.trim().toLowerCase();
   const matches = (row: { salesRep: string; reps?: string[]; rep?: string }) => !needle || [row.salesRep, row.rep ?? "", ...(row.reps ?? [])].some((name) => name.toLowerCase().includes(needle));
@@ -85,7 +84,7 @@ export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
           {data ? <p className="mt-1 text-xs text-muted">SAP sales to {data.meta.sapAsOf ?? "–"}, SFA sales to {data.meta.sfaAsOf ?? "–"}{current ? `. ${monthName(current.month)}: ${current.worked} of ${current.workingDays} working days gone, ${current.toGo} to go` : ""}.</p> : null}
         </div>
         <div className="no-print flex flex-wrap items-start gap-2">
-          {canLoadTargets ? <TargetsUpload onLoaded={() => setVersion((v) => v + 1)} /> : null}
+          {canEditTargets ? <Link href="/admin/sales-team-targets" className="inline-flex items-center rounded-full border border-primary-blue/30 bg-surface px-3 py-1.5 text-xs font-semibold text-primary-blue transition-colors hover:border-primary-blue hover:bg-accent-blue-soft">Sales team targets</Link> : null}
           <Export query={query} periodLabel={periodLabelFor(selectedPeriod)} principalLabel={selectedPrincipalKeys.length > 0 ? selectedPrincipalKeys.join(", ") : "All principals"} disabled={!hasData || loading} />
         </div>
       </header>
@@ -180,47 +179,6 @@ function Export({ query, periodLabel, principalLabel, disabled }: { query: strin
         {pending ? "Building…" : "Export report (Excel)"}
       </Button>
       {error ? <span className="max-w-[260px] text-right text-[11px] text-accent-red">{error}</span> : null}
-    </div>
-  );
-}
-
-/** Loads the Target Management workbook as it is. The months and principals in it replace what was loaded before. */
-function TargetsUpload({ onLoaded }: { onLoaded: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string; warnings: string[] } | null>(null);
-
-  async function upload(file: File) {
-    setPending(true);
-    setResult(null);
-    try {
-      const body = new FormData();
-      body.set("file", file);
-      const response = await fetch("/api/sap-vs-sfa/targets", { method: "POST", body });
-      if (!response.ok) throw new Error(await messageOf(response, "The targets could not be loaded."));
-      const done = (await response.json()) as { rows: number; reps: number; months: string[]; warnings: string[] };
-      setResult({ ok: true, text: `${done.rows} targets loaded for ${done.reps} reps: ${done.months.map(monthName).join(", ")}.`, warnings: done.warnings });
-      onLoaded();
-    } catch (err) {
-      setResult({ ok: false, text: err instanceof Error ? err.message : "The targets could not be loaded.", warnings: [] });
-    } finally {
-      setPending(false);
-      if (input.current) input.current.value = "";
-    }
-  }
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <input ref={input} type="file" accept=".xlsx,.xlsm" className="hidden" aria-label="Targets workbook" onChange={(e) => { const file = e.target.files?.[0]; if (file) void upload(file); }} />
-      <Button variant="secondary" className="px-3 py-1.5" icon={pending ? <Spinner className="h-3 w-3" /> : <ArrowUpload20Regular className="h-3.5 w-3.5" />} disabled={pending} onClick={() => input.current?.click()} title="Load the Target Management workbook (its TargetsRaw sheet)">
-        {pending ? "Loading…" : "Load targets"}
-      </Button>
-      {result ? (
-        <div className={`max-w-[320px] text-right text-[11px] ${result.ok ? "text-muted-strong" : "text-accent-red"}`}>
-          {result.text}
-          {result.warnings.map((warning) => <div key={warning} className="text-muted">{warning}</div>)}
-        </div>
-      ) : null}
     </div>
   );
 }

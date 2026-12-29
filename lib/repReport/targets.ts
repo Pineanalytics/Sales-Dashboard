@@ -1,12 +1,9 @@
 // Reads the Target Management workbook (its TargetsRaw sheet, or any sheet with the same headers) into rep targets. Pure: no I/O.
 import * as XLSX from "xlsx";
-import { daysOfMonth, isSellingDay } from "./calendar";
+import { workingDaysOf } from "./calendar";
 import { canonicalPrincipal } from "./names";
+import { DAILY_LINE, WHOLE_LINE } from "./targetTable";
 import type { TargetLine } from "./types";
-
-/** The line that stands for the whole principal, and its figure for one working day. */
-export const WHOLE_LINE = "MTD";
-export const DAILY_LINE = "DAILY";
 
 export class RepTargetsParseError extends Error {}
 
@@ -62,8 +59,6 @@ export function parseMonth(value: unknown): string | null {
   const index = named ? ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(named[1].toLowerCase()) : -1;
   return index >= 0 ? `${named![2]}-${String(index + 1).padStart(2, "0")}` : null;
 }
-
-const sellingDays = (month: string) => daysOfMonth(month).filter(isSellingDay).length;
 
 export function parseRepTargetRows(sheets: { name: string; rows: unknown[][] }[]): ParsedRepTargets {
   // TargetsRaw first; other sheets of the workbook repeat some of its headers.
@@ -124,18 +119,18 @@ function readRows(raw: unknown[][], columns: Partial<Record<Field, number>>): Pa
       // A daily figure with no month: either the month was typed under DAILY as well (two rows, the larger is the month), or there is
       // only the daily one and the month is that many working days.
       const daily = bySize[bySize.length - 1];
-      rows.push(daily);
       if (list.length > 1) {
         rows.push({ ...bySize[0], lineItem: WHOLE_LINE, inferred: true });
         warnings.push(`${label(first)}: two DAILY rows and no MTD row. The larger was taken as the month's target.`);
       } else {
-        const days = sellingDays(daily.month);
+        const days = workingDaysOf(daily.month);
         const times = (value: number | null) => (value === null ? null : Math.round(value * days * 100) / 100);
         rows.push({ ...daily, lineItem: WHOLE_LINE, volume: times(daily.volume), value: times(daily.value), coverage: times(daily.coverage), productivity: times(daily.productivity), inferred: true });
         warnings.push(`${label(first)}: only a DAILY row. The month's target was worked out as ${days} working days of it.`);
       }
       continue;
     }
+    if (first.lineItem === DAILY_LINE) continue; // the day is worked out from the month
     if (list.length > 1) warnings.push(`${label(first)}: ${list.length} ${first.lineItem} rows. The last one was used.`);
     rows.push(list[list.length - 1]);
   }

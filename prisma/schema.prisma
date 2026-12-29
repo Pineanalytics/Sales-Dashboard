@@ -3463,8 +3463,9 @@ model MarsPineSale {
   @@index([marsYear, year, month])
 }
 
-// A sales rep's monthly targets by principal, uploaded from the Target Management workbook (its TargetsRaw sheet) for the SAP vs SFA report.
-// lineItem "MTD" is the whole principal and "DAILY" its figure for one working day; any other value is a focus line named after a product
+// A sales rep's monthly targets by principal, for the SAP vs SFA report: uploaded from the Target Management workbook (its TargetsRaw sheet)
+// or edited by hand on /admin/sales-team-targets.
+// lineItem "MTD" is the whole principal; "DAILY" rows are left from early uploads and not read, as a day is worked out; any other value is a focus line named after a product
 // classification ("PET", "Aroma Pouch"). An upload replaces the months and principals the file holds.
 model RepTarget {
   id           String   @id @default(cuid())
@@ -3486,4 +3487,21 @@ model RepTarget {
 
   @@unique([month, userId, principal, lineItem])
   @@index([month, principal])
+}
+
+// Append-only history of RepTarget: one row per hand edit on /admin/sales-team-targets, and one "UPLOAD" row per month and principal a
+// workbook replaced. What was edited since the last upload is what the next one would overwrite, which the page warns about.
+model RepTargetAuditLog {
+  id        String   @id @default(cuid())
+  timestamp DateTime @default(now())
+  userEmail String
+  action    String // "CREATE" | "UPDATE" | "DELETE" | "UPLOAD"
+  month     DateTime @db.Date // first day of the month
+  principal String
+  userId    String? // null for an upload
+  repName   String?
+  lineItem  String?
+  changes   Json // { field: { old, new } }, or { rows } for an upload
+
+  @@index([month, principal, timestamp])
 }

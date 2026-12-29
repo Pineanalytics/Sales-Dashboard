@@ -43,7 +43,7 @@ interface SalesRepFields {
 export interface SalesRow extends SalesRepFields {
   targetCases: number | null;
   targetValue: number | null;
-  /** The target of one working day: the workbook's DAILY row, or the month's target spread over its working days. */
+  /** The target of one working day: the month's target divided by its working days. */
   dailyTargetCases: number | null;
   dailyTargetValue: number | null;
   /** SAP invoices less credit notes, excluding VAT. */

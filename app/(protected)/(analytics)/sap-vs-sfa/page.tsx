@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 export default async function SapVsSfaPage() {
   const session = await auth();
   if (!canSeeRepReport(session?.user)) return null;
-  return <RepReportView canLoadTargets={session?.user?.role === "ADMIN"} />;
+  return <RepReportView canEditTargets={session?.user?.role === "ADMIN"} />;
 }

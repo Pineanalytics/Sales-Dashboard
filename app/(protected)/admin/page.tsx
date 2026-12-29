@@ -25,6 +25,7 @@ const SECTIONS = [
     description: "Use the planning tools in the order targets are set and allocated.",
     links: [
       { href: "/admin/targets", title: "Monthly targets", description: "Upload and amend targets by principal.", initials: "MT" },
+      { href: "/admin/sales-team-targets", title: "Sales team targets", description: "Load and edit each rep's monthly targets, with their SFA and SAP names and codes.", initials: "ST" },
       { href: "/admin/gp-targets", title: "GP margin targets", description: "Target gross margin by principal brand for the Finance views.", initials: "GM" },
       { href: "/admin/stock-cover", title: "Stock cover targets", description: "Days of cover to aim for, per principal and brand, for the standard stock figures.", initials: "SC" },
       { href: "/admin/upfield-outlets", title: "Upfield outlet list", description: "Upfield's customer master: outlet type, channel, route and GPS.", initials: "UO" },

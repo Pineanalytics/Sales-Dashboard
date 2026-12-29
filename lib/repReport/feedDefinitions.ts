@@ -17,7 +17,7 @@ const NOTES = [
   "To join a targets workbook, match UserID, Principal and the month, or build its Merge Key: UserID|Principal|yyyy-mm, e.g. 334|Suntory-Nairobi|2026-12.",
   "Afripop is under Bidco here (Bidco-Nairobi, Bidco-Nyeri): rename it in the targets workbook's query before joining.",
   "Target Measured On = SFA marks reps selling a distributor's stock: leave those rows out when setting target totals against SAP sales.",
-  "The target columns come from the targets loaded on the dashboard's SAP vs SFA Report page.",
+  "The target columns come from the dashboard's Sales team targets (Admin). A daily target is the month's divided by its working days, Monday to Saturday less public holidays.",
 ];
 
 const none = columnContext({ months: [], sales: [], dailyVisits: [] });
