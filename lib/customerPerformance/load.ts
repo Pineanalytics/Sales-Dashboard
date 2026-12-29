@@ -14,6 +14,15 @@ import { buildCustomerDirectory, phoneNumber, type Customer, type CustomerDirect
 const OUTLET = Prisma.sql`LEFT JOIN "InvoiceOutlet" o ON o.ref = UPPER(BTRIM(l."numAtCard"))`;
 const day = (value: string) => new Date(`${value}T00:00:00Z`);
 const between = (from: string, to: string) => Prisma.sql`l."docDate" >= ${day(from)} AND l."docDate" <= ${day(to)}`;
+let turn: Promise<unknown> = Promise.resolve();
+/** One read at a time across every request: Excel sends several requests for one refresh, and each read is large. */
+function read<T>(work: Parameters<typeof reading<T>>[0]): Promise<T> {
+  const next = () => reading(work, { parallel: false });
+  const run = turn.then(next, next);
+  turn = run.catch(() => undefined);
+  return run;
+}
+
 /** The principals a key allows and the reps a script asks for; null = all of them. */
 interface Scope {
   principals: string[] | null;
@@ -24,7 +33,7 @@ const only = ({ principals, reps }: Scope) => Prisma.sql`${principals ? Prisma.s
   ${reps ? (reps.wanted ? Prisma.sql`AND BTRIM(l."salesEmployee") = ANY(${reps.secondary})` : Prisma.sql`AND BTRIM(l."salesEmployee") <> ALL(${reps.secondary})`) : Prisma.empty}`;
 
 function loadCombos(scope: Scope): Promise<LineCombo[]> {
-  return reading((db) => db.$queryRaw<LineCombo[]>(Prisma.sql`
+  return read((db) => db.$queryRaw<LineCombo[]>(Prisma.sql`
     SELECT l."cardCode", (ARRAY_AGG(l."customerName" ORDER BY l."docDate" DESC))[1] AS "cardName", l."sfaName", o.source, o."outletKey", MAX(l.phone) AS phone,
       SUM(l."salesAmount")::float8 AS sales, COUNT(*)::int AS invoices, to_char(MIN(l."docDate"), 'YYYY-MM-DD') AS first, to_char(MAX(l."docDate"), 'YYYY-MM-DD') AS last
     FROM "SalesLine" l ${OUTLET} WHERE TRUE ${only(scope)} GROUP BY l."cardCode", l."sfaName", o.source, o."outletKey"`));
@@ -34,7 +43,7 @@ type UniverseRow = Omit<OutletRecord, "reps" | "teamLeaders" | "contactPhone"> &
 
 /** The outlets SAP invoices point to, from the outlet universe, with the DataEdge outlet list's contacts. */
 async function loadOutlets(roster: Roster): Promise<OutletRecord[]> {
-  const rows = await reading((db) => db.$queryRaw<UniverseRow[]>(Prisma.sql`
+  const rows = await read((db) => db.$queryRaw<UniverseRow[]>(Prisma.sql`
     SELECT u.source, u."outletKey", u."outletName" AS name, u.channel, u.segment AS "customerType", COALESCE(u."rawChannel", '') AS "sfaChannel", COALESCE(u."rawSegment", '') AS "sfaType",
       u.region, COALESCE(NULLIF(u."territoryClean", ''), u.territory) AS territory, COALESCE(NULLIF(d.location, ''), u.location) AS location, COALESCE(u.route, '') AS route, COALESCE(u."visitDays", '') AS "visitDays",
       u.latitude, u.longitude, u."shopId", COALESCE(NULLIF(u."contactName", ''), d."contactName", '') AS "contactName", COALESCE(NULLIF(u."contactPhone", ''), d.phone) AS "contactPhone",
@@ -135,7 +144,7 @@ function loadSales(chunk: Chunk, detail: CustomerRequest["detail"], scope: Scope
   // A product SAP holds without a principal keeps its code at every level: the item rules place it.
   const item = detail === "Product" ? Prisma.sql`l."itemCode"` : Prisma.sql`CASE WHEN l.principal ILIKE 'Unallocated%' THEN l."itemCode" END`;
   const date = chunk.date === null ? Prisma.sql`to_char(l."docDate", 'YYYY-MM-DD')` : Prisma.sql`NULL::text`;
-  return reading((db) => db.$queryRaw<SalesFact[]>(Prisma.sql`
+  return read((db) => db.$queryRaw<SalesFact[]>(Prisma.sql`
     SELECT ${date} AS date, l."cardCode", l."sfaName", o.source, o."outletKey", BTRIM(l."salesEmployee") AS "salesRep", s.rep AS "sfaRep", l.principal,
       ${item} AS "itemCode", CASE WHEN ${item} IS NOT NULL THEN MAX(l."itemName") END AS "itemName", CASE WHEN ${item} IS NOT NULL THEN MAX(p.classification) END AS "productClass", l."paymentTerm" AS term,
       SUM(l."inventoryQty")::float8 AS quantity, COALESCE(SUM(l."inventoryQty" / NULLIF(COALESCE(p."packSize", l."packSize"), 0)), 0)::float8 AS cases,
@@ -149,7 +158,7 @@ function loadSales(chunk: Chunk, detail: CustomerRequest["detail"], scope: Scope
 }
 
 function loadActivity(from: string, to: string, scope: Scope): Promise<ActivityFact[]> {
-  return reading((db) => db.$queryRaw<ActivityFact[]>(Prisma.sql`
+  return read((db) => db.$queryRaw<ActivityFact[]>(Prisma.sql`
     SELECT to_char(l."docDate", 'YYYY-MM-DD') AS date, l."cardCode", l."sfaName", o.source, o."outletKey", SUM(l."salesAmount")::float8 AS value,
       (COUNT(DISTINCT l."docEntry") FILTER (WHERE l."docType" = 'INVOICE'))::int AS invoices
     FROM "SalesLine" l ${OUTLET} WHERE ${between(from, to)} ${only(scope)}
@@ -172,7 +181,7 @@ export async function openCustomerPerformance(request: CustomerRequest, allowed:
   const reps = request.role === "All" ? null : { secondary: data.secondary, wanted: request.role === "Secondary" };
   // Lines without a principal are read for every key and kept or dropped once the item rules have placed them.
   const mine = allowed ? principals.filter((principal) => principalAllowed(allowed, principal)) : null;
-  const read = mine ? [...mine, ...principals.filter((principal) => principal.toLowerCase().startsWith("unallocated"))] : null;
+  const wanted = mine ? [...mine, ...principals.filter((principal) => principal.toLowerCase().startsWith("unallocated"))] : null;
 
   const [credit, activity, purchases] = await Promise.all([loadCredit(), loadActivity(request.from, request.to, { principals: mine, reps }), loadPurchases(data, { principals: mine, reps }, request.role)]);
   const teamLeader = (salesRep: string, principal: string): string => {
@@ -186,7 +195,7 @@ export async function openCustomerPerformance(request: CustomerRequest, allowed:
 
   async function* batches() {
     for (const chunk of chunks(request)) {
-      for (const part of chunk.byPrincipal ? (read ?? principals).map((principal) => [principal]) : [read]) {
+      for (const part of chunk.byPrincipal ? (wanted ?? principals).map((principal) => [principal]) : [wanted]) {
         const facts = await loadSales(chunk, request.detail, { principals: part, reps });
         const kept = allowed ? facts.filter((fact) => principalAllowed(allowed, placedPrincipal(fact))) : facts;
         for (const fact of kept) if (fact.sfaRep) fact.sfaRep = repOf(roster, fact.source ?? "PINE", fact.sfaRep);

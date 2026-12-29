@@ -38,6 +38,7 @@ import { verifyFeedKey } from "@/lib/dataFeeds";
 import { parseSince, sinceWindow } from "@/lib/feedSince";
 import { MARS_SALES_BUILDERS } from "@/lib/marsPineSales";
 import { openMarsPineSales } from "@/lib/marsPineSalesFeed";
+import { csvByMonth } from "@/lib/feedStream";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { loadFrequencyReport, resolveFrequencyPeriod, type FrequencyReport } from "@/lib/outletUniverse/frequency";
 import { frequencyCsvColumns, OUTLET_COLUMNS } from "@/lib/outletUniverse/frequencyExport";
@@ -138,37 +139,6 @@ async function productMasterData(): Promise<ProductMasterData> {
   // An empty item list means the sap-items job has not run yet: do not hold it for ten minutes once the first sync lands.
   if (data.items.length > 0) productCache = { at: Date.now(), data };
   return data;
-}
-
-/** A feed too big to hold whole, written month by month as it is read (the app ran out of memory building a year at once). */
-function csvByMonth<T>(months: AsyncGenerator<T[]>, header: string, rowsText: (rows: T[]) => string, feedId: string): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  let sentHeader = false;
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        if (!sentHeader) {
-          sentHeader = true;
-          controller.enqueue(encoder.encode(header));
-          return;
-        }
-        const next = await months.next();
-        if (next.done) {
-          controller.close();
-          return;
-        }
-        const text = rowsText(next.value);
-        if (text) controller.enqueue(encoder.encode(text));
-      } catch (error) {
-        // Fail the download, never end it quietly short: a workbook would keep a partial year as if it were whole.
-        console.error(`[feeds] ${feedId} stream failed`, error);
-        controller.error(error);
-      }
-    },
-    cancel() {
-      void months.return(undefined);
-    },
-  });
 }
 
 /** A read-only data feed for an outside workbook (Power Query on SharePoint), authenticated by a feed key (X-Feed-Key header, or ?key=) that an

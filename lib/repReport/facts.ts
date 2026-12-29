@@ -84,12 +84,14 @@ const DAY_MS = 86_400_000;
 type Db = Prisma.TransactionClient;
 
 /** Runs a group of reads on one connection with settings that suit them: compiling these queries (JIT) takes longer than running them, and
- *  their sorts fit in 32 MB. Both settings end with the transaction. */
-export function reading<T>(work: (db: Db) => Promise<T>): Promise<T> {
+ *  their sorts fit in 32 MB. The settings end with the transaction. `parallel: false` keeps a read to one database process: parallel ones
+ *  share 64 MB between everything the database is doing, and several big reads at once run it out. */
+export function reading<T>(work: (db: Db) => Promise<T>, { parallel = true } = {}): Promise<T> {
   return prisma.$transaction(
     async (db) => {
       await db.$executeRaw`SET LOCAL jit = off`;
       await db.$executeRaw`SET LOCAL work_mem = '32MB'`;
+      if (!parallel) await db.$executeRaw`SET LOCAL max_parallel_workers_per_gather = 0`;
       return work(db);
     },
     { maxWait: 30_000, timeout: 60_000 },
