@@ -38,7 +38,7 @@ import { eablTimestampCsv, loadEablTimestampRows, resolveEablTimestampPeriod } f
 import { verifyFeedKey } from "@/lib/dataFeeds";
 import { parseSince, sinceWindow } from "@/lib/feedSince";
 import { MARS_SALES_BUILDERS } from "@/lib/marsPineSales";
-import { marsSalesDetail, openMarsPineSales } from "@/lib/marsPineSalesFeed";
+import { marsSalesDetail, marsTierShares, openMarsPineSales } from "@/lib/marsPineSalesFeed";
 import { csvByMonth } from "@/lib/feedStream";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { loadFrequencyReport, resolveFrequencyPeriod, type FrequencyReport } from "@/lib/outletUniverse/frequency";
@@ -153,7 +153,7 @@ async function productMasterData(): Promise<ProductMasterData> {
  *    no period; its sales columns cover the last 90 days.
  *  - mars-sales: Mars sales from Pine as the mars-pine-sales job stores them (lib/marsPineSales.ts), for ?period=2025-2026 (calendar years,
  *    the default), 2026 or 2025; with "mars-" in front, the Mars fiscal years. One row per customer, month and Mars period, and by
- *    ?detail=Product or Category per item or category; without it, all items together.
+ *    ?detail=Product or Category per item or category; without it, all items together. ?gold= and ?silver= set the customer tiers' shares.
  *  - sap-sfa-combined, -sales, -coverage, -compare, -daily, -classes, -focus: the SAP vs SFA report (lib/repReport), one table each, for
  *    ?period=month (default), lastmonth, last3, last6, ytd or last12.
  *  - customer-performance: SAP sales by customer, with the SFA customer joined to its SAP account (lib/customerPerformance), for ?period=month
@@ -231,7 +231,10 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const columns = parseFeedColumns(params.get("columns"), MARS_SALES_COLUMNS, feed.defaultColumns);
       const detail = marsSalesDetail(params.get("detail"));
       if (!detail) return NextResponse.json({ error: `Detail must be one of: ${MARS_SALES_DETAIL.join(", ")}.` }, { status: 400 });
-      const data = await openMarsPineSales(period, detail);
+      const shares = marsTierShares(params.get("gold"), params.get("silver"));
+      if (!shares) return NextResponse.json({ error: "GoldShare and SilverShare must be percentages that add up to 100 or less." }, { status: 400 });
+      const tiered = columns.some((column) => column === "Customer Tier" || column === "Customer Rank");
+      const data = await openMarsPineSales(period, detail, tiered ? shares : null);
       if (!data.syncedAt) return NextResponse.json({ error: "Mars sales have not been loaded yet (mars-pine-sales job)." }, { status: 503 });
       const body = csvByMonth(data.batches(), csvHeader(columns, MARS_SALES_BUILDERS), (rows) => csvRows(rows, columns, MARS_SALES_BUILDERS), feed.id);
       return csvStreamResponse(body, data.label, data.syncedAt.toISOString());
