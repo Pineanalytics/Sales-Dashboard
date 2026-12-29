@@ -261,7 +261,7 @@ export function DataFeedsPanel({ keys, principalOptions, baseUrl }: { keys: Feed
               <li><strong>Data → Queries &amp; Connections</strong>, right-click the query, <strong>Properties</strong>: tick <strong>Refresh data when opening the file</strong> and <strong>Refresh every 60 minutes</strong>.</li>
               <li>Save the workbook to the SharePoint folder and share it as before. Opened in desktop Excel, it pulls the latest data on open and every hour.</li>
               <li>
-                To change what comes in: <strong>Advanced Editor</strong>, edit {feed.periods.length > 0 ? <><code>Period</code>, </> : null}{byPrincipal ? <><code>Principals</code> (e.g. <code>{"{\"Mars\", \"EABL\"}"}</code>), </> : null}<code>Columns</code> or <code>Renames</code> at the top
+                To change what comes in: <strong>Advanced Editor</strong>, edit {feed.periods.length > 0 ? <><code>Period</code>, </> : null}{feed.settings?.map((setting) => <span key={setting.name}><code>{setting.name}</code>, </span>)}{byPrincipal ? <><code>Principals</code> (e.g. <code>{"{\"Mars\", \"EABL\"}"}</code>), </> : null}<code>Columns</code> or <code>Renames</code> at the top
                 {feed.prefixSuppliers ? <>, and <code>SupplierCodes</code> for the supplier code of items SAP has no supplier for</> : null}.
               </li>
             </ol>

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { compact, count, kes, NameCell, Note, Panel, pct as pctText, SortableTable, type Column } from "@/components/performanceAnalysis/shared";
-import { compareMetrics, coverageMetrics, pct, ratio, salesMetrics, sumCompare, type Pace } from "@/lib/repReport/metrics";
+import { compareMetrics, coverageMetrics, measuredCases, measuredValue, pct, ratio, salesMetrics, sumCompare, sumTargets, type Pace } from "@/lib/repReport/metrics";
 import { FIELD_SYSTEM_LABELS, type ClassSummary, type CompareRow, type CoverageRow, type DaySummary, type FocusRow, type MonthCalendar, type SalesRow } from "@/lib/repReport/types";
 
 export type GroupBy = "rep" | "group" | "principal";
@@ -51,11 +51,12 @@ function leading<T extends Named>(by: GroupBy, months: number): Column<T>[] {
 const NUMERIC_SALES = ["targetCases", "targetValue", "dailyTargetCases", "dailyTargetValue", "actualCases", "actualValue", "targetedCases", "targetedValue"] as const;
 const NUMERIC_COMPARE = ["sfaCases", "sfaValue", "vanValue", "indirectValue", "notInSapOrders", "notInSapValue", "invoicedCases", "invoicedValue", "creditCases", "creditValue", "sapCases", "sapValue", "comparedSapCases", "comparedSapValue"] as const;
 
-function rollUp<T extends Named>(rows: T[], by: GroupBy, fields: readonly (keyof T)[]): T[] {
+/** `apart` keeps rows that may not be added together on lines of their own. */
+function rollUp<T extends Named>(rows: T[], by: GroupBy, fields: readonly (keyof T)[], apart: (row: T) => string = () => ""): T[] {
   if (by === "rep") return rows;
   const out = new Map<string, T>();
   for (const row of rows) {
-    const key = `${row.month}|${by === "group" ? row.group : row.principal}`;
+    const key = `${row.month}|${by === "group" ? row.group : row.principal}|${apart(row)}`;
     const known = out.get(key);
     if (!known) out.set(key, { ...row });
     else for (const field of fields) known[field] = plus(known[field] as number | null, row[field] as number | null) as T[keyof T];
@@ -66,17 +67,23 @@ function rollUp<T extends Named>(rows: T[], by: GroupBy, fields: readonly (keyof
 const PACE_TONE: Record<Pace, string> = { Achieved: "text-emerald-600", "On pace": "text-emerald-600", Behind: "text-red-600", "No target": "text-muted" };
 
 export function SalesTable({ rows, months, by }: { rows: SalesRow[]; months: MonthCalendar[]; by: GroupBy }) {
-  const shown = useMemo(() => rollUp(rows, by, NUMERIC_SALES), [rows, by]);
+  const shown = useMemo(() => rollUp(rows, by, NUMERIC_SALES, (r) => r.targetBasis), [rows, by]);
+  const targets = sumTargets(rows);
+  const onSfa = sumTargets(rows, "SFA");
+  const actual = (id: string, header: string, value: (row: SalesRow) => number | null, show: (value: number | null) => string): Column<SalesRow> => ({
+    id, header, sortValue: value,
+    render: (r) => (r.targetBasis === "SFA" ? <span title="SFA sales: this rep sells a distributor's stock">{show(value(r))} <span className="text-[10px] text-muted">SFA</span></span> : show(value(r))),
+  });
   const calendars = new Map(months.map((m) => [m.month, m]));
   const m = (row: SalesRow) => salesMetrics(row, calendars.get(row.month)!);
   const open = months.some((c) => c.inProgress);
   const columns: Column<SalesRow>[] = [
     ...leading<SalesRow>(by, months.length),
     figure("targetCases", "Target cases", (r) => r.targetCases, one),
-    figure("actualCases", "Actual cases", (r) => r.actualCases, one),
+    actual("actualCases", "Actual cases", measuredCases, one),
     achieved("casesPct", "Cases %", (r) => m(r).casesPct, (r) => m(r).timePct),
     figure("targetValue", "Target value", (r) => r.targetValue, count),
-    figure("actualValue", "Actual value", (r) => r.actualValue, count),
+    actual("actualValue", "Actual value", measuredValue, count),
     achieved("valuePct", "Value %", (r) => m(r).valuePct, (r) => m(r).timePct),
     figure("gap", "Gap", (r) => m(r).valueGap, count),
     ...(open ? [figure<SalesRow>("daily", "Daily target", (r) => r.dailyTargetValue, count), figure<SalesRow>("needed", "Needed per day", (r) => m(r).neededPerDay, count), figure<SalesRow>("projected", "Projected month end", (r) => m(r).projectedValue, count)] : []),
@@ -90,11 +97,12 @@ export function SalesTable({ rows, months, by }: { rows: SalesRow[]; months: Mon
         rowKey={(r, i) => `${r.month}|${r.principal}|${r.salesRep}|${i}`}
         maxHeight={620}
         footer={[{ label: "Total", cells: {
-          targetCases: one(total(rows, (r) => r.targetCases)), actualCases: one(total(rows, (r) => r.actualCases)), targetValue: count(total(rows, (r) => r.targetValue)), actualValue: count(total(rows, (r) => r.actualValue)),
-          casesPct: pctText(pct(total(rows, (r) => r.targetedCases), total(rows, (r) => r.targetCases))), valuePct: pctText(pct(total(rows, (r) => r.targetedValue), total(rows, (r) => r.targetValue))),
+          targetCases: one(targets.targetCases), actualCases: one(total(rows, (r) => r.actualCases)), targetValue: count(targets.targetValue), actualValue: count(total(rows, (r) => r.actualValue)),
+          casesPct: pctText(targets.casesPct), valuePct: pctText(targets.valuePct),
         } }]}
       />
-      <Note>Percentages and gaps count only the sales of reps who have a target, so a group or a total can sell more than its percentage suggests. Two reps on one van share a line, because SAP books their sales under the van.</Note>
+      <Note>Percentages and gaps count only the sales of reps who have a target, so a group or a total can sell more than its percentage suggests. Reps on one van share a line, because SAP books their sales under the van.</Note>
+      {onSfa.targetValue ? <Note>Figures marked SFA belong to reps selling a distributor&apos;s stock, which SAP invoiced under another rep. They are measured on their own SFA sales: {count(onSfa.targetedValue)} against {count(onSfa.targetValue)} ({pctText(onSfa.valuePct)}). They are left out of the total, so that stock does not count twice.</Note> : null}
     </Panel>
   );
 }

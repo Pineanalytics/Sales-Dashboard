@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { buildRepReport, type BuildInput } from "@/lib/repReport/build";
 import { isSellingDay, monthCalendar } from "@/lib/repReport/calendar";
 import type { FieldFact, MonthFacts, SapFact } from "@/lib/repReport/facts";
+import { changesOver, sellsForDistributor, vanOf } from "@/lib/repReport/assignments";
 import { visibility } from "@/lib/repReport/load";
 import { DATA_FEEDS, feedsForKey, powerQueryScript } from "@/lib/dataFeedScript";
 import { repFeedCsv, resolveRepFeedPeriod } from "@/lib/repReport/feed";
 import { REP_REPORT_FEEDS, REP_REPORT_PACK } from "@/lib/repReport/feedDefinitions";
-import { compareMetrics, coverageMetrics, salesMetrics, sumCompare } from "@/lib/repReport/metrics";
+import { compareMetrics, coverageMetrics, salesMetrics, sumCompare, sumTargets } from "@/lib/repReport/metrics";
 import { buildRoster, canonicalPrincipal, repKey, salesRepOf, type RosterEntry } from "@/lib/repReport/names";
 import { readRepReportQuery } from "@/lib/repReport/request";
 import { summarizeClasses, summarizeDays } from "@/lib/repReport/summary";
@@ -20,6 +21,10 @@ const roster = buildRoster([
   person({ employeeCode: "11", pineName: "Michael Mwendwa", sapName: "Van Ostrich", workGroup: "FSR" }),
   person({ employeeCode: "Tonny Juma", pineName: "Tonny Juma", sapName: "Tonny Juma" }),
   person({ employeeCode: "20", pineName: "Indirect Rep", sapName: "Admin Nairobi", salesRole: "Secondary Sales", absolutePrincipal: "Mars-Nairobi" }),
+  person({ employeeCode: "1037", pineName: "Derrick Mokaya", sapName: "Van Eagle", region: "Eastern" }),
+  person({ employeeCode: "474", pineName: "Risper Ondimu", sapName: "Risper Ondimu", workGroup: "KAMs" }),
+  person({ employeeCode: "1244", pineName: "Innocent Matara", sapName: "Innocent Matara" }),
+  person({ employeeCode: "1175", pineName: "Stella Kasyoka", sapName: "Stella Kasyoka", salesRole: "Secondary Sales", absolutePrincipal: "Weetabix-Nairobi" }),
   person({ employeeCode: "PFL031", pineName: "PFL031-ISAAC", sapName: "PFL031-ISAAC", absolutePrincipal: "EABL-Nyahururu" }),
 ]);
 
@@ -167,6 +172,68 @@ describe("report", () => {
   });
 });
 
+describe("reps the roster alone cannot place", () => {
+  const monthly = (month: string, over: Partial<MonthFacts>, more: Partial<BuildInput> = {}) => build({}, { facts: [facts({ month, ...over })], calendars: [monthCalendar(month, "2026-12-28", "2026-12-29")], ...more });
+  const line = (r: ReturnType<typeof build>, rep: string) => r.compare.find((c) => c.salesRep === rep);
+
+  it("moves a rep to the van on the day they started on it", () => {
+    const risper = { employeeCode: "474" };
+    expect([vanOf(risper, "2026-10-21"), vanOf(risper, "2026-10-22"), vanOf(risper, "2026-10"), vanOf(risper, "2026-11")]).toEqual([null, "Van Eagle", null, "Van Eagle"]);
+    expect([changesOver(risper, "2026-10"), changesOver(risper, "2026-11"), changesOver({ employeeCode: "1244" }, "2026-10")]).toEqual([true, false, false]);
+    expect(vanOf({ employeeCode: "631" }, "2026-11")).toBeNull();
+    expect([sellsForDistributor({ employeeCode: "1175" }), sellsForDistributor(risper), sellsForDistributor(null)]).toEqual([true, false, false]);
+  });
+  it("splits the month of the change by day, and loses or repeats nothing", () => {
+    const r = monthly("2026-10", {
+      sap: [sap({ date: "2026-10-05", salesperson: "Risper Ondimu", value: 700, cases: 7 }), sap({ date: "2026-10-28", salesperson: "Van Eagle", value: 500, cases: 5 })],
+      field: [
+        field({ rep: "Risper Ondimu", value: 1000, cases: 10, vanValue: 300, notInSapOrders: 1, notInSapValue: 50 }),
+        field({ rep: "Risper Ondimu", level: "day", date: "2026-10-05", value: 700, cases: 7, notInSapOrders: 1, notInSapValue: 50 }),
+        field({ rep: "Risper Ondimu", level: "day", date: "2026-10-22", value: 300, cases: 3, vanValue: 300 }),
+        field({ rep: "Derrick Mokaya", value: 250, cases: 2, vanValue: 250 }),
+        field({ rep: "Derrick Mokaya", level: "day", date: "2026-10-22", value: 250, cases: 2, vanValue: 250 }),
+      ],
+      visits: [{ system: "PINE", rep: "Risper Ondimu", date: "2026-10-05", outlets: 3, visits: 3 }, { system: "PINE", rep: "Risper Ondimu", date: "2026-10-22", outlets: 4, visits: 4 }],
+    }, { targets: [target({ month: "2026-10", userId: "474", repName: "Risper Ondimu", value: 1400 })] });
+    expect(line(r, "Risper Ondimu")).toMatchObject({ sfaValue: 700, sfaCases: 7, vanValue: 0, notInSapOrders: 1, notInSapValue: 50, sapValue: 700 });
+    expect(line(r, "Van Eagle")).toMatchObject({ sfaValue: 550, sfaCases: 5, vanValue: 550, sapValue: 500, reps: ["Derrick Mokaya", "Risper Ondimu"], mainLocation: "Eastern" });
+    expect(r.sales.find((s) => s.salesRep === "Risper Ondimu")).toMatchObject({ targetValue: 1400, targetedValue: 700 });
+    expect(r.sales.find((s) => s.salesRep === "Van Eagle")!.targetValue).toBeNull();
+    expect(r.coverage.find((c) => c.rep === "Risper Ondimu")).toMatchObject({ salesRep: "Risper Ondimu", value: 1000 });
+    expect(r.daily.filter((d) => d.date === "2026-10-22" && d.sfaValue > 0).map((d) => [d.salesRep, d.sfaValue])).toEqual([["Van Eagle", 550]]);
+    expect(r.dailyVisits.map((v) => [v.date, v.salesRep, v.visits])).toEqual([["2026-10-05", "Risper Ondimu", 3], ["2026-10-22", "Van Eagle", 4]]);
+  });
+  it("counts a whole month's sales, target and coverage on the van", () => {
+    const r = monthly("2026-11", { sap: [sap({ date: "2026-11-03", salesperson: "Van Falcon" })], field: [field({ rep: "Innocent Matara", value: 900, vanValue: 900 })] }, { targets: [target({ month: "2026-11", userId: "1244", repName: "Innocent Matara" })] });
+    expect(r.sales).toHaveLength(1);
+    expect(r.sales[0]).toMatchObject({ salesRep: "Van Falcon", group: "Van", userIds: ["1244"], targetValue: 2600, targetedValue: 1000 });
+    expect(r.coverage[0]).toMatchObject({ rep: "Innocent Matara", salesRep: "Van Falcon" });
+  });
+  it("adds up a van's day targets, spreading the month of a rep who has none", () => {
+    const of = (userId: string, repName: string, over: Partial<TargetLine> = {}) => target({ month: "2026-11", userId, repName, value: 2500, volume: 25, ...over });
+    const r = monthly("2026-11", {}, { targets: [of("1037", "Derrick Mokaya"), of("1037", "Derrick Mokaya", { lineItem: "DAILY", value: 120, volume: 1 }), of("474", "Risper Ondimu"), of("474", "Risper Ondimu", { lineItem: "DAILY", value: 0, volume: null })] });
+    expect(r.sales[0]).toMatchObject({ salesRep: "Van Eagle", targetValue: 5000, dailyTargetValue: 220, dailyTargetCases: 2 });
+  });
+  it("measures a distributor's rep on SFA sales, and keeps them out of the total", () => {
+    const weetabix = { principal: "Weetabix-Nairobi" };
+    const r = monthly("2026-11", {
+      sap: [sap({ ...weetabix, date: "2026-11-02", value: 600 })],
+      field: [field({ rep: "Stella Kasyoka", brand: "Weetabix", value: 400, cases: 4 }), field({ rep: "Stella Kasyoka", brand: "Weetabix", level: "day", date: "2026-11-02", value: 400, cases: 4 })],
+    }, { targets: [target({ ...weetabix, month: "2026-11", value: 1200 }), target({ ...weetabix, month: "2026-11", userId: "1175", repName: "Stella Kasyoka", value: 1000 })] });
+    const stella = r.sales.find((s) => s.salesRep === "Stella Kasyoka")!;
+    expect(stella).toMatchObject({ targetBasis: "SFA", actualValue: 0, targetedValue: 400, targetedCases: 4 });
+    expect(salesMetrics(stella, r.months[0])).toMatchObject({ valuePct: 40, valueGap: -600, projectedValue: 400 });
+    expect(sumTargets(r.sales)).toMatchObject({ targetValue: 1200, targetedValue: 600, valuePct: 50 });
+    expect(sumTargets(r.sales, "SFA")).toMatchObject({ targetValue: 1000, targetedValue: 400 });
+    expect(line(r, "Stella Kasyoka")).toMatchObject({ sfaValue: 0, indirectValue: 400 });
+    expect(summarizeDays(r, null)[0]).toMatchObject({ targetValue: 48, targetedValue: 600, sfaValue: 0 });
+    expect(summarizeDays(r, "Stella Kasyoka")[0]).toMatchObject({ targetValue: 40, targetedValue: 400, sfaValue: 400 });
+    const { csv } = repFeedCsv("sap-sfa-sales", r, ["Sales Rep (SAP)", "Actual Value", "Value Achieved %", "Target Measured On", "Value Counted To Target"], () => true)!;
+    expect(csv).toContain("Stella Kasyoka,0,40,SFA,400");
+    expect(csv).toContain("Angela Ngina,600,50,SAP,600");
+  });
+});
+
 describe("what a session sees", () => {
   const scope = { principals: ["Suntory-Nairobi"], normalizedNames: new Set(["tonny juma", "admin nairobi"]), teamLeaderId: "t", supervisorId: null } as never;
   it("keeps a team leader to their principals and reps, and off the shared office account", () => {
@@ -190,8 +257,8 @@ describe("what a session sees", () => {
 describe("ratios", () => {
   it("projects the month and what each day left must bring", () => {
     const c = { month: "2026-12", workingDays: 25, worked: 20, toGo: 5, inProgress: true };
-    expect(salesMetrics({ targetCases: 100, targetValue: 1000, targetedCases: 50, targetedValue: 700, actualValue: 700 }, c)).toMatchObject({ casesPct: 50, valuePct: 70, timePct: 80, neededPerDay: 60, projectedValue: 875, pace: "Behind" });
-    expect(salesMetrics({ targetCases: null, targetValue: null, targetedCases: null, targetedValue: null, actualValue: 7 }, c)).toMatchObject({ pace: "No target", neededPerDay: null });
+    expect(salesMetrics({ targetBasis: "SAP", targetCases: 100, targetValue: 1000, targetedCases: 50, targetedValue: 700, actualValue: 700 }, c)).toMatchObject({ casesPct: 50, valuePct: 70, timePct: 80, neededPerDay: 60, projectedValue: 875, pace: "Behind" });
+    expect(salesMetrics({ targetBasis: "SAP", targetCases: null, targetValue: null, targetedCases: null, targetedValue: null, actualValue: 7 }, c)).toMatchObject({ pace: "No target", neededPerDay: null });
   });
   it("divides lines and cases by the outlets that bought", () => {
     expect(coverageMetrics({ visited: 40, bought: 10, buyingCalls: 20, lines: 30, cases: 50, value: 5000 })).toEqual({ strikePct: 25, lppc: 3, lppcPerCall: 1.5, dropCases: 5, dropCasesPerCall: 2.5, dropValue: 500 });

@@ -2,6 +2,7 @@
 // Pure and client-safe: no keys are made or checked here (lib/dataFeeds.ts does that on the server).
 
 import { MAX_SINCE_DAYS } from "./feedSince";
+import { CUSTOMER_PERFORMANCE_FEED } from "@/lib/customerPerformance/definition";
 import { REP_REPORT_FEEDS } from "./repReport/feedDefinitions";
 
 export interface DataFeedDefinition {
@@ -42,6 +43,8 @@ export interface DataFeedDefinition {
   prefixSuppliers?: PrefixSupplier[];
   /** Comment lines added at the top of this feed's script. */
   scriptNotes?: string[];
+  /** Further lines of the script the user can edit, each sent as its own request parameter. A date is null until one is set, and then not sent. */
+  settings?: { name: string; param: string; type: "text" | "date"; value?: string; note: string }[];
 }
 
 export interface PrefixSupplier {
@@ -831,6 +834,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   UNILEVER_PRODUCTS_FEED,
   MARS_SALES_FEED,
   ...REP_REPORT_FEEDS,
+  CUSTOMER_PERFORMANCE_FEED,
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,
@@ -929,7 +933,10 @@ export function powerQueryScript(input: {
     `columns = Text.Combine(${suppliers ? "Requested" : "Columns"}, "|")`,
     byPrincipal ? `principals = Text.Combine(Principals, "|")` : null,
   ].filter(Boolean).join(", ");
-  const editable = [hasPeriod ? "Period" : null, byPrincipal ? "Principals" : null, "Columns", "Renames", suppliers ? "SupplierCodes" : null].filter(Boolean).join(", ");
+  const settings = feed.settings ?? [];
+  const texts = settings.filter((setting) => setting.type === "text").map((setting) => `, ${setting.param} = ${setting.name}`).join("");
+  const dates = settings.filter((setting) => setting.type === "date").map((setting) => ` & (if ${setting.name} = null then [] else [${mField(setting.param)} = Date.ToText(Date.From(${setting.name}), "yyyy-MM-dd", "en-US")])`).join("");
+  const editable = [hasPeriod ? "Period" : null, ...settings.map((setting) => setting.name), byPrincipal ? "Principals" : null, "Columns", "Renames", suppliers ? "SupplierCodes" : null].filter(Boolean).join(", ");
   const inc = feed.incremental;
   const typedList = `{${typed.join(", ")}}`;
   return [
@@ -945,6 +952,7 @@ export function powerQueryScript(input: {
     `let`,
     `    FeedKey = ${mText(input.key)},`,
     ...(hasPeriod ? [`    Period = ${mText(period)},`] : []),
+    ...settings.flatMap((setting) => [`    // ${setting.note}`, `    ${setting.name} = ${setting.type === "date" ? "null" : mText(setting.value ?? "")},`]),
     ...(byPrincipal ? [`    Principals = {${(input.principals ?? []).map(mText).join(", ")}},`] : []),
     `    Columns = {${columns.map(mText).join(", ")}},`,
     `    Renames = {${renamePairs.map(([from, to]) => `{${mText(from)}, ${mText(to)}}`).join(", ")}},`,
@@ -955,7 +963,7 @@ export function powerQueryScript(input: {
     `    Source = Csv.Document(`,
     `        Web.Contents(${mText(base)}, [`,
     `            RelativePath = ${mText(`api/feeds/${feed.id}`)},`,
-    `            Query = [${query}]${inc ? ` & (if Since = null then [] else [since = SinceText])` : ""},`,
+    `            Query = [${query}${texts}]${dates}${inc ? ` & (if Since = null then [] else [since = SinceText])` : ""},`,
     `            Headers = [${mField("X-Feed-Key")} = FeedKey],`,
     `            Timeout = #duration(0, 0, 10, 0)`,
     `        ]),`,

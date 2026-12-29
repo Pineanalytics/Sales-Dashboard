@@ -22,6 +22,10 @@ export interface MonthCalendar {
   inProgress: boolean;
 }
 
+/** What a target is measured on. SFA: reps selling a distributor's stock, which SAP invoiced to the distributor under another rep. Their
+ *  targets stay out of every total set against SAP, or that stock would count twice. */
+export type TargetBasis = "SAP" | "SFA";
+
 interface SalesRepFields {
   month: string;
   principal: string;
@@ -45,7 +49,8 @@ export interface SalesRow extends SalesRepFields {
   /** SAP invoices less credit notes, excluding VAT. */
   actualCases: number;
   actualValue: number;
-  /** The actual sales that have a target to answer to, null where there is none. Achievement uses these, so a total never sets every rep's
+  targetBasis: TargetBasis;
+  /** The sales, SAP's or the SFA's by `targetBasis`, that have a target to answer to, null where there is none. Achievement uses these, so a total never sets every rep's
    *  sales against the targets of a few. */
   targetedCases: number | null;
   targetedValue: number | null;
@@ -139,6 +144,9 @@ export interface DailyRow {
   principal: string;
   salesRep: string;
   targetValue: number | null;
+  targetBasis: TargetBasis;
+  /** Sales of an indirect team that day, in none of the SFA figures below. */
+  indirectValue: number;
   sapCases: number;
   sapValue: number;
   sfaCases: number | null;
@@ -229,7 +237,7 @@ export interface ClassSummary {
 export interface DaySummary {
   date: string;
   targetValue: number | null;
-  /** The SAP sales of the reps behind that target. */
+  /** The sales of the reps behind that target. */
   targetedValue: number | null;
   sapCases: number;
   sapValue: number;

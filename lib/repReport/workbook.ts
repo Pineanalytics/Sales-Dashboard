@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import ExcelJS from "exceljs";
 import { FONT, NAVY, NUMBER_FORMATS, excelDate, setTitle, stored, tableSheet, writeTable, type Cell, type Column } from "@/lib/excelTables";
 import { classColumns, columnContext, combine, combinedColumns, compareColumns, coverageColumns, dailyColumns, focusColumns, mergeKey, salesColumns, sum, type Combined } from "./columns";
-import { compareMetrics, pct, sumCompare } from "./metrics";
+import { compareMetrics, pct, sumCompare, sumTargets } from "./metrics";
 import type { CompareRow, MonthCalendar, RepReport, RepReportMeta, TargetLine } from "./types";
 
 export interface RepReportWorkbookInput {
@@ -81,18 +81,19 @@ export async function buildRepReportWorkbook({ report, meta, periodLabel, princi
       { header: "Days Worked", fmt: "int", value: (c) => c.worked },
       { header: "Days To Go", fmt: "int", value: (c) => c.toGo },
       { header: "Time Lapse", fmt: "pct", value: (c) => pct(c.worked, c.workingDays) },
-      { header: "Target Value", fmt: "money", width: 15, value: (c) => sum(inMonth(report.sales, c), (r) => r.targetValue) },
+      { header: "Target Value", fmt: "money", width: 15, value: (c) => sumTargets(inMonth(report.sales, c)).targetValue },
       { header: "SAP Actual Value", fmt: "money", width: 16, value: (c) => sum(inMonth(report.sales, c), (r) => r.actualValue) },
-      { header: "Value Achieved %", fmt: "pct", value: (c) => pct(sum(inMonth(report.sales, c), (r) => r.targetedValue), sum(inMonth(report.sales, c), (r) => r.targetValue)) },
+      { header: "Value Achieved %", fmt: "pct", value: (c) => sumTargets(inMonth(report.sales, c)).valuePct },
       { header: "SFA Value", fmt: "money", width: 15, value: (c) => sum(inMonth(report.compare, c), (r) => r.sfaValue) },
       { header: "SAP Less SFA", fmt: "money", width: 15, value: (c) => compareMetrics(sumCompare(inMonth(report.compare, c))).valueGap },
       { header: "SAP As % Of SFA", fmt: "pct", value: (c) => compareMetrics(sumCompare(inMonth(report.compare, c))).valuePct },
-    ], report.months, { note: "Value achieved counts only the sales reps who have a target. SAP less SFA counts only the principals an SFA holds that month." }).next;
+    ], report.months, { note: "Value achieved counts only the sales reps who have a target measured on SAP. SAP less SFA counts only the principals an SFA holds that month." }).next;
     const notes: string[] = [
       "SAP actual sales are invoices less credit notes, excluding VAT, on the invoice date. SFA sales are the orders and van sales in the reps' own systems, on the order date.",
       "EABL DMS prices include VAT. It is taken off here, so both sides exclude VAT. A line marked No SFA data has nothing to compare: EABL DMS, Leverage and DataEdge start in October 2026.",
-      "Vans: SAP invoices the stock issued to the van, not each sale, so a van is compared as a whole. Its two reps share one line.",
+      "Vans: SAP invoices the stock issued to the van, not each sale, so a van is compared as a whole. Its reps share one line.",
       "Indirect sales belong to secondary teams selling stock already invoiced to a distributor. They are shown and not compared.",
+      "Target Measured On SFA: reps selling a distributor's stock. SAP invoiced it to the distributor under another rep, so these reps are measured on their own SFA sales, and their targets are left out of the totals here so the stock does not count twice.",
       "Orders not in SAP are orders whose reference is on no SAP invoice yet.",
       "Coverage counts different outlets called on in the month, for all principals the rep sells. Productive outlets are the different outlets that bought the principal on the row.",
       "LPPC and drop size are per productive outlet, as in the Suntory dashboard. The per-call columns divide by buying calls instead.",
@@ -124,9 +125,10 @@ export async function buildRepReportWorkbook({ report, meta, periodLabel, princi
     const rows = combine(report);
     const columns = forExcel(combinedColumns());
     const s = (pick: (c: Combined) => number | null) => sum(rows, pick);
+    const targets = sumTargets(report.sales);
     tableSheet(wb, "Combined", "Combined: target, SAP actual, SFA sales and coverage", sub, columns, rows, {
       totals: total(columns, {
-        "Target Cases": s((c) => c.sales?.targetCases ?? null), "SAP Actual Cases": s((c) => c.sales?.actualCases ?? null), "Target Value": s((c) => c.sales?.targetValue ?? null), "SAP Actual Value": s((c) => c.sales?.actualValue ?? null),
+        "Target Cases": targets.targetCases, "SAP Actual Cases": s((c) => c.sales?.actualCases ?? null), "Target Value": targets.targetValue, "Cases Achieved %": targets.casesPct, "Value Achieved %": targets.valuePct, "Value Counted To Target": targets.targetedValue, "SAP Actual Value": s((c) => c.sales?.actualValue ?? null),
         "SFA Cases": s((c) => c.compare?.sfaCases ?? null), "SFA Value": s((c) => c.compare?.sfaValue ?? null), "SAP Less SFA": s((c) => (c.compare ? compareMetrics(c.compare).valueGap : null)),
       }),
     });
@@ -135,8 +137,9 @@ export async function buildRepReportWorkbook({ report, meta, periodLabel, princi
   // ---- 1. Sales vs Target ---------------------------------------------------------------------------------
   {
     const columns = forExcel(salesColumns(context));
+    const targets = sumTargets(report.sales);
     tableSheet(wb, "Sales vs Target", "Actual sales in SAP against target", sub, columns, report.sales, {
-      totals: total(columns, { "Target Cases": sum(report.sales, (r) => r.targetCases), "Actual Cases": sum(report.sales, (r) => r.actualCases), "Target Value": sum(report.sales, (r) => r.targetValue), "Actual Value": sum(report.sales, (r) => r.actualValue), "Cases Achieved %": pct(sum(report.sales, (r) => r.targetedCases), sum(report.sales, (r) => r.targetCases)), "Value Achieved %": pct(sum(report.sales, (r) => r.targetedValue), sum(report.sales, (r) => r.targetValue)) }),
+      totals: total(columns, { "Target Cases": targets.targetCases, "Actual Cases": sum(report.sales, (r) => r.actualCases), "Target Value": targets.targetValue, "Actual Value": sum(report.sales, (r) => r.actualValue), "Cases Achieved %": targets.casesPct, "Value Achieved %": targets.valuePct, "Cases Counted To Target": targets.targetedCases, "Value Counted To Target": targets.targetedValue }),
     });
   }
 

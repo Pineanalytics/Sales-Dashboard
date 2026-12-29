@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { periodLabelFor, triggerDownload } from "@/lib/reports/download";
-import { compareMetrics, pct, sumCompare } from "@/lib/repReport/metrics";
+import { compareMetrics, sumCompare, sumTargets } from "@/lib/repReport/metrics";
 import type { RepReportResponse } from "@/lib/repReport/types";
 import { useDashboardStore } from "@/lib/store";
 import { resolvePeriodMonths } from "@/lib/timeIntelligence";
@@ -73,7 +73,7 @@ export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
   const hasData = Boolean(data && (data.sales.length > 0 || data.compare.length > 0));
   const months = data?.months ?? [];
   const current = months.find((m) => m.inProgress);
-  const target = total(data?.sales ?? [], (r) => r.targetValue);
+  const targets = sumTargets(data?.sales ?? []);
   const leftOut = (data?.unmapped ?? []).filter((p) => p.principal === null);
   const sfa = total(data?.compare ?? [], (r) => r.sfaValue);
 
@@ -106,7 +106,7 @@ export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
         <div className={`flex flex-col gap-5 transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KpiCard size="fit" label="SAP actual sales" value={kes(total(data.sales, (r) => r.actualValue))} />
-            <KpiCard size="fit" accent="mission" label="Achieved against target" value={pctText(pct(total(data.sales, (r) => r.targetedValue), target))} sublabel={target ? `Target ${kes(target)}, for the reps who have one` : "No targets loaded for this selection"} />
+            <KpiCard size="fit" accent="mission" label="Achieved against target" value={pctText(targets.valuePct)} sublabel={targets.targetValue ? `Target ${kes(targets.targetValue)}, for the reps who have one` : "No targets loaded for this selection"} />
             <KpiCard size="fit" accent="coverage" label="SFA sales" value={kes(sfa)} sublabel="Orders and van sales" />
             <KpiCard size="fit" accent="growth" label="SAP as a share of SFA" value={pctText(compareMetrics(sumCompare(data.compare)).valuePct)} sublabel={`${count(total(data.compare, (r) => r.notInSapOrders))} orders not in SAP yet`} />
           </div>
@@ -138,7 +138,7 @@ export function RepReportView({ canLoadTargets }: { canLoadTargets: boolean }) {
               }
             >
               <DailyTable rows={data.daily} />
-              <Note>Value % counts only the SAP sales of reps who have a target. Calls made are the reps&apos; whole day, whatever the principal.</Note>
+              <Note>Value % counts only the sales of reps who have a target. A rep selling a distributor&apos;s stock is measured on SFA sales, and only when chosen here. Calls made are the reps&apos; whole day, whatever the principal.</Note>
             </Panel>
           ) : null}
           {data.unmapped.length > 0 ? (
