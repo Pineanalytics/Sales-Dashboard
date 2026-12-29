@@ -6,6 +6,7 @@ import {
   EABL_TIMESTAMP_COLUMNS,
   EABL_TIMESTAMPS_FEED,
   MARS_SALES_COLUMNS,
+  MARS_SALES_DETAIL,
   MARS_SALES_FEED,
   OUTLET_MASTER_FEED,
   parseFeedColumns,
@@ -37,7 +38,7 @@ import { eablTimestampCsv, loadEablTimestampRows, resolveEablTimestampPeriod } f
 import { verifyFeedKey } from "@/lib/dataFeeds";
 import { parseSince, sinceWindow } from "@/lib/feedSince";
 import { MARS_SALES_BUILDERS } from "@/lib/marsPineSales";
-import { openMarsPineSales } from "@/lib/marsPineSalesFeed";
+import { marsSalesDetail, openMarsPineSales } from "@/lib/marsPineSalesFeed";
 import { csvByMonth } from "@/lib/feedStream";
 import { oneAtATime } from "@/lib/outletUniverse/exportQueue";
 import { loadFrequencyReport, resolveFrequencyPeriod, type FrequencyReport } from "@/lib/outletUniverse/frequency";
@@ -150,8 +151,9 @@ async function productMasterData(): Promise<ProductMasterData> {
  *  - eabl-timestamps: every EABL DMS call (EablCall) in ?period=last30 (default), month, last90 or ytd, one row per customer visit with check-in/out.
  *  - unilever-products: Unilever's own SKU list from Centegy as the Sales & Returns sync stores it (lib/unileverProductList.ts), one row per SKU,
  *    no period; its sales columns cover the last 90 days.
- *  - mars-sales: Mars sales from Pine as the mars-pine-sales job stores them (lib/marsPineSales.ts), one row per customer and month, for
- *    ?period=2025-2026 (calendar years, the default), 2026 or 2025; with "mars-" in front, the Mars fiscal years.
+ *  - mars-sales: Mars sales from Pine as the mars-pine-sales job stores them (lib/marsPineSales.ts), for ?period=2025-2026 (calendar years,
+ *    the default), 2026 or 2025; with "mars-" in front, the Mars fiscal years. One row per customer, month and Mars period, and by
+ *    ?detail=Product or Category per item or category; without it, all items together.
  *  - sap-sfa-combined, -sales, -coverage, -compare, -daily, -classes, -focus: the SAP vs SFA report (lib/repReport), one table each, for
  *    ?period=month (default), lastmonth, last3, last6, ytd or last12.
  *  - customer-performance: SAP sales by customer, with the SFA customer joined to its SAP account (lib/customerPerformance), for ?period=month
@@ -227,9 +229,11 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const refused = singlePrincipal("mars");
       if (refused) return refused;
       const columns = parseFeedColumns(params.get("columns"), MARS_SALES_COLUMNS, feed.defaultColumns);
-      const data = await openMarsPineSales(period);
+      const detail = marsSalesDetail(params.get("detail"));
+      if (!detail) return NextResponse.json({ error: `Detail must be one of: ${MARS_SALES_DETAIL.join(", ")}.` }, { status: 400 });
+      const data = await openMarsPineSales(period, detail);
       if (!data.syncedAt) return NextResponse.json({ error: "Mars sales have not been loaded yet (mars-pine-sales job)." }, { status: 503 });
-      const body = csvByMonth(data.months(), csvHeader(columns, MARS_SALES_BUILDERS), (rows) => csvRows(rows, columns, MARS_SALES_BUILDERS), feed.id);
+      const body = csvByMonth(data.batches(), csvHeader(columns, MARS_SALES_BUILDERS), (rows) => csvRows(rows, columns, MARS_SALES_BUILDERS), feed.id);
       return csvStreamResponse(body, data.label, data.syncedAt.toISOString());
     }
     if (REP_REPORT_PACK.bundle!.includes(feed.id)) {

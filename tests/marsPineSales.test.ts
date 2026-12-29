@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MARS_SALES_COLUMNS, MARS_SALES_FEED, powerQueryScript } from "@/lib/dataFeedScript";
-import { channelGroup, gramsPerUnit, mainRegion, MARS_SALES_BUILDERS, marsYear, summarizeMarsLines, tradeChannel, type MarsLine, type MarsLookups } from "@/lib/marsPineSales";
+import { channelGroup, gramsPerUnit, mainRegion, MARS_SALES_BUILDERS, marsPeriod, marsYear, summarizeMarsLines, tradeChannel, type MarsLine, type MarsLookups } from "@/lib/marsPineSales";
 
 const lookups: MarsLookups = {
   users: new Map([
@@ -11,8 +11,8 @@ const lookups: MarsLookups = {
   ]),
   outlets: new Map([[500, { name: "Shop A", type: "Kiosk", channel: "retail", region: "Jericho", territory: "Jericho", location: "Stage", active: false }]]),
   products: new Map([
-    [1, { name: "JCY FRT Orig (1.2gx10P)x30x8", scale: 360, unitsPerCase: 8 }],
-    [2, { name: "ORBIT 1 Tab Peppermint 1.7gx50x20", scale: 1.7, unitsPerCase: 20 }],
+    [1, { code: "MARS0007", name: "JCY FRT Orig (1.2gx10P)x30x8", category: "10P", brand: "JCY", ssuPerUnit: 2, scale: 360, unitsPerCase: 8 }],
+    [2, { code: "MARS0019", name: "ORBIT 1 Tab Peppermint 1.7gx50x20", category: "Orbit", brand: "Orbit", ssuPerUnit: 0.6, scale: 1.7, unitsPerCase: 20 }],
   ]),
 };
 const line = (over: Partial<MarsLine> = {}): MarsLine => ({ day: "2026-03-05", saleType: "Van sale", customerId: 500, userId: 10, productId: 1, qty: 16, price: 100, ...over });
@@ -20,6 +20,10 @@ const line = (over: Partial<MarsLine> = {}): MarsLine => ({ day: "2026-03-05", s
 describe("Mars Pine sales", () => {
   it("starts each Mars year on its Sunday", () => {
     expect([marsYear("2024-12-28"), marsYear("2024-12-29"), marsYear("2025-12-27"), marsYear("2025-12-28"), marsYear("2027-01-02"), marsYear("2027-01-03")]).toEqual([null, 2025, 2025, 2026, 2026, 2027]);
+  });
+
+  it("gives each Mars period four weeks, and the last one of 2026 five", () => {
+    expect(["2024-12-28", "2024-12-29", "2025-01-25", "2025-01-26", "2025-12-27", "2025-12-28", "2026-03-31", "2026-11-28", "2026-11-29", "2026-12-27", "2027-01-02", "2027-01-03", "2027-01-31"].map(marsPeriod)).toEqual([null, 1, 1, 2, 13, 1, 4, 12, 13, 13, 13, 1, 2]);
   });
 
   it("weighs a unit by the box for Orbit, whose Pine weight is one tablet or pack", () => {
@@ -40,11 +44,18 @@ describe("Mars Pine sales", () => {
     expect(rows.map((row) => [MARS_SALES_BUILDERS["Main Region"](row), MARS_SALES_BUILDERS.Region(row)])).toEqual([["Nairobi", "Jericho"], ["Central", "Jericho"]]);
   });
 
-  it("nets returns, converts to cases and kg, and keeps a deactivated shop's sales", () => {
+  it("nets returns, converts to cases, SSU and kg by item, and keeps a deactivated shop's sales", () => {
     const rows = summarizeMarsLines([line(), line({ qty: -8 }), line({ productId: 2, qty: 40, price: 10 })], lookups);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ year: 2026, month: 3, marsYear: 2026, outletStatus: "Inactive", channel: "Small retailers", units: 48, cases: 3, revenue: 1200 });
-    expect(rows[0].volumeKg).toBeCloseTo((8 * 360 + 40 * 85) / 1000);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ year: 2026, month: 3, marsYear: 2026, marsPeriod: 3, outletStatus: "Inactive", channel: "Small retailers", itemCode: "MARS0007", category: "10P", brand: "JCY", units: 8, cases: 1, ssu: 16, revenue: 800 });
+    expect(rows[0].volumeKg).toBeCloseTo((8 * 360) / 1000);
+    expect(rows[1]).toMatchObject({ itemCode: "MARS0019", category: "Orbit", units: 40, cases: 2, ssu: 24, revenue: 400 });
+    expect(rows[1].volumeKg).toBeCloseTo((40 * 85) / 1000);
+  });
+
+  it("splits a month that crosses two Mars periods", () => {
+    const rows = summarizeMarsLines([line({ day: "2026-03-21" }), line({ day: "2026-03-22" })], lookups);
+    expect(rows.map((row) => [row.month, MARS_SALES_BUILDERS["Mars Period"](row)])).toEqual([[3, "P03"], [3, "P04"]]);
   });
 
   it("leaves out other teams, excluded accounts, other products and dates before Mars 2025", () => {
@@ -63,6 +74,9 @@ describe("Mars Pine sales", () => {
     const script = powerQueryScript({ baseUrl: "https://pinefrostdb.com", feed: MARS_SALES_FEED, key: "pfk_x" });
     expect(script).toContain('RelativePath = "api/feeds/mars-sales",');
     expect(script).toContain('Period = "2025-2026",');
+    expect(script).toContain('Detail = "Product",');
+    expect(script).toContain("Timeout = #duration(0, 0, 40, 0)");
+    expect(script).toContain("detail = Detail");
     expect(script).toContain("Add this data to the Data Model");
     expect(script).not.toContain("Principals");
   });

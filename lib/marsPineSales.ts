@@ -1,4 +1,4 @@
-// Mars sales from Pine by month and customer, for the "Mars Sales (Pine)" data feed. The rules are those of the Mars raw data extract
+// Mars sales from Pine by month, customer and item, for the "Mars Sales (Pine)" data feed. The rules are those of the Mars raw data extract
 // (05_mars_raw_data_periodic.sql): products whose SKU code contains MAR; van sales and orders, less their returns; value is price x
 // quantity, excluding VAT; reps in the DSR, MBSR, TDR and KAMs groups. Unlike that extract, a shop since deactivated keeps its sales
 // (Outlet Status says which). Pure: shared by the sync job (scripts/db-bridge/mars-pine-sales) and the feed.
@@ -21,6 +21,14 @@ export const MARS_CALENDAR_START = "2024-12-29";
 
 export function marsYear(day: string): number | null {
   return MARS_YEAR_STARTS.find(([start]) => day >= start)?.[1] ?? null;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The Mars period, 1 to 13: four weeks each from the start of the Mars year. In a 53-week year (2026) the last one takes the extra week. */
+export function marsPeriod(day: string): number | null {
+  const start = MARS_YEAR_STARTS.find(([from]) => day >= from)?.[0];
+  return start ? Math.min(13, Math.floor((Date.parse(day) - Date.parse(start)) / DAY_MS / 28) + 1) : null;
 }
 
 /** Direct: Pinefrost's own selling teams (DSR, KAMs). Indirect: the MBSR and TDR teams, as the Mars extract labels them. */
@@ -75,7 +83,13 @@ export interface MarsOutlet {
   active: boolean;
 }
 export interface MarsProduct {
+  code: string;
   name: string;
+  /** Big G, 4P, 2P, 10P or Orbit. */
+  category: string;
+  brand: string;
+  /** Mars's standard sales units (SSU) in one unit sold, as the Mars KPI report converts them; 0 when the product has no factor. */
+  ssuPerUnit: number;
   scale: number;
   unitsPerCase: number;
 }
@@ -102,6 +116,7 @@ export interface MarsSaleRow {
   year: number;
   month: number;
   marsYear: number;
+  marsPeriod: number;
   saleType: string;
   salesTeam: string;
   stockpoint: string;
@@ -116,15 +131,20 @@ export interface MarsSaleRow {
   territory: string;
   location: string;
   outletStatus: string;
+  itemCode: string;
+  itemName: string;
+  category: string;
+  brand: string;
   units: number;
   cases: number;
+  ssu: number;
   volumeKg: number;
   revenue: number;
 }
 
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
 
-/** Sums lines to one row per calendar month, Mars year, sale type, team, stockpoint, main region and customer. Lines outside the Mars calendar, of
+/** Sums lines to one row per calendar month, Mars year and period, sale type, team, stockpoint, main region, customer and item. Lines outside the Mars calendar, of
  *  another principal's product, or by a user the extract leaves out, are dropped. */
 export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLookups): MarsSaleRow[] {
   const rows = new Map<string, MarsSaleRow>();
@@ -132,11 +152,12 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
     const product = lookups.products.get(line.productId);
     const user = lookups.users.get(line.userId);
     const fiscal = marsYear(line.day);
-    if (!product || !user || !fiscal || !line.qty) continue;
+    const period = marsPeriod(line.day);
+    if (!product || !user || !fiscal || !period || !line.qty) continue;
     if (MARS_EXCLUDED_USERS.has(line.userId) || user.category !== REP_CATEGORY || !MARS_TEAMS.includes(user.salesTeam)) continue;
     const year = Number(line.day.slice(0, 4));
     const month = Number(line.day.slice(5, 7));
-    const key = [year, month, fiscal, line.saleType, user.salesTeam, user.stockpoint, mainRegion(user.region), line.customerId].join("|");
+    const key = [year, month, fiscal, period, line.saleType, user.salesTeam, user.stockpoint, mainRegion(user.region), line.customerId, product.code].join("|");
     let row = rows.get(key);
     if (!row) {
       const outlet = lookups.outlets.get(line.customerId);
@@ -144,6 +165,7 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
         year,
         month,
         marsYear: fiscal,
+        marsPeriod: period,
         saleType: line.saleType,
         salesTeam: user.salesTeam,
         stockpoint: user.stockpoint,
@@ -158,8 +180,13 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
         territory: outlet?.territory ?? "",
         location: outlet?.location ?? "",
         outletStatus: !outlet ? "Not in Pine" : outlet.active ? "Active" : "Inactive",
+        itemCode: product.code,
+        itemName: product.name,
+        category: product.category,
+        brand: product.brand,
         units: 0,
         cases: 0,
+        ssu: 0,
         volumeKg: 0,
         revenue: 0,
       };
@@ -167,10 +194,11 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
     }
     row.units += line.qty;
     row.cases += product.unitsPerCase > 0 ? line.qty / product.unitsPerCase : 0;
+    row.ssu += line.qty * product.ssuPerUnit;
     row.volumeKg += (line.qty * gramsPerUnit(product.name, product.scale)) / 1000;
     row.revenue += line.qty * line.price;
   }
-  return [...rows.values()].map((row) => ({ ...row, units: round(row.units, 3), cases: round(row.cases, 4), volumeKg: round(row.volumeKg, 4), revenue: round(row.revenue, 2) }));
+  return [...rows.values()].map((row) => ({ ...row, units: round(row.units, 3), cases: round(row.cases, 4), ssu: round(row.ssu, 4), volumeKg: round(row.volumeKg, 4), revenue: round(row.revenue, 2) }));
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -181,6 +209,7 @@ export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | 
   Month: (r) => MONTHS[r.month - 1],
   "Month Start": (r) => `${r.year}-${String(r.month).padStart(2, "0")}-01`,
   "Mars Year": (r) => r.marsYear,
+  "Mars Period": (r) => (r.marsPeriod ? `P${String(r.marsPeriod).padStart(2, "0")}` : ""),
   "Sales Type": (r) => r.saleType,
   "Sales Level": (r) => salesLevel(r.salesTeam),
   "Sales Team": (r) => r.salesTeam,
@@ -196,8 +225,13 @@ export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | 
   Territory: (r) => r.territory,
   Location: (r) => r.location,
   "Outlet Status": (r) => r.outletStatus,
+  Category: (r) => r.category,
+  Brand: (r) => r.brand,
+  "Item Code": (r) => r.itemCode,
+  Item: (r) => r.itemName,
   Units: (r) => r.units,
   Cases: (r) => r.cases,
+  SSU: (r) => r.ssu,
   "Volume (kg)": (r) => r.volumeKg,
   "Revenue (KES)": (r) => r.revenue,
 };
