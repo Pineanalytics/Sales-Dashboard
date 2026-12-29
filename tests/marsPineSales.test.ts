@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MARS_SALES_COLUMNS, MARS_SALES_FEED, powerQueryScript } from "@/lib/dataFeedScript";
-import { channelGroup, gramsPerUnit, mainRegion, MARS_SALES_BUILDERS, marsPeriod, marsYear, summarizeMarsLines, tradeChannel, type MarsLine, type MarsLookups } from "@/lib/marsPineSales";
+import { channelGroup, gramsPerUnit, mainRegion, MARS_SALES_BUILDERS, marsCustomerTiers, marsPeriod, marsYear, summarizeMarsLines, tradeChannel, type MarsLine, type MarsLookups } from "@/lib/marsPineSales";
 
 const lookups: MarsLookups = {
   users: new Map([
@@ -67,6 +67,16 @@ describe("Mars Pine sales", () => {
     expect(rows).toHaveLength(5);
   });
 
+  it("tiers customers by share of sales, separately for each level and year", () => {
+    const sales = (level: string, year: number, revenues: number[]) => revenues.map((revenue, i) => ({ year, level, customerId: String(i + 1), revenue }));
+    const tiers = marsCustomerTiers([...sales("Direct", 2026, [15, 40, 20, 15, 10, -5]), ...sales("Indirect", 2026, [1, 3]), ...sales("Direct", 2025, [100])], { gold: 50, silver: 30 });
+    // 40 and 20 reach 50% (the second one crosses the line), the first 15 starts at 60%, the next at 75%, 10 at 90%.
+    expect(["2", "3", "1", "4", "5", "6"].map((id) => tiers.get(`2026|Direct|${id}`))).toEqual([
+      { tier: "Gold", rank: 1 }, { tier: "Gold", rank: 2 }, { tier: "Silver", rank: 3 }, { tier: "Silver", rank: 4 }, { tier: "Bronze", rank: 5 }, { tier: "Bronze", rank: 6 },
+    ]);
+    expect([tiers.get("2026|Indirect|2"), tiers.get("2026|Indirect|1"), tiers.get("2025|Direct|1")]).toEqual([{ tier: "Gold", rank: 1 }, { tier: "Silver", rank: 2 }, { tier: "Gold", rank: 1 }]);
+  });
+
   it("builds every column the feed offers, and the script says how to load it", () => {
     expect(Object.keys(MARS_SALES_BUILDERS)).toEqual(MARS_SALES_COLUMNS);
     const [row] = summarizeMarsLines([line({ userId: 11 })], lookups);
@@ -76,7 +86,7 @@ describe("Mars Pine sales", () => {
     expect(script).toContain('Period = "2025-2026",');
     expect(script).toContain('Detail = "Product",');
     expect(script).toContain("Timeout = #duration(0, 0, 40, 0)");
-    expect(script).toContain("detail = Detail");
+    expect(script).toContain("detail = Detail, gold = GoldShare, silver = SilverShare");
     expect(script).toContain("Add this data to the Data Model");
     expect(script).not.toContain("Principals");
   });

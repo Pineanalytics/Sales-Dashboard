@@ -201,10 +201,62 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
   return [...rows.values()].map((row) => ({ ...row, units: round(row.units, 3), cases: round(row.cases, 4), ssu: round(row.ssu, 4), volumeKg: round(row.volumeKg, 4), revenue: round(row.revenue, 2) }));
 }
 
+/** The shares of a level's sales that make its Gold and Silver customers, in percent; Bronze is the rest. */
+export interface MarsTierShares {
+  gold: number;
+  silver: number;
+}
+
+/** One customer's net sales in one year at one sales level. */
+export interface MarsCustomerSales {
+  year: number;
+  level: string;
+  customerId: string;
+  revenue: number;
+}
+
+export interface MarsCustomerTier {
+  tier: "Gold" | "Silver" | "Bronze";
+  rank: number;
+}
+
+export const marsTierKey = (year: number, level: string, customerId: string) => `${year}|${level}|${customerId}`;
+
+/** Ranks customers by sales within each year and level: Gold are the biggest ones that together make the first `gold` percent, Silver those who
+ *  make the next `silver` percent, Bronze the rest. The customer who crosses a line belongs to the tier above it. */
+export function marsCustomerTiers(sales: MarsCustomerSales[], shares: MarsTierShares): Map<string, MarsCustomerTier> {
+  const groups = new Map<string, MarsCustomerSales[]>();
+  for (const row of sales) {
+    const key = `${row.year}|${row.level}`;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const tiers = new Map<string, MarsCustomerTier>();
+  for (const group of groups.values()) {
+    group.sort((a, b) => b.revenue - a.revenue || a.customerId.localeCompare(b.customerId));
+    const total = group.reduce((sum, row) => sum + Math.max(0, row.revenue), 0);
+    let before = 0;
+    group.forEach((row, index) => {
+      const share = total > 0 ? (before / total) * 100 : 100;
+      const tier = row.revenue <= 0 ? "Bronze" : share < shares.gold ? "Gold" : share < shares.gold + shares.silver ? "Silver" : "Bronze";
+      tiers.set(marsTierKey(row.year, row.level, row.customerId), { tier, rank: index + 1 });
+      before += Math.max(0, row.revenue);
+    });
+  }
+  return tiers;
+}
+
+/** A row as the feed sends it: with the customer's tier when the script asks for it. */
+export interface MarsFeedRow extends MarsSaleRow {
+  customerTier?: string;
+  customerRank?: number;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** The feed's columns, by name (lib/dataFeedScript.ts MARS_SALES_COLUMNS lists them in order). */
-export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | number> = {
+export const MARS_SALES_BUILDERS: Record<string, (row: MarsFeedRow) => string | number> = {
   Year: (r) => r.year,
   Month: (r) => MONTHS[r.month - 1],
   "Month Start": (r) => `${r.year}-${String(r.month).padStart(2, "0")}-01`,
@@ -217,6 +269,8 @@ export const MARS_SALES_BUILDERS: Record<string, (row: MarsSaleRow) => string | 
   "Customer ID": (r) => r.customerId,
   "Customer Name": (r) => r.customerName,
   "Customer Type": (r) => r.customerType,
+  "Customer Tier": (r) => r.customerTier ?? "",
+  "Customer Rank": (r) => r.customerRank ?? "",
   Channel: (r) => r.channel,
   "Trade Channel": (r) => r.tradeChannel,
   "Pine Channel": (r) => r.pineChannel,

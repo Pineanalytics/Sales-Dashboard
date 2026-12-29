@@ -3,7 +3,7 @@
 import { Prisma } from "@prisma/client";
 import { MARS_SALES_DETAIL } from "@/lib/dataFeedScript";
 import { prisma } from "@/lib/db";
-import type { MarsSaleRow } from "@/lib/marsPineSales";
+import { marsCustomerTiers, marsTierKey, salesLevel, type MarsCustomerSales, type MarsCustomerTier, type MarsFeedRow, type MarsSaleRow, type MarsTierShares } from "@/lib/marsPineSales";
 import { reading } from "@/lib/repReport/facts";
 
 export type MarsSalesDetail = (typeof MARS_SALES_DETAIL)[number];
@@ -20,6 +20,13 @@ export function marsSalesPeriod(period: string): { where: { year: { in: number[]
 export function marsSalesDetail(value: string | null): MarsSalesDetail | null {
   const asked = value?.trim().toLowerCase();
   return asked ? MARS_SALES_DETAIL.find((detail) => detail.toLowerCase() === asked) ?? null : "Customer";
+}
+
+/** The Gold and Silver shares a script asks for (50 and 30 when it sends none), or null when they are not percentages that fit in 100. */
+export function marsTierShares(gold: string | null, silver: string | null): MarsTierShares | null {
+  const percent = (value: string | null, fallback: number) => (value?.trim() ? Number(value.replace("%", "")) : fallback);
+  const shares = { gold: percent(gold, 50), silver: percent(silver, 30) };
+  return shares.gold > 0 && shares.silver >= 0 && shares.gold + shares.silver <= 100 ? shares : null;
 }
 
 const MEASURES = ["units", "cases", "ssu", "volumeKg", "revenue"] as const;
@@ -43,23 +50,56 @@ function selectList(detail: MarsSalesDetail): { fields: Prisma.Sql; groupBy: Pri
   };
 }
 
-export async function openMarsPineSales(period: string, detail: MarsSalesDetail): Promise<{ label: string; syncedAt: Date | null; batches: () => AsyncGenerator<MarsSaleRow[]> }> {
+/** Each customer's tier by year (the Mars year for a Mars period) and sales level. */
+async function loadTiers(mars: boolean, years: number[], shares: MarsTierShares): Promise<Map<string, MarsCustomerTier>> {
+  const yearColumn = Prisma.raw(mars ? `"marsYear"` : "year");
+  const rows = await reading(
+    (db) => db.$queryRaw<{ year: number; salesTeam: string; customerId: string; revenue: number }[]>(Prisma.sql`
+      SELECT ${yearColumn} AS year, "salesTeam", "customerId", SUM(revenue)::float8 AS revenue FROM "MarsPineSale" WHERE ${yearColumn} = ANY(${years}) GROUP BY 1, 2, 3`),
+    { parallel: false }
+  );
+  const sales = new Map<string, MarsCustomerSales>();
+  for (const { year, salesTeam, customerId, revenue } of rows) {
+    const level = salesLevel(salesTeam);
+    const key = marsTierKey(year, level, customerId);
+    const known = sales.get(key);
+    if (known) known.revenue += revenue;
+    else sales.set(key, { year, level, customerId, revenue });
+  }
+  return marsCustomerTiers([...sales.values()], shares);
+}
+
+/** `shares` = null when the script asks for no tier column: ranking every customer is then skipped. */
+export async function openMarsPineSales(
+  period: string,
+  detail: MarsSalesDetail,
+  shares: MarsTierShares | null = null
+): Promise<{ label: string; syncedAt: Date | null; batches: () => AsyncGenerator<MarsFeedRow[]> }> {
   const { where, mars, years, name: periodName } = marsSalesPeriod(period);
   const [stored, latest] = await Promise.all([
     prisma.marsPineSale.groupBy({ by: ["year", "month"], where, orderBy: [{ year: "asc" }, { month: "asc" }] }),
     prisma.marsPineSale.aggregate({ where, _max: { syncedAt: true } }),
   ]);
   const { fields, groupBy } = selectList(detail);
-  async function* batches() {
+  async function* batches(): AsyncGenerator<MarsFeedRow[]> {
+    const tiers = shares && stored.length ? await loadTiers(mars, years, shares) : null;
     for (const { year, month } of stored) {
       for (let part = 0; part < PARTS; part += 1) {
-        yield await reading(
+        const rows: MarsFeedRow[] = await reading(
           (db) => db.$queryRaw<MarsSaleRow[]>(Prisma.sql`
             SELECT ${fields} FROM "MarsPineSale"
             WHERE year = ${year} AND month = ${month} ${mars ? Prisma.sql`AND "marsYear" = ANY(${years})` : Prisma.empty} AND (hashtext("customerId") & ${PARTS - 1}) = ${part}
             GROUP BY ${groupBy}`),
           { parallel: false }
         );
+        if (tiers) {
+          for (const row of rows) {
+            const found = tiers.get(marsTierKey(mars ? row.marsYear : row.year, salesLevel(row.salesTeam), row.customerId));
+            row.customerTier = found?.tier;
+            row.customerRank = found?.rank;
+          }
+        }
+        yield rows;
       }
     }
   }

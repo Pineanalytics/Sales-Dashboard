@@ -44,14 +44,31 @@ describe("/api/feeds/mars-sales", () => {
     expect(queries()[0].text).toMatch(/GROUP BY .*"category", "brand", "itemCode", "itemName"/);
 
     prismaMock.$queryRaw.mockClear();
-    await (await get("?detail=category")).text();
+    await (await get("?detail=category&columns=Category|SSU")).text();
     expect(queries()[0].text).toMatch(/'' AS "itemCode"/);
     expect(queries()[0].text).toMatch(/"outletStatus", "category"$/);
     expect((await get("?detail=Outlet")).status).toBe(400);
   });
 
+  it("adds the customer's tier at the row's own sales level, by the shares asked for", async () => {
+    const lines = prismaMock.$queryRaw.getMockImplementation()!;
+    prismaMock.$queryRaw.mockImplementation(async (sql) =>
+      sql.sql.includes("::float8 AS revenue FROM") && !sql.sql.includes("hashtext")
+        ? [{ year: 2026, salesTeam: "DSR", customerId: "500", revenue: 30 }, { year: 2026, salesTeam: "KAMs", customerId: "501", revenue: 70 }, { year: 2026, salesTeam: "TDR", customerId: "500", revenue: 5 }]
+        : lines(sql));
+    const first = async (query: string) => (await (await get(query)).text()).split(/\r?\n/)[1];
+    expect(await first("?columns=Sales Level|Customer ID|Customer Tier|Customer Rank")).toBe("Direct,500,Silver,2");
+    expect(await first("?columns=Customer Tier&gold=80&silver=10")).toBe("Gold");
+    expect((await get("?columns=Customer Tier&gold=80&silver=30")).status).toBe(400);
+    expect((await get("?gold=most")).status).toBe(400);
+
+    prismaMock.$queryRaw.mockClear();
+    await first("?columns=Customer ID");
+    expect(queries().every((query) => query.text.includes("hashtext"))).toBe(true);
+  });
+
   it("gives a script made before the Detail setting one line per customer", async () => {
-    await (await get("")).text();
+    await (await get("?columns=Customer ID")).text();
     expect(queries()[0].text).toMatch(/"outletStatus"$/);
   });
 
