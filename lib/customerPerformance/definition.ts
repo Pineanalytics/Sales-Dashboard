@@ -70,7 +70,7 @@ export const CUSTOMER_PERFORMANCE_FEED: DataFeedDefinition = {
   ],
   scriptNotes: [
     "Size: Day and Product give about 110,000 rows a month, and an Excel sheet holds 1,048,576. For a long range use GroupBy = \"Month\" or Detail = \"Principal\", or load to the Data Model.",
-    "Sales Role is the SAP salesperson's role on the dashboard's roster. The office accounts (Admin Nairobi) are Primary there; a salesperson not on the roster counts as Primary.",
+    "Sales Role is the SAP salesperson's role on the dashboard's roster. Admin Nairobi and Isabellah Nderitu always count as Primary (direct sales), and so does a salesperson not on the roster.",
     "Values are KES excluding VAT, invoices less credit notes, as SAP invoiced them.",
     "Customer = one shop, whichever systems and SAP accounts it buys through. Customer Group = one owner: the shops billed to one SAP account, or sharing a phone number and name.",
     "Name Check = \"Different name\" marks an SFA customer invoiced on another customer's SAP account: worth correcting at the source.",
