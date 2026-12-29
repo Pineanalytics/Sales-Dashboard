@@ -45,6 +45,9 @@ import { parseOutletFilters } from "@/lib/outletUniverse/query";
 import { itemPrincipal, loadProductMasterData, productMasterCsv, type ProductMasterData } from "@/lib/productMasterFeed";
 import { allowedPrincipalKeys, principalAllowed, principalKeys } from "@/lib/feedPrincipals";
 import { repFeedCsv, resolveRepFeedPeriod } from "@/lib/repReport/feed";
+import { customerCsv, parseCustomerRequest } from "@/lib/customerPerformance/build";
+import { CUSTOMER_COLUMNS, CUSTOMER_PERFORMANCE_FEED } from "@/lib/customerPerformance/definition";
+import { openCustomerPerformance } from "@/lib/customerPerformance/load";
 import { REP_REPORT_PACK } from "@/lib/repReport/feedDefinitions";
 import { loadRepReportForFeed } from "@/lib/repReport/load";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
@@ -181,6 +184,9 @@ function csvByMonth<T>(months: AsyncGenerator<T[]>, header: string, rowsText: (r
  *    ?period=2025-2026 (calendar years, the default), 2026 or 2025; with "mars-" in front, the Mars fiscal years.
  *  - sap-sfa-combined, -sales, -coverage, -compare, -daily, -classes, -focus: the SAP vs SFA report (lib/repReport), one table each, for
  *    ?period=month (default), lastmonth, last3, last6, ytd or last12.
+ *  - customer-performance: SAP sales by customer, with the SFA customer joined to its SAP account (lib/customerPerformance), for ?period=month
+ *    (default), lastmonth, last30, last3, last6 or ytd, or ?from= and ?to=; ?groupby=Day|Week|Month|Quarter|Year|Total and
+ *    ?detail=Product|Principal|Customer set the lines.
  *  - rep-universe, rep-calls, rep-days: each rep's outlet universe (?period=last3m, the default, or last90), every call in ?period=month
  *    (default), week, lastmonth, last30 or last90 measured against it, and each rep's working day (lib/repUniverse). */
 export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[feed]">) {
@@ -262,6 +268,15 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const { report, meta } = await loadRepReportForFeed(resolved);
       const table = repFeedCsv(feed.id, report, columns, (principal) => principalAllowed(allowed, principal))!;
       return csvResponse(table.csv, `${resolved.label}; SAP to ${meta.sapAsOf}, SFA to ${meta.sfaAsOf}`, new Date().toISOString(), table.rows, allowed);
+    }
+    if (feed.id === CUSTOMER_PERFORMANCE_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), CUSTOMER_COLUMNS, feed.defaultColumns);
+      const { request, error } = parseCustomerRequest(params);
+      if (error !== null) return NextResponse.json({ error }, { status: 400 });
+      const data = await openCustomerPerformance(request, allowed);
+      if (!data) return NextResponse.json({ error: "SAP invoice lines have not been loaded yet (sales-lines job)." }, { status: 503 });
+      const body = csvByMonth(data.batches(), csvHeader(columns, data.builders), (rows) => customerCsv(rows, columns, data.builders), feed.id);
+      return csvStreamResponse(body, request.label, data.syncedAt.toISOString(), allowed);
     }
     if (feed.id === EABL_TIMESTAMPS_FEED.id) {
       const refused = singlePrincipal("eabl");

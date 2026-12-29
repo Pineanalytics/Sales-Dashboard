@@ -75,7 +75,7 @@ export interface MonthFacts {
 
 const SYSTEM = Prisma.sql`CASE WHEN o.source LIKE 'PINE%' THEN 'PINE' ELSE o.source END`;
 // SAP's reference as the field document is stored under: DataEdge adds a line suffix in SAP, EABL sometimes a place name.
-const SAP_REF = Prisma.sql`CASE
+export const SAP_REF = Prisma.sql`CASE
   WHEN UPPER(BTRIM("numAtCard")) ~ '^OI-\\d+-\\d+-\\d+$' THEN REGEXP_REPLACE(UPPER(BTRIM("numAtCard")), '-\\d+$', '')
   WHEN UPPER(BTRIM("numAtCard")) ~ '^C[A-Z]PFL\\d+' THEN SUBSTRING(UPPER(BTRIM("numAtCard")) FROM '^(C[A-Z]PFL\\d+)')
   ELSE UPPER(BTRIM("numAtCard")) END`;
@@ -85,7 +85,7 @@ type Db = Prisma.TransactionClient;
 
 /** Runs a group of reads on one connection with settings that suit them: compiling these queries (JIT) takes longer than running them, and
  *  their sorts fit in 32 MB. Both settings end with the transaction. */
-function reading<T>(work: (db: Db) => Promise<T>): Promise<T> {
+export function reading<T>(work: (db: Db) => Promise<T>): Promise<T> {
   return prisma.$transaction(
     async (db) => {
       await db.$executeRaw`SET LOCAL jit = off`;

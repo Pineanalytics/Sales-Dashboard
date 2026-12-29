@@ -117,7 +117,7 @@ function wordMatch(a: string, b: string): boolean {
   return a.length >= 5 && b.length >= 5 && jaroWinkler(a, b) >= 0.93;
 }
 
-interface Prepared {
+export interface Prepared {
   input: MatchInput;
   normalized: string;
   distinctive: string[];
@@ -191,7 +191,7 @@ function hash(text: string): string {
   return (h >>> 0).toString(36).toUpperCase().padStart(7, "0");
 }
 
-function prepare(outlets: MatchInput[]): { prepared: Prepared[]; weight: (word: string) => number } {
+export function prepare(outlets: MatchInput[]): { prepared: Prepared[]; weight: (word: string) => number } {
   // Word statistics over every outlet: how rare each word is, and which words are places.
   const documentFrequency = new Map<string, number>();
   const places = new Set<string>();

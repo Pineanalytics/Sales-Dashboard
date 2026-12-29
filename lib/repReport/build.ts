@@ -1,6 +1,7 @@
 // Joins a month's SAP lines, field sales, calls and targets into the SAP vs SFA report. Pure: facts.ts reads, this adds up.
 import { normalizePrincipalKey } from "@/lib/normalize";
 import { allocatePrincipal, UNALLOCATED_PRINCIPAL } from "@/lib/principalRules";
+import { changesOver, sellsForDistributor, vanOf } from "./assignments";
 import { daysOfMonth, isSellingDay } from "./calendar";
 import type { MonthFacts, FieldFact } from "./facts";
 import { canonicalPrincipal, locationOf, nameKey, OFFICE_ACCOUNT, repKey, rosterRep, salesRepOf, type Roster, type RosterEntry } from "./names";
@@ -64,16 +65,19 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       weigh(matchedPrincipal, `${key}|${normalizePrincipalKey(m.principal)}`, m.principal, m.documents);
     }
     const repCache = new Map<string, FieldRep>();
-    const fieldRep = (system: FieldSystem, name: string): FieldRep => {
+    /** Without a date: the name the rep's month as a whole goes under. */
+    const fieldRep = (system: FieldSystem, name: string, date: string | null = null): FieldRep => {
       const key = repKey(system, name);
-      const known = repCache.get(key);
+      const entry = repCache.get(key)?.entry ?? rosterRep(roster, system, name);
+      const van = system === "PINE" ? vanOf(entry, date ?? month.month) : null;
+      const cacheKey = van ? `${key}|${van}` : key;
+      const known = repCache.get(cacheKey);
       if (known) return known;
-      const entry = rosterRep(roster, system, name);
       const invoicedAs = heaviest(matchedRep.get(key));
       // Pine's reps are linked on the roster. The other systems' names reach SAP on the invoices themselves, which is surer.
-      const sapName = system === "PINE" ? entry?.sapName.trim() || invoicedAs || name : invoicedAs ?? (entry?.sapName.trim() || name);
+      const sapName = van ?? (system === "PINE" ? entry?.sapName.trim() || invoicedAs || name : invoicedAs ?? (entry?.sapName.trim() || name));
       const rep = { system, name, entry, salesRep: salesRepOf(roster, sapName) };
-      repCache.set(key, rep);
+      repCache.set(cacheKey, rep);
       return rep;
     };
 
@@ -110,6 +114,9 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       userIds: Set<string>;
       sales: SalesRow;
       compare: CompareRow;
+      /** Sales of an indirect team in cases, and each rep's month and day target. */
+      indirectCases: number | null;
+      targets: Map<string, { whole: TargetLine | null; daily: TargetLine | null }>;
       hasSales: boolean;
       hasField: boolean;
       hasTarget: boolean;
@@ -127,8 +134,10 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
         salesRep,
         reps: new Map(),
         userIds: new Set(),
-        sales: { ...shared, targetCases: null, targetValue: null, dailyTargetCases: null, dailyTargetValue: null, actualCases: 0, actualValue: 0, targetedCases: null, targetedValue: null },
+        sales: { ...shared, targetCases: null, targetValue: null, dailyTargetCases: null, dailyTargetValue: null, actualCases: 0, actualValue: 0, targetBasis: "SAP", targetedCases: null, targetedValue: null },
         compare: { ...shared, sfaCases: null, sfaValue: 0, vanValue: 0, indirectValue: 0, notInSapOrders: 0, notInSapValue: 0, invoicedCases: 0, invoicedValue: 0, creditCases: 0, creditValue: 0, sapCases: 0, sapValue: 0, comparedSapCases: null, comparedSapValue: null },
+        indirectCases: null,
+        targets: new Map(),
         hasSales: false,
         hasField: false,
         hasTarget: false,
@@ -142,7 +151,7 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
     };
     const dayOf = (unit: Unit, date: string): DailyRow => {
       const key = `${date}|${unit.principal.toLowerCase()}|${nameKey(unit.salesRep)}`;
-      return daily.get(key) ?? daily.set(key, { date, principal: unit.principal, salesRep: unit.salesRep, targetValue: null, sapCases: 0, sapValue: 0, sfaCases: null, sfaValue: 0, buyingCalls: 0, lines: 0 }).get(key)!;
+      return daily.get(key) ?? daily.set(key, { date, principal: unit.principal, salesRep: unit.salesRep, targetValue: null, targetBasis: "SAP", indirectValue: 0, sapCases: 0, sapValue: 0, sfaCases: null, sfaValue: 0, buyingCalls: 0, lines: 0 }).get(key)!;
     };
 
     for (const f of month.sap) {
@@ -226,10 +235,27 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
 
     // Brands an SFA holds this month, and those it holds in cases as well.
     const recorded = { value: new Set<string>(), cases: new Set<string>() };
+    const addCompare = (unit: Unit, rep: FieldRep, f: FieldFact, indirect: boolean) => {
+      unit.reps.set(rep.name, rep.entry);
+      unit.hasField = true;
+      const c = unit.compare;
+      if (indirect) {
+        c.indirectValue += f.value;
+        unit.indirectCases = add(unit.indirectCases, f.cases);
+        return;
+      }
+      recorded.value.add(normalizePrincipalKey(unit.principal));
+      if (f.cases !== null) recorded.cases.add(normalizePrincipalKey(unit.principal));
+      c.sfaCases = add(c.sfaCases, f.cases);
+      c.sfaValue += f.value;
+      c.vanValue += f.vanValue;
+      c.notInSapOrders += f.notInSapOrders;
+      c.notInSapValue += f.notInSapValue;
+    };
     const classes = new Map<string, ClassRow>();
     for (const f of month.field) {
       if (f.level === "rep" || f.brand === null) continue;
-      const rep = fieldRep(f.system, f.rep);
+      const rep = fieldRep(f.system, f.rep, f.level === "day" ? f.date : null);
       let brand = f.brand;
       if (brand.startsWith("?")) {
         const cut = brand.indexOf("|");
@@ -238,28 +264,20 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       }
       const principal = placeBrand(rep.salesRep, brand, rep.entry, repKey(f.system, f.rep));
       if (!keepPrincipal(principal)) continue;
-      const indirect = isSecondary(rep.entry?.salesRole ?? "");
+      const indirect = isSecondary(rep.entry?.salesRole ?? "") || sellsForDistributor(rep.entry);
+      // A month with a change-over is compared day by day; the outlets, classes and targets of that month stay with the first name.
+      const byDay = changesOver(rep.entry, month.month);
       if (f.level === "month") {
         addSales(coverageOf(rep, principal), f);
-        const unit = unitOf(principal, rep.salesRep);
-        unit.reps.set(rep.name, rep.entry);
-        unit.hasField = true;
-        const c = unit.compare;
-        if (indirect) c.indirectValue += f.value;
-        else {
-          recorded.value.add(normalizePrincipalKey(principal));
-          if (f.cases !== null) recorded.cases.add(normalizePrincipalKey(principal));
-          c.sfaCases = add(c.sfaCases, f.cases);
-          c.sfaValue += f.value;
-          c.vanValue += f.vanValue;
-          c.notInSapOrders += f.notInSapOrders;
-          c.notInSapValue += f.notInSapValue;
-        }
+        if (!byDay) addCompare(unitOf(principal, rep.salesRep), rep, f, indirect);
       } else if (f.level === "day" && f.date) {
-        const day = dayOf(unitOf(principal, rep.salesRep), f.date);
+        const unit = unitOf(principal, rep.salesRep);
+        if (byDay) addCompare(unit, rep, f, indirect);
+        const day = dayOf(unit, f.date);
         day.buyingCalls += f.buyingCalls;
         day.lines += f.lines;
-        if (!indirect) {
+        if (indirect) day.indirectValue += f.value;
+        else {
           day.sfaCases = add(day.sfaCases, f.cases);
           day.sfaValue += f.value;
         }
@@ -307,10 +325,11 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       unit.reps.set(rep.name, rep.entry);
       unit.userIds.add(t.userId);
       report.targets.push(t);
-      if (t.lineItem === DAILY_LINE) {
-        unit.sales.dailyTargetCases = add(unit.sales.dailyTargetCases, t.volume);
-        unit.sales.dailyTargetValue = add(unit.sales.dailyTargetValue, t.value);
-      } else if (t.lineItem === WHOLE_LINE) {
+      const own = unit.targets.get(t.userId) ?? unit.targets.set(t.userId, { whole: null, daily: null }).get(t.userId)!;
+      if (t.lineItem === DAILY_LINE) own.daily = t;
+      else if (t.lineItem === WHOLE_LINE) {
+        own.whole = t;
+        if (sellsForDistributor(rep.entry)) unit.sales.targetBasis = "SFA";
         unit.hasTarget = unit.hasTarget || Boolean(t.volume || t.value || t.coverage);
         unit.sales.targetCases = add(unit.sales.targetCases, t.volume);
         unit.sales.targetValue = add(unit.sales.targetValue, t.value);
@@ -333,7 +352,9 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
     const visible = new Set<string>();
     for (const unit of units.values()) {
       const members = [...unit.reps.entries()];
-      const entry = members.map(([, e]) => e).find((e) => e) ?? roster.bySapName.get(nameKey(unit.salesRep))?.[0] ?? null;
+      // A van takes its place and team leader from the reps the roster puts on it, before any linked to it here.
+      const entries = members.flatMap(([, e]) => (e ? [e] : []));
+      const entry = entries.find((e) => nameKey(e.sapName) === nameKey(unit.salesRep)) ?? entries[0] ?? roster.bySapName.get(nameKey(unit.salesRep))?.[0] ?? null;
       for (const [, e] of members) if (e) unit.userIds.add(e.employeeCode);
       const office = OFFICE_ACCOUNT.test(unit.salesRep);
       const shared = {
@@ -350,10 +371,15 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       if (!keepRep([unit.salesRep, ...shared.reps, ...onRoster])) continue;
       visible.add(`${unit.principal.toLowerCase()}|${nameKey(unit.salesRep)}`);
       const s = unit.sales;
-      if (s.targetCases !== null && s.dailyTargetCases === null && calendar.workingDays > 0) s.dailyTargetCases = s.targetCases / calendar.workingDays;
-      if (s.targetValue !== null && s.dailyTargetValue === null && calendar.workingDays > 0) s.dailyTargetValue = s.targetValue / calendar.workingDays;
-      if (s.targetCases) s.targetedCases = s.actualCases;
-      if (s.targetValue) s.targetedValue = s.actualValue;
+      // Each rep's own day target, or their month's spread over its working days where the workbook gives none.
+      for (const { whole, daily: day } of unit.targets.values()) {
+        const spread = (month: number | null | undefined) => (month == null || calendar.workingDays === 0 ? null : month / calendar.workingDays);
+        s.dailyTargetCases = add(s.dailyTargetCases, day?.volume || spread(whole?.volume));
+        s.dailyTargetValue = add(s.dailyTargetValue, day?.value || spread(whole?.value));
+      }
+      const onSfa = s.targetBasis === "SFA";
+      if (s.targetCases) s.targetedCases = onSfa ? (unit.indirectCases ?? 0) : s.actualCases;
+      if (s.targetValue) s.targetedValue = onSfa ? unit.compare.indirectValue : s.actualValue;
       if (unit.hasSales || unit.hasTarget) report.sales.push(s);
       const c = unit.compare;
       const brand = normalizePrincipalKey(unit.principal);
@@ -371,7 +397,9 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
     }
     // A target runs on every selling day worked, sold or not, so those days get a row even with nothing on them.
     const sellingDays = daysOfMonth(month.month).filter(isSellingDay).slice(0, calendar.worked);
-    for (const unit of units.values()) if (unit.sales.dailyTargetValue) for (const date of sellingDays) dayOf(unit, date).targetValue = unit.sales.dailyTargetValue;
+    for (const unit of units.values()) if (unit.sales.dailyTargetValue) {
+      for (const date of sellingDays) Object.assign(dayOf(unit, date), { targetValue: unit.sales.dailyTargetValue, targetBasis: unit.sales.targetBasis });
+    }
     report.daily.push(...[...daily.values()].filter(isVisible));
     report.coverage.push(...[...coverage.values()].filter((row) => keepRep([row.salesRep, row.rep])));
     report.classes.push(...[...classes.values()].filter((row) => keepRep([row.salesRep, row.rep])));
@@ -381,7 +409,7 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
     const perDay = new Map<string, DailyVisitRow>();
     for (const v of month.visits) {
       if (v.date === null || !shownReps.has(repKey(v.system, v.rep))) continue;
-      const { salesRep } = fieldRep(v.system, v.rep);
+      const { salesRep } = fieldRep(v.system, v.rep, v.date);
       const key = `${v.date}|${nameKey(salesRep)}`;
       const row = perDay.get(key) ?? perDay.set(key, { date: v.date, salesRep, visits: 0 }).get(key)!;
       row.visits += v.visits;

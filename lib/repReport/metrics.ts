@@ -22,7 +22,19 @@ export interface SalesMetrics {
   pace: Pace;
 }
 
-export function salesMetrics(row: Pick<SalesRow, "targetCases" | "targetValue" | "targetedCases" | "targetedValue" | "actualValue">, calendar: MonthCalendar): SalesMetrics {
+/** The sales a rep is measured on: SAP's, or the SFA's for a rep selling a distributor's stock. */
+export const measuredCases = (row: Pick<SalesRow, "targetBasis" | "targetedCases" | "actualCases">) => (row.targetBasis === "SFA" ? row.targetedCases : row.actualCases);
+export const measuredValue = (row: Pick<SalesRow, "targetBasis" | "targetedValue" | "actualValue">) => (row.targetBasis === "SFA" ? (row.targetedValue ?? 0) : row.actualValue);
+
+/** Targets and the sales that answer to them, added up for one basis. */
+export function sumTargets(rows: SalesRow[], basis: SalesRow["targetBasis"] = "SAP") {
+  const add = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : a + b);
+  const total = { targetCases: null as number | null, targetValue: null as number | null, targetedCases: null as number | null, targetedValue: null as number | null };
+  for (const row of rows) if (row.targetBasis === basis) for (const field of Object.keys(total) as (keyof typeof total)[]) total[field] = add(total[field], row[field]);
+  return { ...total, casesPct: pct(total.targetedCases, total.targetCases), valuePct: pct(total.targetedValue, total.targetValue) };
+}
+
+export function salesMetrics(row: Pick<SalesRow, "targetCases" | "targetValue" | "targetedCases" | "targetedValue" | "actualValue" | "targetBasis">, calendar: MonthCalendar): SalesMetrics {
   const valuePct = pct(row.targetedValue, row.targetValue);
   const timePct = pct(calendar.worked, calendar.workingDays);
   const gap = row.targetValue && row.targetedValue !== null ? row.targetedValue - row.targetValue : null;
@@ -32,7 +44,7 @@ export function salesMetrics(row: Pick<SalesRow, "targetCases" | "targetValue" |
     valueGap: gap,
     timePct,
     neededPerDay: gap !== null && gap < 0 && calendar.toGo > 0 ? -gap / calendar.toGo : null,
-    projectedValue: calendar.worked > 0 ? (row.actualValue / calendar.worked) * calendar.workingDays : null,
+    projectedValue: calendar.worked > 0 ? (measuredValue(row) / calendar.worked) * calendar.workingDays : null,
     pace: valuePct === null ? "No target" : valuePct >= 100 ? "Achieved" : timePct !== null && valuePct >= timePct ? "On pace" : "Behind",
   };
 }

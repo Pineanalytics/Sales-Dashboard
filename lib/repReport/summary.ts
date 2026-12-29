@@ -20,17 +20,19 @@ export function summarizeClasses(rows: ClassRow[]): ClassSummary[] {
   return [...out.values()].map((s) => ({ ...s, outlets: Math.round(s.outlets) })).sort((a, b) => b.value - a.value);
 }
 
-/** One row per day, for every sales rep or for one. */
+/** One row per day, for every sales rep or for one. A target measured on the SFA is shown for its own rep and is in no total. */
 export function summarizeDays(report: RepReport, salesRep: string | null): DaySummary[] {
   const out = new Map<string, DaySummary>();
   const at = (date: string) => out.get(date) ?? out.set(date, { date, targetValue: null, targetedValue: null, sapCases: 0, sapValue: 0, sfaCases: null, sfaValue: 0, visits: null, buyingCalls: 0, lines: 0 }).get(date)!;
   for (const row of report.daily) {
     if (salesRep && row.salesRep !== salesRep) continue;
     const day = at(row.date);
-    if (row.targetValue !== null) {
+    const onSfa = row.targetBasis === "SFA";
+    if (row.targetValue !== null && (!onSfa || salesRep)) {
       day.targetValue = add(day.targetValue, row.targetValue);
-      day.targetedValue = add(day.targetedValue, row.sapValue);
+      day.targetedValue = add(day.targetedValue, onSfa ? row.indirectValue : row.sapValue);
     }
+    if (onSfa && salesRep) day.sfaValue += row.indirectValue;
     day.sapCases += row.sapCases;
     day.sapValue += row.sapValue;
     day.sfaCases = add(day.sfaCases, row.sfaCases);

@@ -1,7 +1,7 @@
 // The columns of the SAP vs SFA report, table by table: the Excel download and the SharePoint feeds both write these, so they always agree.
 // Pure and client-safe (the feed definitions list the headers). Dates are given as YYYY-MM-DD and percentages in percent units (8.1 = 8.1%).
 import type { Cell, Column } from "@/lib/excelTables";
-import { compareMetrics, coverageMetrics, pct, ratio, salesMetrics } from "./metrics";
+import { compareMetrics, coverageMetrics, measuredValue, pct, ratio, salesMetrics } from "./metrics";
 import { nameKey } from "./names";
 import { FIELD_SYSTEM_LABELS, type ClassRow, type CompareRow, type CoverageRow, type DailyRow, type FocusRow, type MonthCalendar, type RepReport, type SalesRow } from "./types";
 
@@ -89,10 +89,12 @@ export const combinedColumns = (): Column<Combined>[] => [
   ...leading(combinedRep),
   { header: "Target Cases", fmt: "decimal", value: (c) => c.sales?.targetCases ?? null },
   { header: "SAP Actual Cases", fmt: "decimal", value: (c) => c.sales?.actualCases ?? null },
-  { header: "Cases Achieved %", fmt: "pct", value: (c) => pct(c.sales?.actualCases ?? null, c.sales?.targetCases ?? null) },
+  { header: "Cases Achieved %", fmt: "pct", value: (c) => pct(c.sales?.targetedCases ?? null, c.sales?.targetCases ?? null) },
   { header: "Target Value", fmt: "money", value: (c) => c.sales?.targetValue ?? null },
   { header: "SAP Actual Value", fmt: "money", value: (c) => c.sales?.actualValue ?? null },
-  { header: "Value Achieved %", fmt: "pct", value: (c) => pct(c.sales?.actualValue ?? null, c.sales?.targetValue ?? null) },
+  { header: "Value Achieved %", fmt: "pct", value: (c) => pct(c.sales?.targetedValue ?? null, c.sales?.targetValue ?? null) },
+  { header: "Target Measured On", width: 12, value: (c) => (c.sales?.targetValue || c.sales?.targetCases ? c.sales.targetBasis : null) },
+  { header: "Value Counted To Target", fmt: "money", value: (c) => c.sales?.targetedValue ?? null },
   { header: "SFA Cases", fmt: "decimal", value: (c) => c.compare?.sfaCases ?? null },
   { header: "SFA Value", fmt: "money", value: (c) => c.compare?.sfaValue ?? null },
   { header: "SAP Less SFA", fmt: "money", value: (c) => (c.compare ? compareMetrics(c.compare).valueGap : null) },
@@ -122,11 +124,14 @@ export function salesColumns(context: ColumnContext): Column<SalesRow>[] {
     { header: "Contribution To Principal", fmt: "pct", value: (r) => pct(r.actualValue, context.principalSales.get(`${r.month}|${r.principal}`) ?? null) },
     { header: "Daily Target Cases", fmt: "decimal", value: (r) => r.dailyTargetCases },
     { header: "Daily Target Value", fmt: "money", value: (r) => r.dailyTargetValue },
-    { header: "Average Per Day Worked", fmt: "money", value: (r) => ratio(r.actualValue, calendarOf(context, r.month).worked) },
+    { header: "Average Per Day Worked", fmt: "money", value: (r) => ratio(measuredValue(r), calendarOf(context, r.month).worked) },
     { header: "Needed Per Day To Go", fmt: "money", value: (r) => m(r).neededPerDay },
     { header: "Projected Month End", fmt: "money", value: (r) => m(r).projectedValue },
     { header: "Time Lapse", fmt: "pct", value: (r) => m(r).timePct },
     { header: "Pace", width: 12, value: (r) => m(r).pace },
+    { header: "Target Measured On", width: 12, value: (r) => (r.targetValue || r.targetCases ? r.targetBasis : null) },
+    { header: "Cases Counted To Target", fmt: "decimal", value: (r) => r.targetedCases },
+    { header: "Value Counted To Target", fmt: "money", value: (r) => r.targetedValue },
     salesKey((r: SalesRow) => r),
   ];
 }
@@ -221,6 +226,8 @@ export const classColumns = (): Column<ClassRow>[] => [
   { header: "Drop Size (Value)", fmt: "money", value: (r) => ratio(r.value, r.outlets) },
 ];
 
+const countedOn = (r: DailyRow) => (r.targetBasis === "SFA" ? r.indirectValue : r.sapValue);
+
 export const dailyColumns = (context: ColumnContext): Column<DailyRow>[] => [
   { header: "Date", fmt: "date", width: 13, value: (r: DailyRow) => r.date },
   { header: "Month", fmt: "month", width: 11, value: (r) => `${r.date.slice(0, 7)}-01` },
@@ -229,7 +236,9 @@ export const dailyColumns = (context: ColumnContext): Column<DailyRow>[] => [
   { header: "Daily Target Value", fmt: "money", value: (r) => r.targetValue },
   { header: "SAP Actual Cases", fmt: "decimal", value: (r) => r.sapCases },
   { header: "SAP Actual Value", fmt: "money", value: (r) => r.sapValue },
-  { header: "Value Achieved %", fmt: "pct", value: (r) => pct(r.sapValue, r.targetValue) },
+  { header: "Value Achieved %", fmt: "pct", value: (r) => pct(countedOn(r), r.targetValue) },
+  { header: "Target Measured On", width: 12, value: (r) => (r.targetValue ? r.targetBasis : null) },
+  { header: "Value Counted To Target", fmt: "money", value: (r) => (r.targetValue ? countedOn(r) : null) },
   { header: "SFA Cases", fmt: "decimal", value: (r) => r.sfaCases },
   { header: "SFA Value", fmt: "money", value: (r) => r.sfaValue },
   { header: "Buying Calls", fmt: "int", value: (r) => r.buyingCalls },
