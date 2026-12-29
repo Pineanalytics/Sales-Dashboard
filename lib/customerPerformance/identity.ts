@@ -278,7 +278,7 @@ export function buildCustomerDirectory(combos: LineCombo[], outlets: OutletRecor
   const sameShop = (a: Node, b: Node, why: string) => {
     const merged = shops.find(a.id) === shops.find(b.id) ? pointsOf(a.id) : [...pointsOf(a.id), ...pointsOf(b.id)];
     shops.join(a.id, b.id);
-    points.set(shops.find(a.id), merged); 
+    points.set(shops.find(a.id), merged);
     groups.join(a.id, b.id);
     reason(a.id, b.id, why);
   };
