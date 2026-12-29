@@ -43,6 +43,8 @@ export interface DataFeedDefinition {
   prefixSuppliers?: PrefixSupplier[];
   /** Comment lines added at the top of this feed's script. */
   scriptNotes?: string[];
+  /** Minutes Excel waits for the whole download; 10 when not given. */
+  timeoutMinutes?: number;
   /** Further lines of the script the user can edit, each sent as its own request parameter. A date is null until one is set, and then not sent. */
   settings?: { name: string; param: string; type: "text" | "date"; value?: string; note: string }[];
 }
@@ -769,6 +771,7 @@ export const MARS_SALES_COLUMNS = [
   "Month",
   "Month Start",
   "Mars Year",
+  "Mars Period",
   "Sales Type",
   "Sales Level",
   "Sales Team",
@@ -784,21 +787,29 @@ export const MARS_SALES_COLUMNS = [
   "Territory",
   "Location",
   "Outlet Status",
+  "Category",
+  "Brand",
+  "Item Code",
+  "Item",
   "Units",
   "Cases",
+  "SSU",
   "Volume (kg)",
   "Revenue (KES)",
 ];
 
-/** Mars sales volume and value from Pine, one row per customer and month (lib/marsPineSales.ts has the rules). */
+/** How far down the Mars sales feed goes for each customer. */
+export const MARS_SALES_DETAIL = ["Product", "Category", "Customer"] as const;
+
+/** Mars sales volume and value from Pine, one row per customer, month and item (lib/marsPineSales.ts has the rules). */
 export const MARS_SALES_FEED: DataFeedDefinition = {
   id: "mars-sales",
   label: "Mars Sales (Pine)",
   description:
-    "Mars sales volume (cases, kg) and value from Pine for 2025 and 2026: one row per customer and calendar month (the Mars year is a column beside it), with the main region (Nairobi, Central, Eastern), the customer's area, territory and location, customer type and channel. Van sales and orders net of returns, excluding VAT. Refreshed nightly.",
+    "Mars sales volume (SSU, cases, kg) and value from Pine for 2025 and 2026: one row per customer, calendar month and item (the Mars year and period are columns beside it), with the category (Big G, 4P, 2P, 10P, Orbit), the main region (Nairobi, Central, Eastern), the customer's area, territory and location, customer type and channel. Van sales and orders net of returns, excluding VAT. Refreshed nightly.",
   defaultColumns: MARS_SALES_COLUMNS.filter((column) => column !== "Pine Channel"),
   defaultRenames: {},
-  numberColumns: ["Mars Year", "Year", "Units", "Cases", "Volume (kg)", "Revenue (KES)"],
+  numberColumns: ["Mars Year", "Year", "Units", "Cases", "SSU", "Volume (kg)", "Revenue (KES)"],
   dateColumns: ["Month Start"],
   principalFilter: false,
   defaultPeriod: "2025-2026",
@@ -811,11 +822,18 @@ export const MARS_SALES_FEED: DataFeedDefinition = {
     { value: "mars-2025", label: "Mars year 2025" },
   ],
   servedColumns: MARS_SALES_COLUMNS,
+  timeoutMinutes: 40,
+  settings: [
+    { name: "Detail", param: "detail", type: "text", value: "Product", note: `One line per customer and: "Product" = each item, "Category" = Big G, 4P, 2P, 10P or Orbit, "Customer" = all items together.` },
+  ],
   scriptNotes: [
     "Main Region is the selling rep's region (Nairobi, Central, Eastern); Region, Territory and Location are the customer's area in Pine.",
-    "Year, Month and Month Start are the normal calendar; Mars Year is the Mars fiscal year. A calendar period holds whole calendar years,",
+    "Year, Month and Month Start are the normal calendar; Mars Year and Mars Period (P01 to P13) are the Mars fiscal calendar. A month that",
+    "crosses two Mars periods has a line for each, so both calendars add up exactly. A calendar period holds whole calendar years,",
     "so its Mars Year 2025 is short the three days 29-31 Dec 2024: choose a mars- period for exact Mars year totals.",
-    "Both years are about 850,000 rows. Load with Close & Load To > Only Create Connection + Add this data to the Data Model, then build",
+    "SSU = units x the SSU factor of the Mars KPI report (Big G 0.5, 4P 1.3334, 2P 0.6667, 10P 2 or 1 by pack, Orbit single tablets 0.6).",
+    "Size: about 1 million rows a year by Product, and an Excel sheet holds 1,048,576. A single year, or Detail = \"Category\", loads faster.",
+    "Load with Close & Load To > Only Create Connection + Add this data to the Data Model, then build",
     "PivotTables from the model. Sum revenue and volume by Sales Level: Indirect (MBSR, TDR) is reported alongside Direct (DSR, KAMs), and",
     "only Direct compares with Pinefrost's SAP invoices.",
   ],
@@ -965,7 +983,7 @@ export function powerQueryScript(input: {
     `            RelativePath = ${mText(`api/feeds/${feed.id}`)},`,
     `            Query = [${query}${texts}]${dates}${inc ? ` & (if Since = null then [] else [since = SinceText])` : ""},`,
     `            Headers = [${mField("X-Feed-Key")} = FeedKey],`,
-    `            Timeout = #duration(0, 0, 10, 0)`,
+    `            Timeout = #duration(0, 0, ${feed.timeoutMinutes ?? 10}, 0)`,
     `        ]),`,
     `        [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]`,
     `    ),`,

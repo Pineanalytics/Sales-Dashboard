@@ -3426,13 +3426,14 @@ model PurchaseReceiptLine {
   @@index([syncToken])
 }
 
-/// Mars sales from Pine summed by month and customer, for the "Mars Sales (Pine)" data feed (lib/marsPineSales.ts has the rules).
+/// Mars sales from Pine summed by month, customer and item, for the "Mars Sales (Pine)" data feed (lib/marsPineSales.ts has the rules).
 /// Van sales and orders net of returns, value excluding VAT. Each month is replaced whole by scripts/db-bridge/mars-pine-sales/sync.ts.
 model MarsPineSale {
   id            Int      @id @default(autoincrement())
   year          Int
   month         Int
   marsYear      Int
+  marsPeriod    Int      @default(0) // 1 to 13; 0 = stored before the period was kept
   saleType      String // Van sale | Order
   salesTeam     String
   stockpoint    String
@@ -3447,8 +3448,13 @@ model MarsPineSale {
   territory     String
   location      String
   outletStatus  String
+  itemCode      String   @default("")
+  itemName      String   @default("")
+  category      String   @default("") // Big G, 4P, 2P, 10P, Orbit
+  brand         String   @default("")
   units         Float
   cases         Float
+  ssu           Float    @default(0) // Mars standard sales units, by the Mars KPI report's factors
   volumeKg      Float
   revenue       Float
   syncedAt      DateTime @default(now())
@@ -3457,8 +3463,9 @@ model MarsPineSale {
   @@index([marsYear, year, month])
 }
 
-// A sales rep's monthly targets by principal, uploaded from the Target Management workbook (its TargetsRaw sheet) for the SAP vs SFA report.
-// lineItem "MTD" is the whole principal and "DAILY" its figure for one working day; any other value is a focus line named after a product
+// A sales rep's monthly targets by principal, for the SAP vs SFA report: uploaded from the Target Management workbook (its TargetsRaw sheet)
+// or edited by hand on /admin/sales-team-targets.
+// lineItem "MTD" is the whole principal; "DAILY" rows are left from early uploads and not read, as a day is worked out; any other value is a focus line named after a product
 // classification ("PET", "Aroma Pouch"). An upload replaces the months and principals the file holds.
 model RepTarget {
   id           String   @id @default(cuid())
@@ -3480,4 +3487,21 @@ model RepTarget {
 
   @@unique([month, userId, principal, lineItem])
   @@index([month, principal])
+}
+
+// Append-only history of RepTarget: one row per hand edit on /admin/sales-team-targets, and one "UPLOAD" row per month and principal a
+// workbook replaced. What was edited since the last upload is what the next one would overwrite, which the page warns about.
+model RepTargetAuditLog {
+  id        String   @id @default(cuid())
+  timestamp DateTime @default(now())
+  userEmail String
+  action    String // "CREATE" | "UPDATE" | "DELETE" | "UPLOAD"
+  month     DateTime @db.Date // first day of the month
+  principal String
+  userId    String? // null for an upload
+  repName   String?
+  lineItem  String?
+  changes   Json // { field: { old, new } }, or { rows } for an upload
+
+  @@index([month, principal, timestamp])
 }

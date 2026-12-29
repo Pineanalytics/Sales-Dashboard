@@ -12,6 +12,8 @@ export function isSellingDay(day: string): boolean {
   return new Date(`${day}T00:00:00Z`).getUTCDay() !== 0 && !kenyaPublicHolidayKeys(Number(day.slice(0, 4))).includes(day);
 }
 
+export const workingDaysOf = (month: string): number => daysOfMonth(month).filter(isSellingDay).length;
+
 /** `asOf` is the last day SAP holds; `today` decides whether the month is still open. */
 export function monthCalendar(month: string, asOf: string | null, today: string): MonthCalendar {
   const selling = daysOfMonth(month).filter(isSellingDay);

@@ -98,7 +98,7 @@ export async function buildRepReportWorkbook({ report, meta, periodLabel, princi
       "Coverage counts different outlets called on in the month, for all principals the rep sells. Productive outlets are the different outlets that bought the principal on the row.",
       "LPPC and drop size are per productive outlet, as in the Suntory dashboard. The per-call columns divide by buying calls instead.",
       "Only Pine's products carry pack sizes, so EABL DMS, Leverage and DataEdge show values and no SFA cases.",
-      "Targets come from the TargetsRaw sheet of the Target Management workbook. Afripop is reported under Bidco. Afripop targets and Bidco's other targets add up there.",
+      "Targets come from Sales team targets in Admin, loaded from the Target Management workbook. A daily target is the month's divided by its working days, Monday to Saturday less public holidays. Afripop is reported under Bidco. Afripop targets and Bidco's other targets add up there.",
       "Working days are Monday to Saturday less public holidays.",
     ];
     if (report.coverage.some((r) => r.visitedEstimated)) notes.push("Coverage marked Estimated: the call log of that month is no longer kept, so it is the outlets that bought plus those recorded without a sale.");

@@ -87,8 +87,13 @@ describe("targets workbook", () => {
   });
   it("takes the larger of two DAILY rows as the month when MTD is missing", () => {
     const { rows, warnings } = read([1, 1223, "F", "Weetabix-Nairobi", "DAILY", 15000, 8000000, 3, 4, 60, 45, false, nov], [2, 1223, "F", "Weetabix-Nairobi", "DAILY", 600, 320000, 3, 4, 10, 7, false, nov]);
-    expect(rows.map((r) => [r.lineItem, r.value])).toEqual([["DAILY", 320000], ["MTD", 8000000]]);
+    expect(rows.map((r) => [r.lineItem, r.value])).toEqual([["MTD", 8000000]]);
     expect(warnings).toHaveLength(1);
+  });
+  it("leaves out a DAILY row that has its month", () => {
+    const { rows, warnings } = read([1, 5, "F", "Weetabix-Nairobi", "MTD", 25, 2500, 3, 4, 10, 7, false, nov], [2, 5, "F", "Weetabix-Nairobi", "DAILY", 1, 90, 3, 4, 10, 7, false, nov]);
+    expect(rows.map((r) => [r.lineItem, r.value])).toEqual([["MTD", 2500]]);
+    expect(warnings).toEqual([]);
   });
   it("works the month out from a lone DAILY row", () => {
     const { rows } = read([1, 5, "F", "Weetabix-Nairobi", "DAILY", 1, 100, 3, 4, 10, 7, false, nov]);
@@ -101,8 +106,9 @@ describe("targets workbook", () => {
 
 describe("report", () => {
   it("nets credit notes off the actual sales and sets them against the target", () => {
-    const r = build({ sap: [sap({}), sap({ credit: true, cases: -2, value: -200 })] }, { targets: [target({}), target({ lineItem: "DAILY", volume: 1, value: 100 })] });
+    const r = build({ sap: [sap({}), sap({ credit: true, cases: -2, value: -200 })] }, { targets: [target({}), target({ lineItem: "DAILY", volume: 1, value: 90 })] });
     expect(r.sales).toHaveLength(1);
+    expect(r.targets.map((t) => [t.lineItem, t.value])).toEqual([["MTD", 2600], ["DAILY", 100]]);
     expect(r.sales[0]).toMatchObject({ salesRep: "Angela Ngina", userIds: ["631"], actualCases: 8, actualValue: 800, targetValue: 2600, dailyTargetValue: 100 });
     expect(r.compare[0]).toMatchObject({ invoicedValue: 1000, creditValue: -200, sapValue: 800 });
   });
@@ -209,10 +215,10 @@ describe("reps the roster alone cannot place", () => {
     expect(r.sales[0]).toMatchObject({ salesRep: "Van Falcon", group: "Van", userIds: ["1244"], targetValue: 2600, targetedValue: 1000 });
     expect(r.coverage[0]).toMatchObject({ rep: "Innocent Matara", salesRep: "Van Falcon" });
   });
-  it("adds up a van's day targets, spreading the month of a rep who has none", () => {
+  it("works a van's day target out from its reps' months, whatever day target was stored", () => {
     const of = (userId: string, repName: string, over: Partial<TargetLine> = {}) => target({ month: "2026-11", userId, repName, value: 2500, volume: 25, ...over });
     const r = monthly("2026-11", {}, { targets: [of("1037", "Derrick Mokaya"), of("1037", "Derrick Mokaya", { lineItem: "DAILY", value: 120, volume: 1 }), of("474", "Risper Ondimu"), of("474", "Risper Ondimu", { lineItem: "DAILY", value: 0, volume: null })] });
-    expect(r.sales[0]).toMatchObject({ salesRep: "Van Eagle", targetValue: 5000, dailyTargetValue: 220, dailyTargetCases: 2 });
+    expect(r.sales[0]).toMatchObject({ salesRep: "Van Eagle", targetValue: 5000, dailyTargetValue: 200, dailyTargetCases: 2 });
   });
   it("measures a distributor's rep on SFA sales, and keeps them out of the total", () => {
     const weetabix = { principal: "Weetabix-Nairobi" };
