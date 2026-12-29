@@ -26,6 +26,7 @@ import {
   DataBarVertical20Regular,
   PersonMoney20Regular,
   ClipboardTaskListLtr20Regular,
+  ArrowSyncCheckmark20Regular,
 } from "@fluentui/react-icons";
 import type { FluentIcon } from "@fluentui/react-icons";
 import { useDashboardStore, SIDEBAR_COLLAPSED_KEY } from "@/lib/store";
@@ -48,6 +49,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/commercial-performance", label: "Commercial Performance", icon: Briefcase20Regular },
   { href: "/sales", label: "Sales Performance", icon: ArrowTrending20Regular },
   { href: "/performance-analysis", label: "Performance Analysis", icon: DataBarVertical20Regular },
+  { href: "/sap-vs-sfa", label: "SAP vs SFA Report", icon: ArrowSyncCheckmark20Regular },
   { href: "/coverage", label: "Coverage & Productivity", icon: PeopleTeam20Regular },
   { href: "/financials", label: "Financials", icon: Money20Regular },
   { href: "/stock", label: "Stock & Operations", icon: Box20Regular },

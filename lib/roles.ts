@@ -92,6 +92,7 @@ export const ROLE_DEFAULT_PAGES: Record<Role, readonly PageKey[]> = {
     "reps",
     "customers",
     "performance-analysis",
+    "sap-vs-sfa",
     "coverage",
     "active-outlets",
     "jp-adherence",

@@ -13,6 +13,7 @@ export const ALL_PAGE_KEYS = [
   "dashboard",
   "sales",
   "performance-analysis",
+  "sap-vs-sfa",
   "time-intelligence",
   "coverage",
   "reps",
@@ -45,6 +46,7 @@ export const PAGE_LABELS: Record<PageKey, string> = {
   dashboard: "Executive Overview",
   sales: "Sales Performance",
   "performance-analysis": "Performance Analysis",
+  "sap-vs-sfa": "SAP vs SFA Report",
   "time-intelligence": "Time Intelligence",
   coverage: "Coverage & Productivity",
   reps: "Rep Performance",
@@ -101,6 +103,12 @@ export const REPORT_MODULES: readonly ReportModule[] = [
     ],
   },
   { id: "performance-analysis", label: "Performance Analysis", href: "/performance-analysis", reports: [{ key: "performance-analysis", label: "Performance Analysis" }] },
+  {
+    id: "sap-vs-sfa",
+    label: "SAP vs SFA Report",
+    href: "/sap-vs-sfa",
+    reports: [{ key: "sap-vs-sfa", label: "SAP vs SFA Report", detail: "Rep sales against target, coverage and productivity, and SAP against field sales" }],
+  },
   {
     id: "coverage",
     label: "Coverage & Productivity",

@@ -17,7 +17,7 @@ export const kes = (value: number | null | undefined): string => (value === null
 export const compact = (value: number | null | undefined): string => (value === null || value === undefined ? "–" : formatCompact(value));
 export const millions = (value: number | null | undefined): string => (value === null || value === undefined ? "–" : (value / 1e6).toFixed(1));
 export const pct = (value: number | null | undefined, places = 1): string => (value === null || value === undefined || !Number.isFinite(value) ? "–" : `${value.toFixed(places)}%`);
-export const count = (value: number | null | undefined): string => (value === null || value === undefined ? "–" : Math.round(value).toLocaleString("en-US"));
+export const count = (value: number | null | undefined): string => (value === null || value === undefined ? "–" : (Math.round(value) || 0).toLocaleString("en-US"));
 
 /** A signed growth figure, green when up and red when down. */
 export function Growth({ value, places = 1 }: { value: number | null | undefined; places?: number }) {
