@@ -1,7 +1,7 @@
 // The SAP vs SFA report as SharePoint feeds: one table per part of the report and a pack that gives them all on one key. Client-safe.
 import type { Column } from "@/lib/excelTables";
 import type { DataFeedDefinition } from "@/lib/dataFeedScript";
-import { classColumns, columnContext, combinedColumns, compareColumns, coverageColumns, dailyColumns, focusColumns, salesColumns } from "./columns";
+import { classColumns, columnContext, combinedColumns, compareColumns, coverageColumns, coverageOldColumns, dailyColumns, focusColumns, repCoverageColumns, salesColumns } from "./columns";
 
 export const REP_FEED_PERIODS = [
   { value: "month", label: "This month" },
@@ -23,7 +23,7 @@ const NOTES = [
 const none = columnContext({ months: [], sales: [], dailyVisits: [] });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- only the headers and formats are read here, whatever the row
-function feed(id: string, label: string, description: string, columns: Column<any>[]): DataFeedDefinition {
+function feed(id: string, label: string, description: string, columns: Column<any>[], more: Pick<DataFeedDefinition, "notes"> & { old?: string[] } = {}): DataFeedDefinition {
   const headers = columns.map((column) => column.header);
   const isDate = (column: { fmt?: string }) => column.fmt === "date" || column.fmt === "month";
   return {
@@ -36,8 +36,8 @@ function feed(id: string, label: string, description: string, columns: Column<an
     dateColumns: columns.filter(isDate).map((column) => column.header),
     defaultPeriod: "month",
     periods: REP_FEED_PERIODS,
-    servedColumns: headers,
-    notes: NOTES,
+    servedColumns: [...headers, ...(more.old ?? [])],
+    notes: [...(more.notes ?? []), ...NOTES],
   };
 }
 
@@ -53,11 +53,24 @@ export const REP_SALES_FEED = feed(
   "Actual sales in SAP (invoices less credit notes) against each rep's monthly target in cases and value, with the daily target, what each remaining day must bring, the projected month end and the pace.",
   salesColumns(none),
 );
+const CALL_NOTES = [
+  "Strike Rate = Buying Calls / Total Calls. Productivity % = Productive Outlets / Coverage. A call is one outlet on one day; Coverage and Productive Outlets count each outlet once in the month.",
+  "In a PivotTable do not sum Strike Rate or Productivity %. Add a calculated field instead (PivotTable Analyze > Fields, Items & Sets), such as ='Buying Calls'/'Total Calls'.",
+  "Leverage records no calls without a sale, so its reps have no Total Calls, Coverage or Strike Rate. DataEdge (Upfield) logs an outlet only when something was sold or returned, so its strike rates read high. A Coverage Basis with days missing means the call log is incomplete that month, so the strike rate reads too high.",
+];
 export const REP_COVERAGE_FEED = feed(
   "sap-sfa-coverage",
   "SAP vs SFA: Coverage & Productivity",
-  "One line per month, principal and SFA rep from the reps' own systems: outlets called on, outlets that bought, strike rate, LPPC and drop size against target. Coverage counts different outlets, for everything the rep sells.",
+  "One line per month, principal and SFA rep from the reps' own systems: outlets called on, outlets that bought, calls, strike rate, LPPC and drop size against target. Coverage and Total Calls are for everything the rep sells and repeat on each principal's line: use it for one principal at a time, and Coverage by Rep for all principals together.",
   coverageColumns(),
+  { notes: ["Coverage and Total Calls repeat on every principal's line of a rep. Filter to one principal, or use Coverage by Rep.", ...CALL_NOTES], old: coverageOldColumns().map((column) => column.header) },
+);
+export const REP_COVERAGE_REPS_FEED = feed(
+  "sap-sfa-coverage-reps",
+  "SAP vs SFA: Coverage by Rep",
+  "One line per month and SFA rep, all their principals together: calls, buying calls, strike rate, outlets called on, outlets that bought, LPPC and drop size. Calls and buying calls add up across reps.",
+  repCoverageColumns(),
+  { notes: CALL_NOTES },
 );
 export const REP_COMPARE_FEED = feed(
   "sap-sfa-compare",
@@ -84,14 +97,14 @@ export const REP_FOCUS_FEED = feed(
   focusColumns(),
 );
 
-const TABLES = [REP_COMBINED_FEED, REP_SALES_FEED, REP_COVERAGE_FEED, REP_COMPARE_FEED, REP_DAILY_FEED, REP_CLASS_FEED, REP_FOCUS_FEED];
+const TABLES = [REP_COMBINED_FEED, REP_SALES_FEED, REP_COVERAGE_FEED, REP_COVERAGE_REPS_FEED, REP_COMPARE_FEED, REP_DAILY_FEED, REP_CLASS_FEED, REP_FOCUS_FEED];
 
 /** One key for the whole report. */
 export const REP_REPORT_PACK: DataFeedDefinition = {
   id: "sap-sfa-pack",
-  label: "SAP vs SFA Report (one key: combined + 6 detail tables)",
+  label: "SAP vs SFA Report (one key: combined + 7 detail tables)",
   description:
-    "One key for the whole SAP vs SFA report, by month with a daily table. Creating it gives seven scripts, one per sheet: Combined (everything on one line per rep), Sales vs Target, Coverage & Productivity, Comparison, Daily Sales, Customer Classes and Focus Products. Tick principals to limit it to one or a few. If one table is enough, take SAP vs SFA: Combined on its own.",
+    "One key for the whole SAP vs SFA report, by month with a daily table. Creating it gives eight scripts, one per sheet: Combined (everything on one line per rep), Sales vs Target, Coverage & Productivity, Coverage by Rep, Comparison, Daily Sales, Customer Classes and Focus Products. Tick principals to limit it to one or a few. If one table is enough, take SAP vs SFA: Combined on its own.",
   defaultColumns: [],
   defaultRenames: {},
   numberColumns: [],

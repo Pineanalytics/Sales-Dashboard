@@ -49,13 +49,15 @@ export function salesMetrics(row: Pick<SalesRow, "targetCases" | "targetValue" |
   };
 }
 
-type CoverageFigures = Pick<CoverageRow, "visited" | "bought" | "buyingCalls" | "lines" | "cases" | "value">;
+type CoverageFigures = Pick<CoverageRow, "visited" | "visits" | "bought" | "buyingCalls" | "lines" | "cases" | "value">;
 
-/** The current template's own definitions: a rep's outlets that bought, over the outlets they called on; lines and cases per outlet that bought.
+/** Strike rate is buying calls over calls made, and productivity is outlets that bought over outlets called on, as on the dashboard's Coverage &
+ *  Productivity. Lines and cases are per outlet that bought, as in the current template.
  *  The "per call" pair divides by buying calls, so an outlet served four times in a month does not swell them. */
 export function coverageMetrics(row: CoverageFigures) {
   return {
-    strikePct: pct(row.bought, row.visited),
+    strikePct: row.visits === null ? null : pct(row.buyingCalls, row.visits),
+    productivityPct: pct(row.bought, row.visited),
     lppc: ratio(row.lines, row.bought),
     lppcPerCall: ratio(row.lines, row.buyingCalls),
     dropCases: ratio(row.cases, row.bought),

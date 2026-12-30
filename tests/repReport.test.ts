@@ -9,6 +9,7 @@ import { repFeedCsv, resolveRepFeedPeriod } from "@/lib/repReport/feed";
 import { REP_REPORT_FEEDS, REP_REPORT_PACK } from "@/lib/repReport/feedDefinitions";
 import { compareMetrics, coverageMetrics, salesMetrics, sumCompare, sumTargets } from "@/lib/repReport/metrics";
 import { buildRoster, canonicalPrincipal, repKey, salesRepOf, type RosterEntry } from "@/lib/repReport/names";
+import { coverageByRep } from "@/lib/repReport/repCoverage";
 import { readRepReportQuery } from "@/lib/repReport/request";
 import { summarizeClasses, summarizeDays } from "@/lib/repReport/summary";
 import { parseMonth, parseRepTargetRows, RepTargetsParseError } from "@/lib/repReport/targets";
@@ -31,7 +32,7 @@ const roster = buildRoster([
 const sap = (over: Partial<SapFact>): SapFact => ({ date: "2026-09-01", salesperson: "Angela Ngina", principal: "Suntory-Nairobi", itemCode: null, itemName: null, classification: null, credit: false, cases: 10, value: 1000, ...over });
 const field = (over: Partial<FieldFact>): FieldFact => ({ level: "month", system: "PINE", rep: "Angela Ngina", brand: "Suntory", date: null, classification: null, channel: null, segment: null, region: null, territory: null, outlets: 4, buyingCalls: 5, lines: 12, cases: 12, value: 1200, vanValue: 0, notInSapOrders: 0, notInSapValue: 0, ...over });
 const target = (over: Partial<TargetLine>): TargetLine => ({ month: "2026-09", userId: "631", repName: "angela ngina", principal: "Suntory-Nairobi", lineItem: "MTD", volume: 20, value: 2600, lppc: 3, dropSize: 4, coverage: 40, productivity: 30, inferred: false, ...over });
-const facts = (over: Partial<MonthFacts>): MonthFacts => ({ month: "2026-09", sap: [], field: [], visits: [], matches: [], noSaleOutlets: [], ...over });
+const facts = (over: Partial<MonthFacts>): MonthFacts => ({ month: "2026-09", sap: [], field: [], visits: [], logGaps: {}, placed: [], matches: [], noSaleOutlets: [], ...over });
 const build = (month: Partial<MonthFacts>, over: Partial<BuildInput> = {}) => buildRepReport({ facts: [facts(month)], calendars: [monthCalendar("2026-09", "2026-09-30", "2026-12-29")], targets: [], roster, keepPrincipal: () => true, keepRep: () => true, ...over });
 
 describe("names", () => {
@@ -153,6 +154,26 @@ describe("report", () => {
     expect(build(month).coverage[0]).toMatchObject({ visited: 15, visitedEstimated: true, visits: null });
     expect(build({ ...month, visits: [{ system: "PINE", rep: "Angela Ngina", date: null, outlets: 20, visits: 31 }] }).coverage[0]).toMatchObject({ visited: 20, visitedEstimated: false, visits: 31 });
   });
+  it("says when days are missing from the call log", () => {
+    const visits = [{ system: "PINE" as const, rep: "Angela Ngina", date: null, outlets: 20, visits: 31 }];
+    const { csv } = repFeedCsv("sap-sfa-coverage", build({ field: [field({})], visits, logGaps: { PINE: 2 } }), ["SFA Rep", "Name", "Coverage Basis"], () => true)!;
+    expect(csv.split("\r\n")[1]).toBe("Angela Ngina,Angela Ngina,Call log (2 days missing)");
+  });
+  it("lists products placed by their code, whose sales are already under a principal", () => {
+    const r = build({ field: [field({ brand: "Bidco" })], placed: [{ code: "SUN00049", name: "Afripop Lemonade 12 x 300ml", value: 300 }] });
+    expect(r.unmapped).toEqual([{ code: "SUN00049", name: "Afripop Lemonade 12 x 300ml", principal: "Bidco", sfaValue: 300, sapValue: 0 }]);
+    expect(r.coverage).toHaveLength(1);
+  });
+  it("counts a rep's calls and outlets once over all their principals", () => {
+    const r = build({
+      field: [field({ outletIds: [1, 2, 3, 4], callIds: [11, 12, 13, 14, 15] }), field({ brand: "Weetabix", outlets: 2, buyingCalls: 2, lines: 3, value: 100, outletIds: [4, 5], callIds: [15, 16] })],
+      visits: [{ system: "PINE", rep: "Angela Ngina", date: null, outlets: 20, visits: 30 }],
+    });
+    expect(r.coverage.map((c) => c.visits)).toEqual([30, 30]);
+    expect(coverageByRep(r)).toEqual([expect.objectContaining({ rep: "Angela Ngina", principals: ["Suntory-Nairobi", "Weetabix-Nairobi"], visits: 30, visited: 20, bought: 5, buyingCalls: 6, lines: 15, value: 1300 })]);
+    const only = repFeedCsv("sap-sfa-coverage-reps", r, ["SFA Rep", "Sales Rep (SAP)", "Principals", "Total Calls", "Buying Calls", "Strike Rate", "SFA Value"], (p) => p.startsWith("Weetabix"))!;
+    expect(only.csv.split("\r\n")[1]).toBe("Angela Ngina,Angela Ngina,Weetabix-Nairobi,30,2,6.6667,100");
+  });
   it("sets a daily target on each day worked, sold or not", () => {
     const r = build({ sap: [sap({})] }, { targets: [target({})] });
     const days = summarizeDays(r, null);
@@ -267,8 +288,8 @@ describe("ratios", () => {
     expect(salesMetrics({ targetBasis: "SAP", targetCases: null, targetValue: null, targetedCases: null, targetedValue: null, actualValue: 7 }, c)).toMatchObject({ pace: "No target", neededPerDay: null });
   });
   it("divides lines and cases by the outlets that bought", () => {
-    expect(coverageMetrics({ visited: 40, bought: 10, buyingCalls: 20, lines: 30, cases: 50, value: 5000 })).toEqual({ strikePct: 25, lppc: 3, lppcPerCall: 1.5, dropCases: 5, dropCasesPerCall: 2.5, dropValue: 500 });
-    expect(coverageMetrics({ visited: null, bought: 0, buyingCalls: 0, lines: 0, cases: null, value: 0 }).lppc).toBeNull();
+    expect(coverageMetrics({ visited: 40, visits: 80, bought: 10, buyingCalls: 20, lines: 30, cases: 50, value: 5000 })).toEqual({ strikePct: 25, productivityPct: 25, lppc: 3, lppcPerCall: 1.5, dropCases: 5, dropCasesPerCall: 2.5, dropValue: 500 });
+    expect(coverageMetrics({ visited: null, visits: null, bought: 0, buyingCalls: 0, lines: 0, cases: null, value: 0 }).lppc).toBeNull();
   });
 });
 
@@ -279,7 +300,7 @@ describe("SharePoint feeds", () => {
   );
   const all = () => true;
   it("offers every table on the pack's one key, with the same periods", () => {
-    expect(feedsForKey("sap-sfa-pack")).toHaveLength(7);
+    expect(feedsForKey("sap-sfa-pack")).toHaveLength(8);
     expect(REP_REPORT_PACK.bundle!.every((id) => DATA_FEEDS.some((f) => f.id === id && !f.bundle))).toBe(true);
     for (const f of REP_REPORT_FEEDS) expect(f.periods).toBe(REP_REPORT_PACK.periods);
   });
@@ -297,7 +318,7 @@ describe("SharePoint feeds", () => {
   });
   it("gives figures as numbers in percent units, and a key that joins the targets workbook", () => {
     const { csv } = repFeedCsv("sap-sfa-coverage", report, ["UserID", "Principal", "Strike Rate", "LPPC", "Merge Key"], all)!;
-    expect(csv.split("\r\n")[1]).toBe("631,Suntory-Nairobi,20,3,631|Suntory-Nairobi|2026-09");
+    expect(csv.split("\r\n")[1]).toBe("631,Suntory-Nairobi,16.129,3,631|Suntory-Nairobi|2026-09");
   });
   it("keeps to the key's principals", () => {
     const { csv, rows } = repFeedCsv("sap-sfa-combined", report, ["Principal"], (p) => p.startsWith("Mars"))!;
