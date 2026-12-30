@@ -77,7 +77,7 @@ describe("Mars Pine sales", () => {
     expect([tiers.get("2026|Indirect|2"), tiers.get("2026|Indirect|1"), tiers.get("2025|Direct|1")]).toEqual([{ tier: "Gold", rank: 1 }, { tier: "Silver", rank: 2 }, { tier: "Gold", rank: 1 }]);
   });
 
-  it("builds every column the feed offers, and the script says how to load it", () => {
+  it("builds every column the feed offers, and says how to load it", () => {
     expect(Object.keys(MARS_SALES_BUILDERS)).toEqual(MARS_SALES_COLUMNS);
     const [row] = summarizeMarsLines([line({ userId: 11 })], lookups);
     expect([MARS_SALES_BUILDERS.Month(row), MARS_SALES_BUILDERS["Month Start"](row), MARS_SALES_BUILDERS["Sales Level"](row)]).toEqual(["Mar", "2026-03-01", "Indirect"]);
@@ -87,7 +87,7 @@ describe("Mars Pine sales", () => {
     expect(script).toContain('Detail = "Product",');
     expect(script).toContain("Timeout = #duration(0, 0, 40, 0)");
     expect(script).toContain("detail = Detail, gold = GoldShare, silver = SilverShare");
-    expect(script).toContain("Add this data to the Data Model");
+    expect(MARS_SALES_FEED.notes!.join(" ")).toContain("Add this data to the Data Model");
     expect(script).not.toContain("Principals");
   });
 });

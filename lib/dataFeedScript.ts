@@ -27,7 +27,7 @@ export interface DataFeedDefinition {
   /** False for a feed of a single principal (EABL, Unilever): its script has no Principals step. Every other feed can be limited to some
    *  principal brands, by the key and by the script (lib/feedPrincipals.ts). */
   principalFilter?: boolean;
-  /** For a feed with no period: what one pull returns, shown on Admin > Data & sync instead of a period picker. */
+  /** For a feed with no period: what one pull returns, shown on Admin > Report Queries instead of a period picker. */
   noPeriodNote?: string;
   /** Empty for a feed with no period. */
   periods: { value: string; label: string }[];
@@ -41,12 +41,13 @@ export interface DataFeedDefinition {
    *  Supplier Code / Supplier / Supplier Code Source from SAP's preferred supplier, then this table, then the last goods receipt; those three columns are made in the
    *  workbook, not served. */
   prefixSuppliers?: PrefixSupplier[];
-  /** Comment lines added at the top of this feed's script. */
-  scriptNotes?: string[];
+  /** What to know about this feed's figures, shown on Admin > Report Queries. The script itself carries no comments. */
+  notes?: string[];
   /** Minutes Excel waits for the whole download; 10 when not given. */
   timeoutMinutes?: number;
-  /** Further lines of the script the user can edit, each sent as its own request parameter. A date is null until one is set, and then not sent. */
-  settings?: { name: string; param: string; type: "text" | "date"; value?: string; note: string }[];
+  /** Further choices, each a line of the script and its own request parameter. A date is null until one is set, and then not sent. `options` =
+   *  the only values it takes. */
+  settings?: { name: string; label: string; param: string; type: "text" | "date"; value?: string; options?: readonly string[]; note: string }[];
 }
 
 export interface PrefixSupplier {
@@ -826,23 +827,19 @@ export const MARS_SALES_FEED: DataFeedDefinition = {
   servedColumns: MARS_SALES_COLUMNS,
   timeoutMinutes: 40,
   settings: [
-    { name: "Detail", param: "detail", type: "text", value: "Product", note: `One line per customer and: "Product" = each item, "Category" = Big G, 4P, 2P, 10P or Orbit, "Customer" = all items together.` },
-    { name: "GoldShare", param: "gold", type: "text", value: "50", note: "Customer Tier: Gold = the biggest customers who together make this percent of sales." },
-    { name: "SilverShare", param: "silver", type: "text", value: "30", note: "Silver = the customers who make the next percent of sales; Bronze = everyone else." },
+    { name: "Detail", label: "Detail", param: "detail", type: "text", value: "Product", options: MARS_SALES_DETAIL, note: "One line per customer and item, category (Big G, 4P, 2P, 10P, Orbit), or all items together." },
+    { name: "GoldShare", label: "Gold, % of sales", param: "gold", type: "text", value: "50", note: "The biggest customers who together make this share." },
+    { name: "SilverShare", label: "Silver, % of sales", param: "silver", type: "text", value: "30", note: "The next customers who make this share. Bronze is everyone else." },
   ],
-  scriptNotes: [
+  notes: [
     "Main Region is the selling rep's region (Nairobi, Central, Eastern); Region, Territory and Location are the customer's area in Pine.",
-    "Year, Month and Month Start are the normal calendar; Mars Year and Mars Period (P01 to P13) are the Mars fiscal calendar. A month that",
-    "crosses two Mars periods has a line for each, so both calendars add up exactly. A calendar period holds whole calendar years,",
-    "so its Mars Year 2025 is short the three days 29-31 Dec 2024: choose a mars- period for exact Mars year totals.",
-    "Customer Tier and Customer Rank are by revenue, separately for Direct (Primary: DSR, KAMs) and Indirect (Secondary: MBSR, TDR), and separately",
-    "for each year (the Mars year for a mars- period). A customer who buys from both has a tier in each, so keep Sales Level in the PivotTable.",
+    "Year, Month and Month Start are the normal calendar; Mars Year and Mars Period (P01 to P13) are the Mars fiscal calendar. A month that crosses two Mars periods has a line for each, so both calendars add up exactly.",
+    "A calendar period holds whole calendar years, so its Mars Year 2025 is short the three days 29-31 Dec 2024: choose a Mars year for exact Mars year totals.",
+    "Customer Tier and Customer Rank are by revenue, separately for Direct (Primary: DSR, KAMs) and Indirect (Secondary: MBSR, TDR), and separately for each year (the Mars year when a Mars year is chosen). A customer who buys from both has a tier in each, so keep Sales Level in the PivotTable.",
     "Count customers with Distinct Count of Customer ID. The current year's tiers move as sales come in.",
     "SSU = units x the SSU factor of the Mars KPI report (Big G 0.5, 4P 1.3334, 2P 0.6667, 10P 2 or 1 by pack, Orbit single tablets 0.6).",
-    "Size: about 1 million rows a year by Product, and an Excel sheet holds 1,048,576. A single year, or Detail = \"Category\", loads faster.",
-    "Load with Close & Load To > Only Create Connection + Add this data to the Data Model, then build",
-    "PivotTables from the model. Sum revenue and volume by Sales Level: Indirect (MBSR, TDR) is reported alongside Direct (DSR, KAMs), and",
-    "only Direct compares with Pinefrost's SAP invoices.",
+    "Size: about 1 million rows a year by Product, and an Excel sheet holds 1,048,576. A single year loads faster. Load with Close & Load To > Only Create Connection + Add this data to the Data Model, then build PivotTables from the model.",
+    "Sum revenue and volume by Sales Level: Indirect (MBSR, TDR) is reported alongside Direct (DSR, KAMs), and only Direct compares with Pinefrost's SAP invoices.",
   ],
 };
 
@@ -901,10 +898,6 @@ function mColumnType(feed: DataFeedDefinition, column: string): string {
  *  Freight, S-0191), which would hide the principal's own supplier. */
 function supplierSteps(prefixes: PrefixSupplier[]): string[] {
   return [
-    `    // The supplier columns. SupplierCodes: add or change rows to set the supplier of a whole range of item codes (the longest matching`,
-    `    // prefix wins, matched whole: UP matches UP00012, not UPLIFT01). A row with Overrides SAP = true beats SAP's preferred supplier; any`,
-    `    // other row only fills items SAP gives no preferred supplier. Last, the supplier of the item's last goods receipt (it can be a freight`,
-    `    // vendor, so it only fills what the above leave blank).`,
     `    SupplierCodes = #table(type table [Prefix = text, #"Supplier Code" = text, Supplier = text, #"Overrides SAP" = logical], {`,
     prefixes.map((p) => `        {${mText(p.prefix)}, ${mText(p.supplierCode)}, ${mText(p.supplier)}, ${p.overridesSap ? "true" : "false"}}`).join(",\n"),
     `    }),`,
@@ -929,8 +922,8 @@ function supplierSteps(prefixes: PrefixSupplier[]): string[] {
 }
 
 /** The Power Query script for a workbook that pulls a feed. Every choice sits in a named step at the top (Period, Columns, Renames, and the
- *  Product Master's SupplierCodes), so it can be changed in Excel's Advanced Editor without touching the rest. The key goes in a header,
- *  not the address. */
+ *  Product Master's SupplierCodes), so it can be changed in Excel's Advanced Editor without touching the rest. No comments: what a report means
+ *  and how to set it up are on Admin > Report Queries. The key goes in a header, not the address. */
 export function powerQueryScript(input: {
   baseUrl: string;
   feed: DataFeedDefinition;
@@ -940,6 +933,8 @@ export function powerQueryScript(input: {
   renames?: Record<string, string>;
   /** Principal brands the script asks for (its Principals step); none = everything the key allows. */
   principals?: string[];
+  /** Values for the feed's settings, by name (a date as yyyy-mm-dd); a blank one keeps its default. */
+  settings?: Record<string, string>;
 }): string {
   const { feed } = input;
   const columns = input.columns ?? feed.defaultColumns;
@@ -961,27 +956,23 @@ export function powerQueryScript(input: {
   const settings = feed.settings ?? [];
   const texts = settings.filter((setting) => setting.type === "text").map((setting) => `, ${setting.param} = ${setting.name}`).join("");
   const dates = settings.filter((setting) => setting.type === "date").map((setting) => ` & (if ${setting.name} = null then [] else [${mField(setting.param)} = Date.ToText(Date.From(${setting.name}), "yyyy-MM-dd", "en-US")])`).join("");
-  const editable = [hasPeriod ? "Period" : null, ...settings.map((setting) => setting.name), byPrincipal ? "Principals" : null, "Columns", "Renames", suppliers ? "SupplierCodes" : null].filter(Boolean).join(", ");
+  const settingValue = (setting: (typeof settings)[number]) => {
+    const value = input.settings?.[setting.name]?.trim() || setting.value || "";
+    if (setting.type === "text") return mText(value);
+    const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    return date ? `#date(${Number(date[1])}, ${Number(date[2])}, ${Number(date[3])})` : "null";
+  };
   const inc = feed.incremental;
   const typedList = `{${typed.join(", ")}}`;
   return [
-    `// ${feed.label} — live from the Pinefrost dashboard (${base}).`,
-    `// Refresh: Data > Refresh All. To change what comes in, edit ${editable} below.`,
-    ...(hasPeriod ? [`// Periods: ${feed.periods.map((p) => `"${p.value}" = ${p.label}`).join(", ")}.`] : []),
-    ...(byPrincipal
-      ? [`// Principals: principal brands to keep, e.g. {"Mars", "EABL"}; {} = every principal this key allows (a key limited to some principals never returns others).`]
-      : []),
-    `// Columns: any of the feed's column names, in the order you want them. Renames: feed name -> name in this workbook.`,
-    ...(feed.scriptNotes ?? []).map((note) => `// ${note}`),
-    ...(feed.servedColumns ? [`// The feed's columns: ${[...feed.servedColumns, ...(suppliers ? PRODUCT_SUPPLIER_COLUMNS : [])].join(", ")}.`] : []),
     `let`,
     `    FeedKey = ${mText(input.key)},`,
     ...(hasPeriod ? [`    Period = ${mText(period)},`] : []),
-    ...settings.flatMap((setting) => [`    // ${setting.note}`, `    ${setting.name} = ${setting.type === "date" ? "null" : mText(setting.value ?? "")},`]),
+    ...settings.map((setting) => `    ${setting.name} = ${settingValue(setting)},`),
     ...(byPrincipal ? [`    Principals = {${(input.principals ?? []).map(mText).join(", ")}},`] : []),
     `    Columns = {${columns.map(mText).join(", ")}},`,
     `    Renames = {${renamePairs.map(([from, to]) => `{${mText(from)}, ${mText(to)}}`).join(", ")}},`,
-    ...(inc ? incrementalSettings(feed, inc, byPrincipal) : []),
+    ...(inc ? incrementalSettings(feed, inc) : []),
     ...(suppliers
       ? [`    Requested = List.Distinct(List.RemoveItems(Columns, {${PRODUCT_SUPPLIER_COLUMNS.map(mText).join(", ")}}) & {${PRODUCT_SUPPLIER_INPUTS.map(mText).join(", ")}}),`]
       : []),
@@ -995,7 +986,7 @@ export function powerQueryScript(input: {
     `        [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]`,
     `    ),`,
     `    Raw = Table.PromoteHeaders(Source, [PromoteAllScalars = true]),`,
-    `    // Column names exactly as sent: drops a byte-order mark (U+FEFF) Excel may keep on the first name, which would hide that column.`,
+    // Column names exactly as sent: drops a byte-order mark (U+FEFF) Excel may keep on the first name, which would hide that column.
     `    Promoted = Table.TransformColumnNames(Raw, each Text.Trim(Text.Replace(_, Character.FromNumber(65279), ""))),`,
     ...(suppliers ? supplierSteps(suppliers) : []),
     `    Renamed = Table.RenameColumns(${suppliers ? "Selected" : "Promoted"}, Renames, MissingField.Ignore),`,
@@ -1007,23 +998,19 @@ export function powerQueryScript(input: {
   ].join("\n");
 }
 
+/** The name an incremental script expects of the table it loads to: it reads that table back for the rows it keeps. */
+export const historyTableName = (feed: DataFeedDefinition): string => feed.label.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+
 /** The settings and history steps of an incremental script, placed before Source: the rows the sheet already holds (read back from its
- *  own table), and the day to ask from (their latest date less RepullDays). No history, an unreadable one, or one older than the feed
- *  serves (lib/feedSince.ts MAX_SINCE_DAYS) means a full pull of Period. */
-function incrementalSettings(feed: DataFeedDefinition, inc: NonNullable<DataFeedDefinition["incremental"]>, byPrincipal: boolean): string[] {
-  const table = feed.label.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+ *  own table, HistoryTable), and the day to ask from: their latest date less RepullDays, because late documents and corrections still land on
+ *  recent days. No history, an unreadable one, or one older than the feed serves (lib/feedSince.ts MAX_SINCE_DAYS) means a full pull of Period.
+ *  Rows older than KeepMonths are dropped. Incremental = false in the script = a full refresh. */
+function incrementalSettings(feed: DataFeedDefinition, inc: NonNullable<DataFeedDefinition["incremental"]>): string[] {
   return [
-    `    // Incremental refresh: keeps the rows this sheet already holds and asks only for the days since its latest ${inc.dateColumn} less`,
-    `    // RepullDays (late documents and corrections still land on recent days), then drops rows older than KeepMonths. Period decides`,
-    `    // the first, full load; after that the sheet keeps growing. Incremental = false: a full refresh of Period (do one after changing`,
-    `    // Columns, Renames${byPrincipal ? " or Principals" : ""}, and now and then to pick up older corrections).`,
-    `    // HistoryTable must be the name of the table this query loads to (click in it: Table Design > Table Name); a wrong name only`,
-    `    // means a full pull every time. Once per workbook: Data > Get Data > Query Options > Current Workbook > Privacy >`,
-    `    // "Ignore the Privacy Levels", or Excel refuses to combine the sheet with the feed (Formula.Firewall).`,
     `    Incremental = true,`,
     `    RepullDays = ${inc.repullDays},`,
     `    KeepMonths = 12,`,
-    `    HistoryTable = ${mText(table)},`,
+    `    HistoryTable = ${mText(historyTableName(feed))},`,
     `    DateColumn = List.Last({${mText(inc.dateColumn)}} & List.Transform(List.Select(Renames, each _{0} = ${mText(inc.dateColumn)}), each _{1})),`,
     `    History = if Incremental then (try Excel.CurrentWorkbook(){[Name = HistoryTable]}[Content] otherwise null) else null,`,
     `    HistoryDates = if History = null or not Table.HasColumns(History, DateColumn) then {}`,
