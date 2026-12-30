@@ -156,11 +156,15 @@ describe("the script", () => {
   const script = powerQueryScript({ baseUrl: "https://example.test/", feed: CUSTOMER_PERFORMANCE_FEED, key: "k", period: "month" });
   it("is one script on the feeds list with dates, grouping and detail to edit", () => {
     expect(DATA_FEEDS.filter((feed) => feed.id === "customer-performance")).toHaveLength(1);
-    expect(script).toMatch(/^\/\/ Customer Performance/);
+    expect(script).toMatch(/^let\n/);
     for (const line of [`    FromDate = null,`, `    ToDate = null,`, `    SalesRole = "Primary",`, `    GroupBy = "Day",`, `    Detail = "Product",`]) expect(script).toContain(line);
     expect(script).toContain(`Query = [period = Period, columns = Text.Combine(Columns, "|"), principals = Text.Combine(Principals, "|"), role = SalesRole, groupby = GroupBy, detail = Detail] & (if FromDate = null then [] else [from = Date.ToText(Date.From(FromDate), "yyyy-MM-dd", "en-US")]) & (if ToDate = null then [] else [to = Date.ToText(Date.From(ToDate), "yyyy-MM-dd", "en-US")]),`);
     expect(script).toContain(`{"Date", type date}`);
     expect(script).toContain(`{"Sales Value", type number}`);
+  });
+  it("takes the dates and options chosen on the page", () => {
+    const chosen = powerQueryScript({ baseUrl: "https://example.test", feed: CUSTOMER_PERFORMANCE_FEED, key: "k", settings: { FromDate: "2026-10-01", ToDate: "soon", GroupBy: "Month", SalesRole: " " } });
+    for (const line of [`    FromDate = #date(2026, 10, 1),`, `    ToDate = null,`, `    GroupBy = "Month",`, `    SalesRole = "Primary",`]) expect(chosen).toContain(line);
   });
   it("leaves the other feeds' scripts as they were", () => {
     for (const feed of DATA_FEEDS.filter((item) => !item.bundle && !item.settings)) expect(powerQueryScript({ baseUrl: "https://x", feed, key: "k" })).not.toContain("GroupBy");

@@ -143,7 +143,7 @@ async function productMasterData(): Promise<ProductMasterData> {
 }
 
 /** A read-only data feed for an outside workbook (Power Query on SharePoint), authenticated by a feed key (X-Feed-Key header, or ?key=) that an
- *  admin creates on Admin > Data & sync — not by a dashboard login. Each feed is CSV, limited to the columns asked for (?columns=A|B|C, default:
+ *  admin creates on Admin > Report Queries — not by a dashboard login. Each feed is CSV, limited to the columns asked for (?columns=A|B|C, default:
  *  the feed's default columns).
  *  - outlet-master: the Active Outlets coverage-frequency extract for the whole company (one row per shop that bought in the period), for
  *    ?period=last6 (rolling six months, the default) or year (year to date).

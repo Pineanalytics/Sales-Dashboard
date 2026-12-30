@@ -37,7 +37,7 @@ function feed(id: string, label: string, description: string, columns: Column<an
     defaultPeriod: "month",
     periods: REP_FEED_PERIODS,
     servedColumns: headers,
-    scriptNotes: NOTES,
+    notes: NOTES,
   };
 }
 

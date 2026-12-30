@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { AdminDatasetPanel } from "@/components/admin/AdminDatasetPanel";
@@ -7,11 +8,6 @@ import { DirectStockSyncPanel } from "@/components/admin/DirectStockSyncPanel";
 import { getDirectStockSyncStatus } from "@/lib/stockSync";
 import { getDeploymentInfo } from "@/lib/deployment";
 import { AdminPage } from "@/components/admin/AdminPage";
-import { DataFeedsPanel } from "@/components/admin/DataFeedsPanel";
-import { feedBaseUrl } from "@/lib/dataFeeds";
-import { prisma } from "@/lib/db";
-import { getKnownPrincipals } from "@/lib/adminReference";
-import { principalBrandOptions } from "@/lib/feedPrincipals";
 
 export const dynamic = "force-dynamic";
 
@@ -21,32 +17,15 @@ export default async function AdminDatasetPage() {
     redirect("/");
   }
 
-  const [syncHealth, stockSyncStatus, feedKeys, knownPrincipals] = await Promise.all([
+  const [syncHealth, stockSyncStatus] = await Promise.all([
     getSyncHealth(),
     getDirectStockSyncStatus(),
-    prisma.dataFeedKey.findMany({ orderBy: [{ revokedAt: { sort: "asc", nulls: "first" } }, { createdAt: "desc" }] }),
-    getKnownPrincipals(),
   ]);
 
   return (
-    <AdminPage title="Data & sync" description="Monitor the server-to-server syncs. Previous Excel snapshots are retained only as an archive.">
+    <AdminPage title="Data & sync" description={<>Monitor the server-to-server syncs. Excel and SharePoint scripts are in <Link href="/admin/report-queries" className="underline hover:text-white">Report Queries</Link>.</>}>
       <SyncHealthPanel rows={syncHealth} deployment={getDeploymentInfo()} />
       <DirectStockSyncPanel status={stockSyncStatus} />
-      <DataFeedsPanel
-        baseUrl={feedBaseUrl()}
-        keys={feedKeys.map((key) => ({
-          id: key.id,
-          name: key.name,
-          feed: key.feed,
-          keyPrefix: key.keyPrefix,
-          createdBy: key.createdBy,
-          createdAt: key.createdAt.toISOString(),
-          lastUsedAt: key.lastUsedAt?.toISOString() ?? null,
-          revokedAt: key.revokedAt?.toISOString() ?? null,
-          principals: key.principals,
-        }))}
-        principalOptions={principalBrandOptions(knownPrincipals)}
-      />
       <AdminDatasetPanel />
     </AdminPage>
   );
