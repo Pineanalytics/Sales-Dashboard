@@ -73,6 +73,9 @@ services:
       retries: 3
 
   caddy:
+    dns:
+      - 153.92.2.6
+      - 1.1.1.1
     image: caddy:2
     restart: unless-stopped
     depends_on:
