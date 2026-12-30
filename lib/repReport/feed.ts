@@ -1,8 +1,9 @@
 // Turns the SAP vs SFA report into the CSV of one SharePoint feed. Pure: load.ts builds the report.
 import type { Column } from "@/lib/excelTables";
 import { toCsv, type Cell } from "@/lib/repUniverse/build";
-import { classColumns, columnContext, combine, combinedColumns, combinedRep, compareColumns, coverageColumns, dailyColumns, focusColumns, salesColumns } from "./columns";
-import { REP_CLASS_FEED, REP_COMBINED_FEED, REP_COMPARE_FEED, REP_COVERAGE_FEED, REP_DAILY_FEED, REP_FEED_PERIODS, REP_FOCUS_FEED, REP_SALES_FEED } from "./feedDefinitions";
+import { classColumns, columnContext, combine, combinedColumns, combinedRep, compareColumns, coverageColumns, coverageOldColumns, dailyColumns, focusColumns, repCoverageColumns, salesColumns } from "./columns";
+import { REP_CLASS_FEED, REP_COMBINED_FEED, REP_COMPARE_FEED, REP_COVERAGE_FEED, REP_COVERAGE_REPS_FEED, REP_DAILY_FEED, REP_FEED_PERIODS, REP_FOCUS_FEED, REP_SALES_FEED } from "./feedDefinitions";
+import { coverageByRep } from "./repCoverage";
 import type { RepReport } from "./types";
 
 export interface RepFeedPeriod {
@@ -41,7 +42,10 @@ export function repFeedCsv(feedId: string, report: RepReport, columns: string[],
     case REP_SALES_FEED.id:
       return table(report.sales, own, salesColumns(context));
     case REP_COVERAGE_FEED.id:
-      return table(report.coverage, own, coverageColumns());
+      return table(report.coverage, own, [...coverageColumns(), ...coverageOldColumns()]);
+    case REP_COVERAGE_REPS_FEED.id:
+      // Counted from the key's principals alone.
+      return table(coverageByRep(report, keep), (row) => row.principals[0], repCoverageColumns());
     case REP_COMPARE_FEED.id:
       return table(report.compare, own, compareColumns());
     case REP_DAILY_FEED.id:

@@ -72,8 +72,10 @@ export interface CoverageRow {
   visited: number | null;
   /** True where the month's call log is no longer kept, so `visited` is worked out from the monthly coverage figures. */
   visitedEstimated: boolean;
-  /** Calls made: an outlet called on twice counts twice. Null without a call log. */
+  /** Calls made, for everything the rep sells: an outlet called on twice counts twice. Null without a call log. */
   visits: number | null;
+  /** Days with sales on which the call log holds nothing, so calls without a sale are missing. */
+  logGapDays: number;
   /** Different outlets that bought this principal, and the buying calls (an outlet on two days counts twice). */
   bought: number;
   buyingCalls: number;
@@ -84,6 +86,17 @@ export interface CoverageRow {
   targetProductive: number | null;
   targetLppc: number | null;
   targetDropSize: number | null;
+}
+
+/** A rep's month over the principals asked for, whose calls add up across reps: CoverageRow repeats them on each principal's row. */
+export interface RepCoverageRow extends Omit<CoverageRow, "principal" | "targetCoverage" | "targetProductive" | "targetLppc" | "targetDropSize"> {
+  principals: string[];
+}
+
+/** The outlets and buying calls behind a CoverageRow. */
+export interface CoverageIds {
+  outlets: Set<number>;
+  calls: Set<number>;
 }
 
 /** Report 3: SFA sales against SAP. */
@@ -191,6 +204,8 @@ export interface RepReport {
   months: MonthCalendar[];
   sales: SalesRow[];
   coverage: CoverageRow[];
+  /** Server only: what lib/repReport/repCoverage.ts counts a rep's principals together with. */
+  coverageIds: Map<CoverageRow, CoverageIds>;
   compare: CompareRow[];
   focus: FocusRow[];
   classes: ClassRow[];

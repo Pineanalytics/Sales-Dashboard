@@ -16,6 +16,7 @@ export const REPORT_GROUPS: { title: string; reports: { id: string; name: string
       { id: "sap-sfa-combined", name: "Combined" },
       { id: "sap-sfa-sales", name: "Sales vs Target" },
       { id: "sap-sfa-coverage", name: "Coverage & Productivity" },
+      { id: "sap-sfa-coverage-reps", name: "Coverage by Rep" },
       { id: "sap-sfa-compare", name: "Comparison" },
       { id: "sap-sfa-daily", name: "Daily Sales" },
       { id: "sap-sfa-classes", name: "Customer Classes" },

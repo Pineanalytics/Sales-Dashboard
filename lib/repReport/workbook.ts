@@ -4,8 +4,9 @@
 import { PassThrough } from "node:stream";
 import ExcelJS from "exceljs";
 import { FONT, NAVY, NUMBER_FORMATS, excelDate, setTitle, stored, tableSheet, writeTable, type Cell, type Column } from "@/lib/excelTables";
-import { classColumns, columnContext, combine, combinedColumns, compareColumns, coverageColumns, dailyColumns, focusColumns, mergeKey, salesColumns, sum, type Combined } from "./columns";
+import { classColumns, columnContext, combine, combinedColumns, compareColumns, coverageColumns, dailyColumns, focusColumns, mergeKey, repCoverageColumns, salesColumns, sum, type Combined } from "./columns";
 import { compareMetrics, pct, sumCompare, sumTargets } from "./metrics";
+import { coverageByRep } from "./repCoverage";
 import type { CompareRow, MonthCalendar, RepReport, RepReportMeta, TargetLine } from "./types";
 
 export interface RepReportWorkbookInput {
@@ -96,6 +97,7 @@ export async function buildRepReportWorkbook({ report, meta, periodLabel, princi
       "Target Measured On SFA: reps selling a distributor's stock. SAP invoiced it to the distributor under another rep, so these reps are measured on their own SFA sales, and their targets are left out of the totals here so the stock does not count twice.",
       "Orders not in SAP are orders whose reference is on no SAP invoice yet.",
       "Coverage counts different outlets called on in the month, for all principals the rep sells. Productive outlets are the different outlets that bought the principal on the row.",
+      "Strike rate is buying calls divided by calls made. Productivity % is productive outlets divided by coverage. Coverage and calls repeat on each principal's line of a rep, so use Coverage by Rep to add reps up.",
       "LPPC and drop size are per productive outlet, as in the Suntory dashboard. The per-call columns divide by buying calls instead.",
       "Only Pine's products carry pack sizes, so EABL DMS, Leverage and DataEdge show values and no SFA cases.",
       "Targets come from Sales team targets in Admin, loaded from the Target Management workbook. A daily target is the month's divided by its working days, Monday to Saturday less public holidays. Afripop is reported under Bidco. Afripop targets and Bidco's other targets add up there.",
@@ -145,6 +147,7 @@ export async function buildRepReportWorkbook({ report, meta, periodLabel, princi
 
   // ---- 2. Coverage & productivity, and the customer classes behind it ----------------------------------------
   tableSheet(wb, "Coverage & Productivity", "Coverage and productivity from the SFA", sub, forExcel(coverageColumns()), report.coverage);
+  tableSheet(wb, "Coverage by Rep", "Coverage and productivity by rep, all their principals together", sub, forExcel(repCoverageColumns()), coverageByRep(report));
 
   // ---- 3. SAP vs SFA --------------------------------------------------------------------------------------
   {

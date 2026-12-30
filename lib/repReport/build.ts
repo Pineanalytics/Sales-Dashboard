@@ -48,7 +48,7 @@ function groupOf(salesRep: string, entry: RosterEntry | null): string {
 }
 
 export function buildRepReport({ facts, calendars, targets, roster, keepPrincipal, keepRep }: BuildInput): RepReport {
-  const report: RepReport = { months: calendars, sales: [], coverage: [], compare: [], focus: [], classes: [], daily: [], dailyVisits: [], targets: [], unmapped: [] };
+  const report: RepReport = { months: calendars, sales: [], coverage: [], coverageIds: new Map(), compare: [], focus: [], classes: [], daily: [], dailyVisits: [], targets: [], unmapped: [] };
   const unmapped = new Map<string, UnmappedProduct>();
   const calendarOf = new Map(calendars.map((c) => [c.month, c]));
 
@@ -89,6 +89,8 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       row.sapValue += sapValue;
       return principal;
     };
+
+    for (const p of month.placed) ruled(p.code, p.name, p.value, 0);
 
     // ---- SAP ----------------------------------------------------------------------------------------------
     const sapLocations = new Map<string, Map<string, number>>(); // salesRep|brand -> principal by sales
@@ -191,12 +193,12 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
     const noSale = new Map(month.noSaleOutlets.map((r) => [nameKey(r.rep), r.outlets]));
     const boughtAnything = new Map<string, number>();
     for (const f of month.field) if (f.level === "rep") boughtAnything.set(repKey(f.system, f.rep), f.outlets);
-    const visitedBy = (system: FieldSystem, name: string): Pick<CoverageRow, "visited" | "visitedEstimated" | "visits"> => {
+    const visitedBy = (system: FieldSystem, name: string): Pick<CoverageRow, "visited" | "visitedEstimated" | "visits" | "logGapDays"> => {
       const logged = calls.get(repKey(system, name));
-      if (logged) return { visited: logged.outlets, visitedEstimated: false, visits: logged.visits };
+      if (logged) return { visited: logged.outlets, visitedEstimated: false, visits: logged.visits, logGapDays: month.logGaps[system] ?? 0 };
       const without = noSale.get(nameKey(name));
-      if (systemsWithCalls.has(system) || without === undefined) return { visited: null, visitedEstimated: false, visits: null };
-      return { visited: (boughtAnything.get(repKey(system, name)) ?? 0) + without, visitedEstimated: true, visits: null };
+      if (systemsWithCalls.has(system) || without === undefined) return { visited: null, visitedEstimated: false, visits: null, logGapDays: 0 };
+      return { visited: (boughtAnything.get(repKey(system, name)) ?? 0) + without, visitedEstimated: true, visits: null, logGapDays: 0 };
     };
 
     const coverage = new Map<string, CoverageRow>();
@@ -266,7 +268,11 @@ export function buildRepReport({ facts, calendars, targets, roster, keepPrincipa
       // A month with a change-over is compared day by day; the outlets, classes and targets of that month stay with the first name.
       const byDay = changesOver(rep.entry, month.month);
       if (f.level === "month") {
-        addSales(coverageOf(rep, principal), f);
+        const row = coverageOf(rep, principal);
+        addSales(row, f);
+        const ids = report.coverageIds.get(row) ?? report.coverageIds.set(row, { outlets: new Set(), calls: new Set() }).get(row)!;
+        for (const id of f.outletIds ?? []) ids.outlets.add(id);
+        for (const id of f.callIds ?? []) ids.calls.add(id);
         if (!byDay) addCompare(unitOf(principal, rep.salesRep), rep, f, indirect);
       } else if (f.level === "day" && f.date) {
         const unit = unitOf(principal, rep.salesRep);

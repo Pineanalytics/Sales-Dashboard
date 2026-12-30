@@ -3,7 +3,7 @@
 import type { Cell, Column } from "@/lib/excelTables";
 import { compareMetrics, coverageMetrics, measuredValue, pct, ratio, salesMetrics } from "./metrics";
 import { nameKey } from "./names";
-import { FIELD_SYSTEM_LABELS, type ClassRow, type CompareRow, type CoverageRow, type DailyRow, type FocusRow, type MonthCalendar, type RepReport, type SalesRow } from "./types";
+import { FIELD_SYSTEM_LABELS, type ClassRow, type CompareRow, type CoverageRow, type DailyRow, type FocusRow, type MonthCalendar, type RepCoverageRow, type RepReport, type SalesRow } from "./types";
 
 export type RepColumn<T> = Column<T>;
 
@@ -78,6 +78,7 @@ const salesKey = <T,>(of: (row: T) => Rep): Column<T> => ({ header: "Merge Key",
 
 const coverageOf = (c: Combined) => ({
   visited: sum(c.coverage, (r) => r.visited),
+  visits: sum(c.coverage, (r) => r.visits),
   bought: sum(c.coverage, (r) => r.bought) ?? 0,
   buyingCalls: sum(c.coverage, (r) => r.buyingCalls) ?? 0,
   lines: sum(c.coverage, (r) => r.lines) ?? 0,
@@ -103,6 +104,9 @@ export const combinedColumns = (): Column<Combined>[] => [
   { header: "Coverage", fmt: "int", value: (c) => coverageOf(c).visited },
   { header: "Productive Target", fmt: "int", value: (c) => sum(c.coverage, (r) => r.targetProductive) },
   { header: "Productive Outlets", fmt: "int", value: (c) => (c.coverage.length ? coverageOf(c).bought : null) },
+  { header: "Productivity %", fmt: "pct", value: (c) => coverageMetrics(coverageOf(c)).productivityPct },
+  { header: "Total Calls", fmt: "int", value: (c) => coverageOf(c).visits },
+  { header: "Buying Calls", fmt: "int", value: (c) => (c.coverage.length ? coverageOf(c).buyingCalls : null) },
   { header: "Strike Rate", fmt: "pct", value: (c) => coverageMetrics(coverageOf(c)).strikePct },
   { header: "LPPC", fmt: "decimal", value: (c) => coverageMetrics(coverageOf(c)).lppc },
   { header: "Drop Size (Cases)", fmt: "decimal", value: (c) => coverageMetrics(coverageOf(c)).dropCases },
@@ -136,10 +140,14 @@ export function salesColumns(context: ColumnContext): Column<SalesRow>[] {
   ];
 }
 
+const coverageBasis = (r: Pick<CoverageRow, "visited" | "visitedEstimated" | "logGapDays">): string =>
+  r.visited === null ? "Not recorded" : r.visitedEstimated ? "Estimated" : r.logGapDays > 0 ? `Call log (${r.logGapDays} ${r.logGapDays === 1 ? "day" : "days"} missing)` : "Call log";
+const userIdCell = (id: string | null): Cell => (id && /^\d+$/.test(id) ? Number(id) : id);
+
 export const coverageColumns = (): Column<CoverageRow>[] => [
   { header: "TargetMonth", fmt: "month", width: 12, value: (r: CoverageRow) => `${r.month}-01` },
-  { header: "UserID", width: 10, value: (r) => (r.userId && /^\d+$/.test(r.userId) ? Number(r.userId) : r.userId) },
-  { header: "Name", width: 26, value: (r) => r.rep },
+  { header: "UserID", width: 10, value: (r) => userIdCell(r.userId) },
+  { header: "SFA Rep", width: 26, value: (r) => r.rep },
   { header: "Principal", width: 20, value: (r) => r.principal },
   { header: "Sales Rep (SAP)", width: 24, value: (r) => r.salesRep },
   { header: "Sales Group", width: 13, value: (r) => r.group },
@@ -150,11 +158,12 @@ export const coverageColumns = (): Column<CoverageRow>[] => [
   { header: "Coverage Target", fmt: "int", value: (r) => r.targetCoverage },
   { header: "Coverage", fmt: "int", value: (r) => r.visited },
   { header: "Coverage Achieved %", fmt: "pct", value: (r) => pct(r.visited, r.targetCoverage) },
-  { header: "Coverage Basis", width: 14, value: (r) => (r.visited === null ? "Not recorded" : r.visitedEstimated ? "Estimated" : "Call log") },
+  { header: "Coverage Basis", width: 14, value: coverageBasis },
   { header: "Total Calls", fmt: "int", value: (r) => r.visits },
   { header: "Productive Target", fmt: "int", value: (r) => r.targetProductive },
   { header: "Productive Outlets", fmt: "int", value: (r) => r.bought },
   { header: "Productive Achieved %", fmt: "pct", value: (r) => pct(r.bought, r.targetProductive) },
+  { header: "Productivity %", fmt: "pct", value: (r) => coverageMetrics(r).productivityPct },
   { header: "Buying Calls", fmt: "int", value: (r) => r.buyingCalls },
   { header: "Strike Rate", fmt: "pct", value: (r) => coverageMetrics(r).strikePct },
   { header: "LPPC Target", fmt: "decimal", value: (r) => r.targetLppc },
@@ -168,6 +177,36 @@ export const coverageColumns = (): Column<CoverageRow>[] => [
   { header: "SFA Cases", fmt: "decimal", value: (r) => r.cases },
   { header: "SFA Value", fmt: "money", value: (r) => r.value },
   { header: "Merge Key", width: 34, value: (r) => mergeKey(r.userId, r.principal, r.month) },
+];
+
+/** What a script made before "SFA Rep" was named still asks for. */
+export const coverageOldColumns = (): Column<CoverageRow>[] => [{ header: "Name", width: 26, value: (r: CoverageRow) => r.rep }];
+
+export const repCoverageColumns = (): Column<RepCoverageRow>[] => [
+  { header: "TargetMonth", fmt: "month", width: 12, value: (r: RepCoverageRow) => `${r.month}-01` },
+  { header: "UserID", width: 10, value: (r) => userIdCell(r.userId) },
+  { header: "SFA Rep", width: 26, value: (r) => r.rep },
+  { header: "Sales Rep (SAP)", width: 24, value: (r) => r.salesRep },
+  { header: "Principals", width: 40, value: (r) => r.principals.join(", ") },
+  { header: "Sales Group", width: 13, value: (r) => r.group },
+  { header: "Sales Role", width: 16, value: (r) => r.role },
+  { header: "Main Location", width: 14, value: (r) => r.mainLocation },
+  { header: "Team Leader", width: 18, value: (r) => r.teamLeader },
+  { header: "System", width: 18, value: (r) => FIELD_SYSTEM_LABELS[r.system] },
+  { header: "Coverage Basis", width: 24, value: coverageBasis },
+  { header: "Total Calls", fmt: "int", value: (r) => r.visits },
+  { header: "Buying Calls", fmt: "int", value: (r) => r.buyingCalls },
+  { header: "Strike Rate", fmt: "pct", value: (r) => coverageMetrics(r).strikePct },
+  { header: "Coverage", fmt: "int", value: (r) => r.visited },
+  { header: "Productive Outlets", fmt: "int", value: (r) => r.bought },
+  { header: "Productivity %", fmt: "pct", value: (r) => coverageMetrics(r).productivityPct },
+  { header: "LPPC", fmt: "decimal", value: (r) => coverageMetrics(r).lppc },
+  { header: "LPPC Per Call", fmt: "decimal", value: (r) => coverageMetrics(r).lppcPerCall },
+  { header: "Drop Size (Cases)", fmt: "decimal", value: (r) => coverageMetrics(r).dropCases },
+  { header: "Drop Size (Value)", fmt: "money", value: (r) => coverageMetrics(r).dropValue },
+  { header: "Lines", fmt: "int", value: (r) => r.lines },
+  { header: "SFA Cases", fmt: "decimal", value: (r) => r.cases },
+  { header: "SFA Value", fmt: "money", value: (r) => r.value },
 ];
 
 export const compareColumns = (): Column<CompareRow>[] => [

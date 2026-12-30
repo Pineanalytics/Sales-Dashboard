@@ -142,20 +142,22 @@ export function CoverageTable({ rows, months }: { rows: CoverageRow[]; months: n
     figure("targetProductive", "Productive target", (r) => r.targetProductive, count),
     figure("bought", "Productive", (r) => r.bought, count),
     figure("productivePct", "Productive %", (r) => pct(r.bought, r.targetProductive), pctText),
+    figure("productivity", "Productivity", (r) => m(r).productivityPct, pctText),
+    figure("visits", "Calls", (r) => r.visits, count),
+    figure("calls", "Buying calls", (r) => r.buyingCalls, count),
     figure("strike", "Strike rate", (r) => m(r).strikePct, pctText),
     figure("targetLppc", "LPPC target", (r) => r.targetLppc, one),
     figure("lppc", "LPPC", (r) => m(r).lppc, one),
     figure("targetDrop", "Drop target", (r) => r.targetDropSize, one),
     figure("drop", "Drop size (cases)", (r) => m(r).dropCases, one),
     figure("dropValue", "Drop size (KES)", (r) => m(r).dropValue, count),
-    figure("calls", "Buying calls", (r) => r.buyingCalls, count),
     figure("cases", "SFA cases", (r) => r.cases, one),
     figure("value", "SFA value", (r) => r.value, count),
   ];
   return (
     <Panel title="Coverage and productivity" hint="From the reps' own sales systems">
       <SortableTable columns={columns} rows={rows} rowKey={(r, i) => `${r.month}|${r.principal}|${r.rep}|${i}`} maxHeight={560} />
-      <Note>Coverage is the different outlets a rep called on, for everything they sell. Productive outlets are those that bought this principal. LPPC and drop size are per productive outlet, as in the Suntory dashboard.</Note>
+      <Note>Coverage is the different outlets a rep called on and Calls every call, both for everything they sell. Productive outlets are those that bought this principal. Productivity is productive outlets over coverage, and strike rate is buying calls over calls. LPPC and drop size are per productive outlet, as in the Suntory dashboard.</Note>
     </Panel>
   );
 }
