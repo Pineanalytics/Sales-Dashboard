@@ -426,7 +426,7 @@ export async function buildPerformanceWorkbook(input: WorkbookInput): Promise<Bu
     const notes = [
       `Period: ${periodLabel}. Principals: ${principalLabel}. The workbook follows the filters selected on the Performance Analysis page.`,
       "Source: SAP Business One invoices and credit notes. Net sales are the line total excluding VAT, invoices less credit notes. Credit notes are shown as negatives.",
-      "Gross profit: net sales less quantity x current purchase price, the dashboard's own definition, held to the Sales Performance totals for closed months.",
+      "Gross profit: net sales less quantity x current purchase price, the dashboard's own definition, held to the Sales Performance margin.",
       cq && pq ? `Growth compares ${cq} with ${pq}: the latest complete calendar quarter inside a period longer than a quarter, otherwise the period's full months, against the equal-length window before it.` : "Growth is not shown: the selection has no complete comparison window.",
       "Growth % is left blank where the earlier figure is too small to give a meaningful percentage.",
       "Internal accounts are vans, counters, cash customers, warehouses, routes and EABL and UDV depot accounts. Trade customers exclude them.",

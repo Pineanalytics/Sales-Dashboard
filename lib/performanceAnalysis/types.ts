@@ -22,7 +22,7 @@ export interface PerfLine {
   cases: number;
   /** Net sales excl. VAT (credit notes negative). */
   sales: number;
-  /** Gross profit on the dashboard's own definition (sales - quantity x current purchase price), held to the Sales Performance totals for closed months. */
+  /** Gross profit on the dashboard's own definition (sales - quantity x current purchase price), held to the Sales Performance margin. */
   gp: number;
 }
 

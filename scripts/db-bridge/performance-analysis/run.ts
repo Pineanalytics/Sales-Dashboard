@@ -1,31 +1,26 @@
-// Performance Analysis refresh: reads the year's SAP invoice and credit-note
-// lines one calendar month at a time (peak SAP load is one month), resolves
-// principals, holds closed-month gross profit to the stored margin, and replaces
-// the stored lines (PerformanceLine) one month per transaction. The page then
-// aggregates those lines for whatever period and principals a viewer selects.
+// Performance Analysis refresh: builds the year's lines (PerformanceLine) from the stored SAP invoice lines (SalesLine), one calendar month at a
+// time, and holds gross profit to the margin of the main sales table (SalesRecord). The page then aggregates those lines for whatever period and
+// principals a viewer selects. It reads Postgres only, so its totals are those of the invoice lines and it puts no load on SAP.
 //
-// Every month is read before anything is written: a failed read aborts the run
-// and leaves the previous lines untouched, since a report built from a partial
-// year would be wrong, not just stale. Writes go straight to Postgres from the
-// worker (like the coverage sync), one transaction per month.
+// Runs every 30 minutes after the sales-lines job (scripts/continuous-sync-worker.ts, job "performance"). A month is built again only when its
+// lines, its main figures or the principal list changed; writes are one transaction per month. In January the year before is kept up too.
 //
-//   npm run performance:sync                 current year, replace the stored lines
-//   npm run performance:sync -- --dry-run    read + build + tie-out, write nothing
-//
-// Scheduled daily by scripts/continuous-sync-worker.ts (job "performance").
+//   npm run performance:sync                        this year (and last month's), the months that changed
+//   npm run performance:sync -- --all --year=2026   every month of a year
+//   npm run performance:sync -- --dry-run           build + tie-out, write nothing
 try {
   process.loadEnvFile(process.env.PERFORMANCE_ENV_FILE ?? ".env");
 } catch {
   // env vars may already be provided by the container
 }
 
+import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { aggregatePerformance } from "@/lib/performanceAnalysis/aggregate";
 import type { PerfLine } from "@/lib/performanceAnalysis/types";
-import { loadConfigFromEnv, withConnection } from "../sql";
-import { fetchPerformanceLines } from "../queries/performanceLines";
-import { loadPrincipals, loadProducts, loadWarehouses } from "../reference/loadFromDb";
-import { buildPerformanceLines, holdClosedMonthGp, storedTotalsKey, type StoredMonthTotals } from "../transform/buildPerformanceLines";
+import { loadPrincipals, loadWarehouses } from "../reference/loadFromDb";
+import { buildPerformanceLines, holdMonthGp, storedTotalsKey, type StoredMonthTotals } from "../transform/buildPerformanceLines";
+import { loadMonthRows, monthMarks } from "./lines";
 
 const INSERT_CHUNK = 4000;
 
@@ -38,109 +33,90 @@ function nairobiDate(instant: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
 }
 
+interface MonthState {
+  mark: string;
+  lines: number;
+  excludedSales: number;
+  excludedLines: number;
+}
+type Payload = { excludedSales: number; excludedLines: number; months: Record<string, MonthState> };
+
 /** Replaces one month's stored lines in a single transaction, so readers see the old month or the new one, never half. */
 async function replaceMonth(year: number, monthIndex: number, lines: PerfLine[]): Promise<void> {
   await prisma.$transaction(
     async (tx) => {
       await tx.performanceLine.deleteMany({ where: { year, monthIndex } });
       for (let start = 0; start < lines.length; start += INSERT_CHUNK) {
-        await tx.performanceLine.createMany({
-          data: lines.slice(start, start + INSERT_CHUNK).map((line) => ({
-            year,
-            monthIndex,
-            doc: line.doc,
-            customerCode: line.customerCode,
-            customerName: line.customerName,
-            rep: line.rep,
-            principal: line.principal,
-            itemCode: line.itemCode,
-            itemName: line.itemName,
-            warehouse: line.warehouse,
-            cases: line.cases,
-            sales: line.sales,
-            gp: line.gp,
-          })),
-        });
+        // One bound value a batch (see app/api/sales/upload-sales-lines/route.ts).
+        await tx.$executeRaw`
+          INSERT INTO "PerformanceLine" (year, "monthIndex", doc, "customerCode", "customerName", rep, principal, "itemCode", "itemName", warehouse, cases, sales, gp)
+          SELECT ${year}::int, ${monthIndex}::int, doc, "customerCode", "customerName", rep, principal, "itemCode", "itemName", warehouse, cases, sales, gp
+          FROM jsonb_to_recordset(${JSON.stringify(lines.slice(start, start + INSERT_CHUNK))}::jsonb)
+            AS l(doc text, "customerCode" text, "customerName" text, rep text, principal text, "itemCode" text, "itemName" text, warehouse text, cases float8, sales float8, gp float8)`;
       }
     },
     { timeout: 300_000, maxWait: 60_000 }
   );
 }
 
-async function main() {
-  const config = loadConfigFromEnv();
-  const dryRun = flag("dry-run");
+async function buildYear(year: number, today: string, dryRun: boolean): Promise<void> {
+  const [warehouses, principals, marks, records, snapshot] = await Promise.all([
+    loadWarehouses(),
+    loadPrincipals(),
+    monthMarks(year),
+    prisma.salesRecord.findMany({ where: { year: String(year) }, select: { monthIndex: true, principal: true, revenue: true, grossProfit: true } }),
+    prisma.performanceAnalysisSnapshot.findUnique({ where: { year } }),
+  ]);
+  if (marks.size === 0) return console.log(`[performance] ${year}: no invoice lines held.`);
 
-  const asOf = nairobiDate(new Date());
-  const year = Number(option("year") ?? asOf.slice(0, 4));
-  if (!Number.isInteger(year) || year < 2020 || year > 2100) throw new Error("--year must be a calendar year.");
-  const lastMonthNo = year === Number(asOf.slice(0, 4)) ? Number(asOf.slice(5, 7)) : 12;
-  const asOfMonth = `${asOf.slice(0, 4)}-${asOf.slice(5, 7)}`;
-  console.log(`[performance] ${dryRun ? "DRY RUN - " : ""}${year}: ${lastMonthNo} month(s) from ${config.server}/${config.database}, as of ${asOf}.`);
-
-  const [products, warehouses, principals] = await Promise.all([loadProducts(), loadWarehouses(), loadPrincipals()]);
-
-  const lines: PerfLine[] = [];
-  const salesRecordKeys: string[] = [];
-  let excludedSales = 0;
-  let excludedLines = 0;
-  const readSales = new Map<string, number>();
-
-  for (let monthNo = 1; monthNo <= lastMonthNo; monthNo += 1) {
-    const mm = String(monthNo).padStart(2, "0");
-    const last = new Date(Date.UTC(year, monthNo, 0)).getUTCDate();
-    const rows = await withConnection(config, (pool) => fetchPerformanceLines(pool, `${year}-${mm}-01`, `${year}-${mm}-${String(last).padStart(2, "0")}`));
-    const built = buildPerformanceLines(rows, products, warehouses, principals);
-    for (const line of built.lines) lines.push(line);
-    for (const key of built.salesRecordKeys) salesRecordKeys.push(key);
-    excludedSales += built.excludedSales;
-    excludedLines += built.excludedLines;
-    readSales.set(`${year}-${mm}`, built.lines.reduce((sum, line) => sum + line.sales, 0));
-    console.log(`[performance] ${year}-${mm}: ${rows.length} SAP lines, ${built.lines.length} kept, sales ${Math.round(readSales.get(`${year}-${mm}`)!)}.`);
-  }
-
-  // Closed months keep the margin the rest of the dashboard shows (see holdClosedMonthGp).
+  const label = (monthIndex: number) => `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
   const stored = new Map<string, StoredMonthTotals>();
-  const records = await prisma.salesRecord.findMany({ where: { year: String(year) }, select: { monthIndex: true, principal: true, revenue: true, grossProfit: true } });
   for (const record of records) {
-    const key = storedTotalsKey(`${year}-${String(record.monthIndex + 1).padStart(2, "0")}`, record.principal);
+    const key = storedTotalsKey(label(record.monthIndex), record.principal);
     const existing = stored.get(key) ?? { revenue: 0, grossProfit: 0 };
     stored.set(key, { revenue: existing.revenue + record.revenue, grossProfit: existing.grossProfit + record.grossProfit });
   }
-  const held = holdClosedMonthGp({ lines, salesRecordKeys, excludedSales, excludedLines }, stored, asOfMonth);
-  console.log(`[performance] Held ${held} closed month x principal group(s) to their stored margin.`);
+  const names = createHash("sha256")
+    .update(JSON.stringify([principals.map((p) => [p.principal, p.mainPrincipal, p.status]).sort(), warehouses.map((w) => [w.warehouseCode, w.warehouseName]).sort()]))
+    .digest("hex")
+    .slice(0, 12);
+  const before = ((snapshot?.payload ?? {}) as Partial<Payload>).months ?? {};
+  const months: Record<string, MonthState> = {};
 
-  // Tie-out against SalesRecord, month by month, so a mismatch is visible in the log.
-  for (const [month, sales] of readSales) {
-    const storedRevenue = records.filter((r) => `${year}-${String(r.monthIndex + 1).padStart(2, "0")}` === month).reduce((sum, r) => sum + r.revenue, 0);
-    const diff = sales - storedRevenue;
-    console.log(`[performance] tie-out ${month}: report ${Math.round(sales)} vs SalesRecord ${Math.round(storedRevenue)} (diff ${Math.round(diff)}${storedRevenue ? `, ${((diff / storedRevenue) * 100).toFixed(2)}%` : ""}).`);
+  for (const monthIndex of [...marks.keys()].sort((a, b) => a - b)) {
+    const month = label(monthIndex);
+    const mark = `${marks.get(monthIndex)}|${names}`;
+    if (!flag("all") && before[month]?.mark === mark) {
+      months[month] = before[month];
+      continue;
+    }
+    const built = buildPerformanceLines(await loadMonthRows(year, monthIndex), warehouses, principals, stored);
+    const held = holdMonthGp(built, stored);
+    const sales = built.lines.reduce((sum, line) => sum + line.sales, 0);
+    const main = records.filter((r) => r.monthIndex === monthIndex).reduce((sum, r) => sum + r.revenue, 0);
+    console.log(`[performance] ${month}: ${built.lines.length} lines, sales ${Math.round(sales)} against ${Math.round(main)} on the dashboard (${Math.round(sales - main)}), ${held} principals held to its margin, ${built.excludedLines} lines left out (${Math.round(built.excludedSales)}).`);
+    if (!dryRun) await replaceMonth(year, monthIndex, built.lines);
+    months[month] = { mark, lines: built.lines.length, excludedSales: built.excludedSales, excludedLines: built.excludedLines };
   }
-  console.log(`[performance] Left out ${excludedLines} line(s) with no active principal, sales ${Math.round(excludedSales)}.`);
 
-  const report = aggregatePerformance(lines, { asOf });
-  console.log(`[performance] ${lines.length} lines, ${report.principals.length} principals, ${report.months.length} months: net sales ${report.kpi.sales}, GP ${report.kpi.gp} (${report.kpi.gpm}%).`);
-
-  if (dryRun) {
-    console.log("[performance] Dry run complete; nothing written.");
-    return;
-  }
-
-  const byMonth = new Map<number, PerfLine[]>();
-  for (const line of lines) {
-    const monthIndex = Number(line.month.slice(5, 7)) - 1;
-    const bucket = byMonth.get(monthIndex) ?? [];
-    bucket.push(line);
-    byMonth.set(monthIndex, bucket);
-  }
-  for (let monthIndex = 0; monthIndex < lastMonthNo; monthIndex += 1) {
-    const monthLines = byMonth.get(monthIndex) ?? [];
-    await replaceMonth(year, monthIndex, monthLines);
-    console.log(`[performance] ${year}-${String(monthIndex + 1).padStart(2, "0")}: saved ${monthLines.length} lines.`);
-  }
-  const meta = { year, generatedAt: new Date(), asOf, lineCount: lines.length, payload: { excludedSales: Math.round(excludedSales), excludedLines } };
+  const total = (pick: (state: MonthState) => number) => Object.values(months).reduce((sum, state) => sum + pick(state), 0);
+  const lineCount = total((state) => state.lines);
+  if (dryRun) return console.log(`[performance] ${year}: dry run, nothing written.`);
+  const payload: Payload = { excludedSales: Math.round(total((state) => state.excludedSales)), excludedLines: total((state) => state.excludedLines), months };
+  const meta = { year, generatedAt: new Date(), asOf: today.startsWith(String(year)) ? today : `${year}-12-31`, lineCount, payload: payload as unknown as Prisma.InputJsonValue };
   await prisma.performanceAnalysisSnapshot.upsert({ where: { year }, create: meta, update: meta });
-  console.log(`[performance] Done - ${lines.length} lines saved.`);
+  console.log(`[performance] ${year}: ${lineCount} lines held.`);
+}
+
+async function main() {
+  const now = new Date();
+  const today = nairobiDate(now);
+  const asked = option("year");
+  if (asked !== undefined && !/^20\d{2}$/.test(asked)) throw new Error("--year must be a calendar year.");
+  // Last month is still corrected this month, so in January that is a month of the year before.
+  const lastMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2, 1));
+  const years = asked ? [Number(asked)] : [...new Set([lastMonth.getUTCFullYear(), Number(today.slice(0, 4))])];
+  for (const year of years) await buildYear(year, today, flag("dry-run"));
 }
 
 main()

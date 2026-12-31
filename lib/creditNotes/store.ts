@@ -15,7 +15,7 @@ interface CacheEntry {
   lines: PerfLine[];
 }
 
-// A report reads one or two years of stored lines, and they only change when the daily SAP job
+// A report reads one or two years of stored lines, and they only change when the performance job
 // runs, so recent reads are kept briefly. The key carries the run's generatedAt, so a fresh run
 // is picked up at once. Scope and the free-text filter are applied after the cache, per request.
 const cache = new Map<string, CacheEntry>();

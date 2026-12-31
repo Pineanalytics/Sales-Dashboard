@@ -53,7 +53,7 @@ export const CUSTOMER_PERFORMANCE_FEED: DataFeedDefinition = {
   id: "customer-performance",
   label: "Customer Performance",
   description:
-    "Direct sales (Primary sales reps) by customer: every customer once, with the SFA customer name joined to its SAP account, and actual SAP sales by date, rep and product in value and volume. Carries customer type, location, contact, coordinates, credit terms and limit, and the customer's rank, class and last purchase. SAP sales are read each night, so today's sales show tomorrow.",
+    "Direct sales (Primary sales reps) by customer: every customer once, with the SFA customer name joined to its SAP account, and actual SAP sales by date, rep and product in value and volume. Carries customer type, location, contact, coordinates, credit terms and limit, and the customer's rank, class and last purchase. Sales are refreshed every 30 minutes.",
   defaultColumns: COLUMNS.filter((column) => !column[2]).map((column) => column[0]),
   defaultRenames: {},
   numberColumns: named("number"),

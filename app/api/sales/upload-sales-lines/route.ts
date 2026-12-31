@@ -9,7 +9,8 @@ export const runtime = "nodejs";
 // Receives the SAP invoice lines from scripts/db-bridge/sales-lines-sync.ts. A month arrives as many small "chunk"
 // requests (each an idempotent upsert stamped with the run's syncToken) followed by one "finalize" request that deletes
 // the lines that month still holds from an older run and marks the month as held. The month is only marked when the
-// number of lines stored under the run's token equals the number the run says it read.
+// number of lines stored under the run's token equals the number the run says it read. A run that read only some days sends
+// them in "days": the count and the delete are then limited to those days (none = checked, nothing had changed).
 const MAX_ROWS_PER_CHUNK = 2000;
 const INSERT_BATCH = 500;
 
@@ -97,18 +98,28 @@ export async function POST(req: NextRequest) {
     const monthIndex = period?.monthIndex;
     const year = period?.year;
     const lineCount = body.lineCount;
-    if (typeof year !== "string" || !/^\d{4}$/.test(year) || !Number.isInteger(monthIndex) || (monthIndex as number) < 0 || (monthIndex as number) > 11 || !Number.isInteger(lineCount) || (lineCount as number) < 1) {
+    if (typeof year !== "string" || !/^\d{4}$/.test(year) || !Number.isInteger(monthIndex) || (monthIndex as number) < 0 || (monthIndex as number) > 11 || !Number.isInteger(lineCount) || (lineCount as number) < (body.days === undefined ? 1 : 0)) {
       return NextResponse.json({ error: '"period" ({ year, monthIndex }) and "lineCount" are required.' }, { status: 400 });
+    }
+    const days = body.days as string[] | undefined;
+    const prefix = `${year}-${String((monthIndex as number) + 1).padStart(2, "0")}-`;
+    if (days !== undefined && !(Array.isArray(days) && days.length <= 31 && days.every((day) => isDay(day) && day.startsWith(prefix)))) {
+      return NextResponse.json({ error: '"days" must be days (YYYY-MM-DD) of the period.' }, { status: 400 });
     }
     try {
       const month = monthIndex as number;
       const inMonth = { gte: new Date(Date.UTC(Number(year), month, 1)), lt: new Date(Date.UTC(Number(year), month + 1, 1)) };
-      const stored = await prisma.salesLine.count({ where: { docDate: inMonth, syncToken } });
+      const read = days ? { in: days.map((day) => new Date(`${day}T00:00:00Z`)) } : inMonth;
+      const stored = await prisma.salesLine.count({ where: { docDate: read, syncToken } });
       if (stored !== lineCount) {
         return NextResponse.json({ error: `The month is incomplete: ${stored} of ${lineCount} lines are stored. Run it again.` }, { status: 409 });
       }
-      const pruned = await prisma.salesLine.deleteMany({ where: { docDate: inMonth, syncToken: { not: syncToken } } });
-      const held = { lineCount: stored, syncedAt: new Date() };
+      // Days read as empty while SAP's documents are there is a bad read: the stored lines stay.
+      if (days?.length && stored === 0 && (await prisma.salesDocument.count({ where: { docDate: read } })) > 0) {
+        return NextResponse.json({ error: "No lines were read for days that have documents. Run it again." }, { status: 409 });
+      }
+      const pruned = await prisma.salesLine.deleteMany({ where: { docDate: read, syncToken: { not: syncToken } } });
+      const held = { lineCount: days ? await prisma.salesLine.count({ where: { docDate: inMonth } }) : stored, syncedAt: new Date() };
       await prisma.salesLineMonth.upsert({ where: { year_monthIndex: { year, monthIndex: month } }, create: { year, monthIndex: month, ...held }, update: held });
       return NextResponse.json({ pruned: pruned.count });
     } catch (err) {

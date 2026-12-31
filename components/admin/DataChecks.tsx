@@ -199,9 +199,9 @@ export function DataChecks({ checks, month: asked }: { checks: DataChecksView | 
 
 /** The daily, rep and customer tables are views of the same sales, so each must add up to the main one. */
 function TablesInStep({ tables, running }: { tables: TableFinding[]; running?: string }) {
-  if (tables.length === 0) return <AdminCard title="Daily, rep and customer sales">Every table adds up to the main sales figures, in sales and in profit, for every month.</AdminCard>;
+  if (tables.length === 0) return <AdminCard title="Sales tables">Daily, rep and customer sales, SFA customer sales and invoice lines all add up to the main sales figures, for every month.</AdminCard>;
   return (
-    <AdminCard title="Daily, rep and customer sales" description="These tables do not add up to the main sales figures. KES above or below them." flush>
+    <AdminCard title="Sales tables" description="These tables do not add up to the main sales figures. KES above or below them." flush>
       <div className="max-h-96 overflow-auto">
         <table className={adminTable.table}>
           <thead className={`${adminTable.head} sticky top-0`}>

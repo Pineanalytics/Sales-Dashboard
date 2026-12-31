@@ -137,5 +137,5 @@ Added 30 November 2026 for the Coaching app. One request answers for one rep (al
   the items the rep has sold. `asOf` is the day of the stock snapshot, which the stock sync refreshes through the day.
 - **`rep-credits&month=YYYY-MM`**: `creditNotes` are SAP credit-note lines (`SalesLine`) under the rep's SAP salesperson name (roster names, principal assignment
   names and rep directory links), one document per credit note and principal, with the reason group of the typed remark. `dataAsOf` is when the month's lines were
-  read (daily at 21:30); null when the month is not held. `distributorReturns` are Centegy return documents (types 18 and 19) for Leverage rep codes. The two are
+  read (checked every 30 minutes); null when the month is not held. `distributorReturns` are Centegy return documents (types 18 and 19) for Leverage rep codes. The two are
   not added together: Centegy credit notes are also posted into SAP.

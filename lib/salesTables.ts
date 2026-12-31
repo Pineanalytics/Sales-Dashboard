@@ -2,7 +2,7 @@
 // They are views of the same sales, so their totals must agree. This keeps them so:
 //   - a reload replaces a month: a row SAP no longer has, such as a rep's old name, goes (replaceMonths, replaceDays);
 //   - a closed month's cost and profit follow the main table, whatever SAP's purchase prices are on the day of a reload (alignClosedMonths);
-//   - the daily check compares every table with the main one (compareSalesTables).
+//   - the daily check compares every table with the main one (compareSalesTables), the stored invoice lines and SFA customer sales included.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { ReplacementPeriod } from "@/lib/salesReplacement";
@@ -120,6 +120,11 @@ export async function alignClosedMonths(tx: Db, periods: ReplacementPeriod[], ta
   return changed;
 }
 
+const LINES = "Invoice lines";
+const SFA = "SFA customer sales";
+/** Sales of an item no rule places (UNALLOCATED_PRINCIPAL of the SFA sync). */
+const UNALLOCATED = "Unallocated";
+
 export interface TableGap {
   month: string; // YYYY-MM
   table: string;
@@ -135,13 +140,27 @@ export async function compareSalesTables(tx: Db = prisma, now = new Date()): Pro
   const sources = compared.map((f) => f.days
     ? Prisma.sql`SELECT ${f.label} AS "table", to_char(date, 'YYYY-MM') AS month, principal, sum(revenue) AS sales, sum("grossProfit") AS profit FROM ${Prisma.raw(`"${f.table}"`)} WHERE date >= ${DAYS_FROM}::date GROUP BY 2, 3`
     : Prisma.sql`SELECT ${f.label} AS "table", year || '-' || lpad(("monthIndex" + 1)::text, 2, '0') AS month, principal, sum(revenue) AS sales, sum("grossProfit") AS profit FROM ${Prisma.raw(`"${f.table}"`)} GROUP BY 2, 3`);
-  const labels = Prisma.join(compared.map((f) => Prisma.sql`(${f.label}, ${f.days ? DAYS_FROM.slice(0, 7) : "0000-00"})`));
+  // These two carry their own costs, so only their sales are compared (profit null). They also hold principals the dashboard does not count.
+  const from = DAYS_FROM.slice(0, 7);
+  sources.push(
+    Prisma.sql`SELECT ${LINES} AS "table", to_char("docDate", 'YYYY-MM') AS month, principal, sum("salesAmount") AS sales, NULL::float8 AS profit FROM "SalesLine" WHERE "docDate" >= ${DAYS_FROM}::date GROUP BY 2, 3`,
+    Prisma.sql`SELECT ${SFA} AS "table", year || '-' || lpad(("monthIndex" + 1)::text, 2, '0') AS month, principal, sum(revenue) AS sales, NULL::float8 AS profit FROM "SfaCustomerActual" WHERE year >= ${from.slice(0, 4)} GROUP BY 2, 3`
+  );
+  const labels = Prisma.join([
+    ...compared.map((f) => Prisma.sql`(${f.label}, ${f.days ? from : "0000-00"}, true)`),
+    ...[LINES, SFA].map((label) => Prisma.sql`(${label}, ${from}, false)`),
+  ]);
   const gaps = await tx.$queryRaw<TableGap[]>`
     WITH main AS (
       SELECT year || '-' || lpad(("monthIndex" + 1)::text, 2, '0') AS month, principal, sum(revenue) AS sales, sum("grossProfit") AS profit FROM "SalesRecord" GROUP BY 1, 2
     ), expected AS (
-      SELECT t.label AS "table", main.* FROM main JOIN (VALUES ${labels}) AS t(label, since) ON main.month >= t.since
-    ), held AS (${Prisma.join(sources, " UNION ALL ")})
+      SELECT t.label AS "table", main.month, main.principal, main.sales, CASE WHEN t.costed THEN main.profit END AS profit
+      FROM main JOIN (VALUES ${labels}) AS t(label, since, costed) ON main.month >= t.since
+    ), held AS (
+      SELECT h.* FROM (${Prisma.join(sources, " UNION ALL ")}) h
+      WHERE h."table" NOT IN (${LINES}, ${SFA}) OR h.principal = ${UNALLOCATED} OR h.principal NOT IN (${switchedOff})
+        OR EXISTS (SELECT 1 FROM main WHERE main.month = h.month AND main.principal = h.principal)
+    )
     SELECT coalesce(e.month, h.month) AS month, coalesce(e."table", h."table") AS "table", coalesce(e.principal, h.principal) AS principal,
       (coalesce(h.sales, 0) - coalesce(e.sales, 0))::float8 AS sales, (coalesce(h.profit, 0) - coalesce(e.profit, 0))::float8 AS profit
     FROM expected e FULL JOIN held h ON h."table" = e."table" AND h.month = e.month AND h.principal = e.principal`;

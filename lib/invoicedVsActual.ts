@@ -7,8 +7,10 @@
 //   Actual sales        = Invoiced net + Other adjustments + Credit notes = Σ sales amount of every line
 //   Order value         = the sales orders behind the invoice lines, for the quantity invoiced; null when no line came from an order
 // A month read before line totals were kept (lineTotal null) cannot show the invoiced side, so it is reported as pending.
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/db";
+// Sales under a principal the dashboard does not count that month are left out and named, so actual sales is the Executive dashboard's figure.
+// Pure: lib/invoicedVsActualLoad.ts reads the lines.
+import type { SalesVsActualDetail } from "@/lib/invoicedVsActualFeed";
+import type { Cell } from "@/lib/repUniverse/build";
 
 export interface InvoicedGroup {
   month: string; // YYYY-MM
@@ -87,6 +89,72 @@ export function invoicedRow(key: string, label: string, groups: InvoicedGroup[])
 
 const monthLabel = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-KE", { month: "short", year: "numeric", timeZone: "UTC" });
 
+export interface DashboardSales {
+  month: string; // YYYY-MM
+  principal: string;
+  sales: number;
+}
+
+/** How the months' actual sales stand against the main sales table, which the Executive dashboard shows. */
+export interface DashboardCheck {
+  sales: number;
+  /** The dashboard less the actual sales here: what was invoiced since the lines were read. */
+  difference: number;
+  /** When the lines were last checked against SAP. */
+  readAt: string | null;
+  /** Sales left out, by principal. */
+  leftOut: { principal: string; sales: number }[];
+}
+
+/** Splits the lines into those the dashboard counts and those it does not. A principal counts in a month when it is on the main table then, or is Active. */
+export function splitCounted(groups: InvoicedGroup[], dashboard: DashboardSales[], active: Set<string>): { counted: InvoicedGroup[]; leftOut: DashboardCheck["leftOut"] } {
+  const onTable = new Set(dashboard.map((row) => `${row.month}|${row.principal}`));
+  const isCounted = (g: InvoicedGroup) => active.has(g.principal) || onTable.has(`${g.month}|${g.principal}`);
+  const left = new Map<string, number>();
+  for (const g of groups) if (!isCounted(g)) left.set(g.principal, (left.get(g.principal) ?? 0) + g.salesAmount);
+  const leftOut = [...left].map(([principal, sales]) => ({ principal, sales: round2(sales) })).filter((row) => row.sales !== 0).sort((a, b) => Math.abs(b.sales) - Math.abs(a.sales));
+  return { counted: groups.filter(isCounted), leftOut };
+}
+
+export interface SalesVsActualLine {
+  month: string;
+  principal: string;
+  row: InvoicedVsActualRow;
+}
+
+/** The lines of the Sales vs Actual Summary feed, by month, then the biggest principals first. */
+export function salesVsActualLines(groups: InvoicedGroup[], detail: SalesVsActualDetail): SalesVsActualLine[] {
+  const by = new Map<string, InvoicedGroup[]>();
+  for (const g of groups) {
+    const key = `${g.month}|${detail === "Month" ? "All" : g.principal}`;
+    by.set(key, [...(by.get(key) ?? []), g]);
+  }
+  return [...by.entries()]
+    .map(([key, list]) => ({ month: key.slice(0, 7), principal: key.slice(8), row: invoicedRow(key, key.slice(8), list) }))
+    .sort((a, b) => a.month.localeCompare(b.month) || b.row.actualSales - a.row.actualSales || a.principal.localeCompare(b.principal));
+}
+
+const pending = "Invoiced amounts not loaded yet";
+export const rowStatus = (row: InvoicedVsActualRow): string => (row.complete ? "" : pending);
+
+export const SALES_VS_ACTUAL_BUILDERS: Record<string, (line: SalesVsActualLine) => Cell> = {
+  Month: (l) => monthLabel(l.month),
+  "Month Start": (l) => `${l.month}-01`,
+  Principal: (l) => l.principal,
+  "Principal Brand": (l) => (l.principal === "All" ? "All" : l.principal.split("-")[0]),
+  "Order Value": (l) => l.row.orderValue,
+  "Invoiced incl VAT": (l) => l.row.invoicedGross,
+  VAT: (l) => l.row.vat,
+  "Invoiced Net": (l) => l.row.invoicedNet,
+  "Credit Notes": (l) => l.row.creditNotes,
+  "Other Adjustments": (l) => l.row.adjustments,
+  "Actual Sales": (l) => l.row.actualSales,
+  "Actual % of Invoiced incl VAT": (l) => l.row.actualPctOfGross,
+  "Actual % of Invoiced Net": (l) => l.row.actualPctOfNet,
+  "Credit Notes % of Invoiced Net": (l) => l.row.creditPctOfNet,
+  Status: (l) => rowStatus(l.row),
+};
+
 /** The three views of the same lines. Totals and principals cover the months that are complete; months still pending are listed apart. */
 export function buildInvoicedVsActual(groups: InvoicedGroup[]): InvoicedVsActual {
   const byMonth = new Map<string, InvoicedGroup[]>();
@@ -101,24 +169,4 @@ export function buildInvoicedVsActual(groups: InvoicedGroup[]): InvoicedVsActual
     .map(([principal, list]) => invoicedRow(principal, principal, list))
     .sort((a, b) => (b.invoicedNet ?? 0) - (a.invoicedNet ?? 0) || a.label.localeCompare(b.label));
   return { totals: invoicedRow("all", "All", counted), months, principals, pendingMonths };
-}
-
-/** The lines from `from` (first day) up to but not including `toExclusive`, grouped by month, principal and document type. */
-export async function loadInvoicedGroups(from: Date, toExclusive: Date, inScope: (principal: string) => boolean): Promise<InvoicedGroup[]> {
-  const rows = await prisma.$queryRaw<
-    { month: string; principal: string; docType: string; lines: number; missing: number; lineTotal: number; vat: number; salesAmount: number; orderValue: number; orderLines: number }[]
-  >(Prisma.sql`
-    SELECT to_char("docDate", 'YYYY-MM') AS month, principal, "docType",
-      COUNT(*)::int AS lines,
-      COUNT(*) FILTER (WHERE "lineTotal" IS NULL)::int AS missing,
-      COALESCE(SUM("lineTotal"), 0)::float8 AS "lineTotal",
-      COALESCE(SUM("vatAmount"), 0)::float8 AS vat,
-      COALESCE(SUM("salesAmount"), 0)::float8 AS "salesAmount",
-      COALESCE(SUM("orderValue"), 0)::float8 AS "orderValue",
-      COUNT("orderValue")::int AS "orderLines"
-    FROM "SalesLine"
-    WHERE "docDate" >= ${from} AND "docDate" < ${toExclusive}
-    GROUP BY 1, 2, 3
-  `);
-  return rows.filter((r) => inScope(r.principal)).map((r) => ({ ...r, docType: r.docType === "CREDIT_NOTE" ? "CREDIT_NOTE" : "INVOICE" }));
 }

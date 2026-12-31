@@ -8,9 +8,9 @@ import { TableWrap, Thead, Th, Td, TotalRow } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FullPageSpinner } from "@/components/ui/Spinner";
 import { formatCompact } from "@/lib/format";
-import type { InvoicedVsActual, InvoicedVsActualRow } from "@/lib/invoicedVsActual";
+import type { DashboardCheck, InvoicedVsActual, InvoicedVsActualRow } from "@/lib/invoicedVsActual";
 
-type Response = InvoicedVsActual & { meta: { from: string; to: string } };
+type Response = InvoicedVsActual & { meta: { from: string; to: string }; dashboard: DashboardCheck };
 
 const ksh = (v: number | null) => (v === null ? "—" : `KSh ${formatCompact(v)}`);
 const pct = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}%`);
@@ -57,6 +57,22 @@ function SummaryTable({ rows, totals, firstColumn }: { rows: InvoicedVsActualRow
         })}
       </tbody>
     </TableWrap>
+  );
+}
+
+const nairobiTime = (iso: string) => new Date(iso).toLocaleString("en-KE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Nairobi" });
+
+/** Whether actual sales is the Executive dashboard's figure, and what makes up a difference. */
+export function DashboardNote({ check }: { check: DashboardCheck }) {
+  const agrees = Math.abs(check.difference) < 1000;
+  return (
+    <p className={`rounded-xl px-3 py-2 text-xs ${agrees ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+      {agrees
+        ? `Actual sales of the months chosen agree with the Executive dashboard: ${ksh(check.sales)}.`
+        : `The Executive dashboard shows ${ksh(check.sales)} for the months chosen, ${ksh(Math.abs(check.difference))} ${check.difference > 0 ? "more" : "less"} than here. Both refresh every 30 minutes, a few minutes apart.`}
+      {check.readAt ? ` Invoices checked with SAP ${nairobiTime(check.readAt)}.` : ""}
+      {check.leftOut.length > 0 ? ` Left out, as on the dashboard, because the principal is not active: ${check.leftOut.map((row) => `${row.principal} ${ksh(row.sales)}`).join(", ")}.` : ""}
+    </p>
   );
 }
 
@@ -122,6 +138,7 @@ export function InvoicedVsActualView() {
     <div className="flex flex-col gap-4">
       {header}
       {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+      <DashboardNote check={data.dashboard} />
       {data.pendingMonths.length ? (
         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
           * {data.pendingMonths.join(", ")} {data.pendingMonths.length === 1 ? "has" : "have"} not been read from SAP with invoiced amounts yet, so only actual sales is shown for {data.pendingMonths.length === 1 ? "it" : "them"} and {data.pendingMonths.length === 1 ? "it is" : "they are"} left out of the totals and the principal table.

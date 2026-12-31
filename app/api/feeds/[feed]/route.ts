@@ -50,6 +50,9 @@ import { repFeedCsv, resolveRepFeedPeriod } from "@/lib/repReport/feed";
 import { customerCsv, parseCustomerRequest } from "@/lib/customerPerformance/build";
 import { CUSTOMER_COLUMNS, CUSTOMER_PERFORMANCE_FEED } from "@/lib/customerPerformance/definition";
 import { openCustomerPerformance } from "@/lib/customerPerformance/load";
+import { SALES_VS_ACTUAL_BUILDERS, salesVsActualLines } from "@/lib/invoicedVsActual";
+import { SALES_VS_ACTUAL_COLUMNS, SALES_VS_ACTUAL_DETAIL, SALES_VS_ACTUAL_FEED } from "@/lib/invoicedVsActualFeed";
+import { loadCountedSales } from "@/lib/invoicedVsActualLoad";
 import { REP_REPORT_PACK } from "@/lib/repReport/feedDefinitions";
 import { loadRepReportForFeed } from "@/lib/repReport/load";
 import { loadUnileverProducts, unileverProductCsv, unileverSalesWindow, type UnileverProductData } from "@/lib/unileverProductList";
@@ -159,6 +162,8 @@ async function productMasterData(): Promise<ProductMasterData> {
  *  - customer-performance: SAP sales by customer, with the SFA customer joined to its SAP account (lib/customerPerformance), for ?period=month
  *    (default), lastmonth, last30, last3, last6 or ytd, or ?from= and ?to=; ?groupby=Day|Week|Month|Quarter|Year|Total and
  *    ?detail=Product|Principal|Customer set the lines.
+ *  - sales-vs-actual: what SAP invoiced against the sales counted (Order vs Delivery > Invoiced vs actual sales), for ?period=ytd (default),
+ *    month, lastmonth, last3, last6 or last12; ?detail=Principal|Month sets the lines.
  *  - rep-universe, rep-calls, rep-days: each rep's outlet universe (?period=last3m, the default, or last90), every call in ?period=month
  *    (default), week, lastmonth, last30 or last90 measured against it, and each rep's working day (lib/repUniverse). */
 export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[feed]">) {
@@ -254,6 +259,17 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       if (!data) return NextResponse.json({ error: "SAP invoice lines have not been loaded yet (sales-lines job)." }, { status: 503 });
       const body = csvByMonth(data.batches(), csvHeader(columns, data.builders), (rows) => customerCsv(rows, columns, data.builders), feed.id);
       return csvStreamResponse(body, request.label, data.syncedAt.toISOString(), allowed);
+    }
+    if (feed.id === SALES_VS_ACTUAL_FEED.id) {
+      const columns = parseFeedColumns(params.get("columns"), SALES_VS_ACTUAL_COLUMNS, feed.defaultColumns);
+      const asked = params.get("detail") || SALES_VS_ACTUAL_DETAIL[0];
+      const detail = SALES_VS_ACTUAL_DETAIL.find((option) => option.toLowerCase() === asked.trim().toLowerCase());
+      if (!detail) return NextResponse.json({ error: `Detail must be one of: ${SALES_VS_ACTUAL_DETAIL.join(", ")}.` }, { status: 400 });
+      const { label, months } = resolveRepFeedPeriod(period);
+      const [year, month] = months[months.length - 1].split("-").map(Number);
+      const { groups, dashboard } = await loadCountedSales(new Date(`${months[0]}-01T00:00:00Z`), new Date(Date.UTC(year, month, 1)), (principal) => principalAllowed(allowed, principal));
+      const lines = salesVsActualLines(groups, detail);
+      return csvResponse(toCsv(lines, columns, SALES_VS_ACTUAL_BUILDERS), label, dashboard.readAt ?? new Date().toISOString(), lines.length, allowed);
     }
     if (feed.id === EABL_TIMESTAMPS_FEED.id) {
       const refused = singlePrincipal("eabl");

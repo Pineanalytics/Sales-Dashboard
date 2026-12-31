@@ -1,20 +1,36 @@
-// Turns SAP document lines into the Performance Analysis lines: resolves each
-// item to a principal with the same Product -> Principal / Warehouse -> Location
-// chain SalesRecord uses (buildMonthlySales.ts), and holds closed-month gross
-// profit to the figures the rest of the dashboard already shows.
+// Turns the stored SAP invoice lines into the Performance Analysis lines: names each
+// line's principal at brand level and holds gross profit to the figures the rest of the
+// dashboard already shows.
 //
-// A line whose item maps to no Active principal is left out, exactly as
-// SalesRecord leaves it out, so this report's sales tie to Sales Performance.
-// The left-out amount is reported so it is never silent.
+// A line counts when its principal is on the main sales table (SalesRecord) that month or is
+// Active, so this report's sales tie to Sales Performance: the sales of a principal switched off
+// since are still counted for the months it was on. The left-out amount is reported.
 import type { PerfLine } from "@/lib/performanceAnalysis/types";
-import type { PerformanceLineRow } from "../queries/performanceLines";
-import type { ProductRow } from "../reference/loadFromDb";
-import { applyFixups } from "./buildRepSales";
 import type { PrincipalRow, WarehouseRow } from "./buildMonthlySales";
+
+export interface PerformanceLineRow {
+  year: number;
+  monthNo: number;
+  docType: "Invoice" | "Credit Note";
+  customerCode: string;
+  customerName: string;
+  itemCode: string;
+  itemName: string;
+  whsCode: string | null;
+  /** The line's principal key, e.g. "Mars-Nairobi". */
+  principal: string;
+  sapName: string;
+  qtySold: number;
+  packSize: number | null;
+  /** Net sales excl. VAT (credit notes already negative). */
+  salesAmount: number;
+  /** Gross sales less quantity x purchase price: the dashboard's GP. */
+  grossMargin: number;
+}
 
 export interface BuiltPerformanceLines {
   lines: PerfLine[];
-  /** Per line, the SalesRecord principal key (e.g. "EABL-Nyeri") used to hold closed-month GP; parallel to `lines`. */
+  /** Per line, the SalesRecord principal key (e.g. "EABL-Nyeri") used to hold GP; parallel to `lines`. */
   salesRecordKeys: string[];
   excludedSales: number;
   excludedLines: number;
@@ -30,13 +46,12 @@ const monthKeyOf = (year: number, monthNo: number) => `${year}-${String(monthNo)
 
 export function buildPerformanceLines(
   rows: PerformanceLineRow[],
-  products: ProductRow[],
   warehouses: WarehouseRow[],
-  principals: PrincipalRow[]
+  principals: PrincipalRow[],
+  stored: Map<string, StoredMonthTotals> = new Map()
 ): BuiltPerformanceLines {
-  const productByItemNo = new Map(products.map((p) => [p.itemNo, p]));
   const warehouseByCode = new Map(warehouses.map((w) => [w.warehouseCode, w]));
-  const activePrincipalByKey = new Map(principals.filter((p) => p.status === "Active").map((p) => [p.principal, p]));
+  const principalByKey = new Map(principals.map((p) => [p.principal, p]));
 
   const lines: PerfLine[] = [];
   const salesRecordKeys: string[] = [];
@@ -44,16 +59,15 @@ export function buildPerformanceLines(
   let excludedLines = 0;
 
   for (const row of rows) {
-    const product = productByItemNo.get(row.itemCode);
-    const location = row.whsCode ? (warehouseByCode.get(row.whsCode)?.location ?? "Nairobi") : "Nairobi";
-    const principalRow = product?.principal ? activePrincipalByKey.get(applyFixups(`${product.principal}-${location}`)) : undefined;
-    if (!principalRow) {
+    const month = monthKeyOf(row.year, row.monthNo);
+    const principalRow = principalByKey.get(row.principal);
+    if (!principalRow || (principalRow.status !== "Active" && !stored.has(storedTotalsKey(month, principalRow.principal)))) {
       excludedSales += row.salesAmount;
       excludedLines += 1;
       continue;
     }
     lines.push({
-      month: monthKeyOf(row.year, row.monthNo),
+      month,
       doc: row.docType === "Credit Note" ? "credit" : "invoice",
       customerCode: row.customerCode,
       customerName: row.customerName,
@@ -77,19 +91,17 @@ export interface StoredMonthTotals {
   grossProfit: number;
 }
 
-/** "YYYY-MM|SalesRecord principal" - the key `holdClosedMonthGp` reads stored totals by. */
+/** "YYYY-MM|SalesRecord principal" - the key `holdMonthGp` reads stored totals by. */
 export const storedTotalsKey = (month: string, salesRecordPrincipal: string) => `${month}|${salesRecordPrincipal}`;
 
-/** The SAP query prices cost from TODAY's purchase price list, so re-reading a closed month re-costs it
- *  (see freezeClosedMonthCosts.ts). The dashboard keeps closed months at the margin they were stored with.
- *  For every closed (month, principal) that has a stored SalesRecord, this moves the GP of its lines
- *  so the group's margin equals the stored margin applied to the freshly read revenue. The shift is spread
+/** A line is costed at the purchase price of the day it was read, which is not the price the main table was costed at
+ *  (closed months keep theirs: see freezeClosedMonthCosts.ts). For every (month, principal) with a SalesRecord, this moves
+ *  the GP of its lines so the group's margin equals the main table's margin applied to the lines' revenue. The shift is spread
  *  over the lines in proportion to their revenue, so item-to-item differences survive and the group total
  *  ties exactly. Returns how many (month, principal) groups were adjusted. */
-export function holdClosedMonthGp(built: BuiltPerformanceLines, stored: Map<string, StoredMonthTotals>, asOfMonth: string): number {
+export function holdMonthGp(built: BuiltPerformanceLines, stored: Map<string, StoredMonthTotals>): number {
   const groups = new Map<string, { revenue: number; gp: number; indexes: number[] }>();
   built.lines.forEach((line, index) => {
-    if (line.month >= asOfMonth) return; // the current month is refreshed live and already ties
     const key = storedTotalsKey(line.month, built.salesRecordKeys[index]);
     const group = groups.get(key) ?? { revenue: 0, gp: 0, indexes: [] };
     group.revenue += line.sales;
