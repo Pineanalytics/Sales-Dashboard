@@ -195,7 +195,7 @@ export function CreditNotesView() {
       {showReport && state.response && !hasData && !loading ? (
         <Panel>
           <p className="py-10 text-center text-sm text-muted">
-            {meta ? "No SAP invoices or credit notes match this period, principal selection and search." : "The SAP document lines have not been built yet. They refresh once a day from SAP."}
+            {meta ? "No SAP invoices or credit notes match this period, principal selection and search." : "The SAP document lines have not been built yet. They refresh every 30 minutes."}
           </p>
         </Panel>
       ) : null}

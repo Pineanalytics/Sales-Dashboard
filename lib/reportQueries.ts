@@ -6,6 +6,7 @@ export const REPORT_GROUPS: { title: string; reports: { id: string; name: string
     title: "Sales & customers",
     reports: [
       { id: "customer-performance", name: "Customer Performance" },
+      { id: "sales-vs-actual", name: "Sales vs Actual Summary" },
       { id: "mars-sales", name: "Mars Sales" },
     ],
   },

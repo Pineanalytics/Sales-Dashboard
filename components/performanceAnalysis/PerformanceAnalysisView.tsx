@@ -124,7 +124,7 @@ export function PerformanceAnalysisView() {
       {state.response && !hasData && !loading ? (
         <Panel>
           <p className="py-10 text-center text-sm text-muted">
-            {meta ? "No SAP sales were recorded for this period and principal selection." : "The performance report has not been built yet. It refreshes once a day from SAP."}
+            {meta ? "No SAP sales were recorded for this period and principal selection." : "The performance report has not been built yet. It refreshes every 30 minutes."}
           </p>
         </Panel>
       ) : null}

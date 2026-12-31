@@ -16,7 +16,7 @@ interface CacheEntry {
 }
 
 // Reading ~200k lines is the slow part of a report, and the lines only change when the
-// daily SAP job runs, so recent reads are kept briefly. The key includes the run's
+// performance job runs, so recent reads are kept briefly. The key includes the run's
 // generatedAt, so a fresh run is picked up immediately.
 const cache = new Map<string, CacheEntry>();
 

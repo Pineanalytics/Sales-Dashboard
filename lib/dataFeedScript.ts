@@ -4,6 +4,7 @@
 import { MAX_SINCE_DAYS } from "./feedSince";
 import { CUSTOMER_PERFORMANCE_FEED } from "@/lib/customerPerformance/definition";
 import { REP_REPORT_FEEDS } from "./repReport/feedDefinitions";
+import { SALES_VS_ACTUAL_FEED } from "./invoicedVsActualFeed";
 
 export interface DataFeedDefinition {
   id: string;
@@ -857,6 +858,7 @@ export const DATA_FEEDS: DataFeedDefinition[] = [
   MARS_SALES_FEED,
   ...REP_REPORT_FEEDS,
   CUSTOMER_PERFORMANCE_FEED,
+  SALES_VS_ACTUAL_FEED,
   REP_UNIVERSE_FEED,
   REP_CALLS_FEED,
   REP_DAYS_FEED,

@@ -252,7 +252,7 @@ services:
       PL_BRIDGE_APP_URL: https://pinefrostdb.com
       SQLBRIDGE_SQL_SERVER: 127.0.0.1
       SQLBRIDGE_SQL_PORT: 14333
-      CONTINUOUS_SYNC_JOBS: sales,sfa-sales,purchases,performance,pl,stock,receivables,sap-reps,sap-items,sales-lines,sales-collections
+      CONTINUOUS_SYNC_JOBS: sales,sfa-sales,sales-lines,performance,purchases,pl,stock,receivables,sap-reps,sap-items,sales-collections
       # Every SAP job runs every 30 minutes (stock was 15, sales 10, SFA sales and purchases 60): each pass reads from SAP
       # for 20-60 seconds at over 100% CPU on the shared 4-core VPS, and the jobs run one at a time. Admin > Data & sync has
       # a "Refresh now" button on every row for a catch-up between slots (the worker polls for those every 10 seconds).
@@ -263,19 +263,15 @@ services:
       SFA_SALES_RUN_ON_START: "true"
       # Stock receipts for the Purchases report: the current and previous month every 30 minutes, and once on start (no run-on-start setting, so the default applies).
       PURCHASES_INTERVAL_SECONDS: 1800
-      # Performance Analysis: one full-year SAP read a day (container clock is UTC, so
-      # 00:30 here is 03:30 Nairobi). Not run on start.
-      PERFORMANCE_DAILY_AT: "00:30"
-      PERFORMANCE_RUN_ON_START: "false"
+      # Performance Analysis: built from the stored invoice lines, so after sales-lines and with no SAP read.
+      PERFORMANCE_INTERVAL_SECONDS: 1800
       PL_INTERVAL_SECONDS: 1800
       STOCK_INTERVAL_SECONDS: 1800
       RECEIVABLES_INTERVAL_SECONDS: 1800
       # Rep directory: SAP's salesperson master (OSLP, a few hundred rows).
       SAP_REPS_INTERVAL_SECONDS: 1800
-      # Invoice lines for the customer extract's raw data: the current and previous month once a day (container clock is UTC, so
-      # 18:30 here is 21:30 Nairobi). Not run on start.
-      SALES_LINES_DAILY_AT: "18:30"
-      SALES_LINES_RUN_ON_START: "false"
+      # Invoice lines: after the SFA sales, the days whose documents changed; both months whole once a day after 21:30 Nairobi.
+      SALES_LINES_INTERVAL_SECONDS: 1800
       # Sales Collection (Financials): SAP invoices of the current and previous month with their payments, every 2 hours. Not on start.
       SALES_COLLECTIONS_INTERVAL_SECONDS: 7200
       SALES_COLLECTIONS_RUN_ON_START: "false"

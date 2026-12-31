@@ -55,10 +55,9 @@ const jobs: Record<JobName, JobDefinition> = {
   // Stock receipts (goods receipts, returns and credits) from SAP's stock ledger, for the Purchases report: the current and previous month every 30 minutes. Like every job without
   // a runOnStartEnv it also runs once when the worker starts (a two-month read, about 20 seconds); a history load is a separate, approved manual run.
   purchases: { name: "purchases", entry: "scripts/db-bridge/purchases-sync.ts", intervalEnv: "PURCHASES_INTERVAL_SECONDS", defaultSeconds: 1800, args: ["--months=2"] },
-  // Performance Analysis reads the whole year of SAP document lines (~575k), so it
-  // runs once a day in the small hours rather than on the 5-minute sales cadence,
-  // and it never runs on start (a deploy must not trigger a year-long SAP read).
-  performance: { name: "performance", entry: "scripts/db-bridge/performance-analysis/run.ts", intervalEnv: "PERFORMANCE_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "PERFORMANCE_DAILY_AT", runOnStartEnv: "PERFORMANCE_RUN_ON_START" },
+  // Performance Analysis is built from the stored invoice lines (Postgres only), so it follows
+  // sales-lines and builds again only the months that changed.
+  performance: { name: "performance", entry: "scripts/db-bridge/performance-analysis/run.ts", intervalEnv: "PERFORMANCE_INTERVAL_SECONDS", defaultSeconds: 1800 },
   pl: { name: "pl", entry: "scripts/pl-bridge/run.ts", intervalEnv: "PL_INTERVAL_SECONDS", defaultSeconds: 1800 },
   stock: { name: "stock", entry: "scripts/db-bridge/stock-sync.ts", intervalEnv: "STOCK_INTERVAL_SECONDS", defaultSeconds: 1800 },
   receivables: { name: "receivables", entry: "scripts/db-bridge/receivables/run.ts", intervalEnv: "RECEIVABLES_INTERVAL_SECONDS", defaultSeconds: 1800 },
@@ -69,9 +68,10 @@ const jobs: Record<JobName, JobDefinition> = {
   "rep-directory": { name: "rep-directory", entry: "scripts/db-bridge/rep-directory/derive.ts", intervalEnv: "REP_DIRECTORY_INTERVAL_SECONDS", defaultSeconds: 1800 },
   // SAP's item master (a few thousand OITM rows, one short read) mirrored into SapItem for the Product Master data feed.
   "sap-items": { name: "sap-items", entry: "scripts/db-bridge/sap-items/sync.ts", intervalEnv: "SAP_ITEMS_INTERVAL_SECONDS", defaultSeconds: 1800 },
-  // Every SAP invoice and credit-note line (SalesLine), the raw data of the Customer extract: the current and previous month, about
-  // 200,000 lines, so once a day in the evening and never on start; a history load is a separate, approved manual run.
-  "sales-lines": { name: "sales-lines", entry: "scripts/db-bridge/sales-lines-sync.ts", intervalEnv: "SALES_LINES_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "SALES_LINES_DAILY_AT", runOnStartEnv: "SALES_LINES_RUN_ON_START", args: ["--months=2"], nodeOptions: "--max-old-space-size=800" },
+  // Every SAP invoice and credit-note line (SalesLine), behind the reports by customer, item and document: of the current and previous month,
+  // only the days whose documents changed, and both months whole (about 200,000 lines) once a day after 21:30 Nairobi. After sfa-sales, whose
+  // documents show what changed. A history load is a separate, approved manual run.
+  "sales-lines": { name: "sales-lines", entry: "scripts/db-bridge/sales-lines-sync.ts", intervalEnv: "SALES_LINES_INTERVAL_SECONDS", defaultSeconds: 1800, args: ["--months=2", "--changed"], nodeOptions: "--max-old-space-size=800" },
   // Financials > Sales Collection: the current and previous month of SAP invoices with their principal split and every payment
   // applied to them, plus older invoices whose payments changed in the last few days. Every 2 hours; not on start.
   "sales-collections": { name: "sales-collections", entry: "scripts/db-bridge/sales-collections-sync.ts", intervalEnv: "SALES_COLLECTIONS_INTERVAL_SECONDS", defaultSeconds: 7200, runOnStartEnv: "SALES_COLLECTIONS_RUN_ON_START", args: ["--months=2"], nodeOptions: "--max-old-space-size=800" },
