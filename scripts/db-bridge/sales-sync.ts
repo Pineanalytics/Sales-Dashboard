@@ -78,6 +78,7 @@ import {
   recordRatios,
   type CostRatioMap,
 } from "./transform/freezeClosedMonthCosts";
+import { applyStoredMargins } from "./customerMargins";
 
 const isBackfill = process.argv.includes("--backfill");
 const isComparisonBackfill = process.argv.includes("--comparison-backfill");
@@ -213,6 +214,12 @@ async function main() {
     console.log(
       `[sales-sync] Kept the stored margin of closed months (revenue refreshed, COGS/GP not re-costed): ${frozen.monthly} principal-month, ${frozen.monthlyRep} rep-month, ${frozen.daily} principal-day and ${frozen.dailyRep} rep-day rows. Pass --recost-history to re-cost history.`
     );
+    for (const period of replacementPeriodsFromMonthlyRows(monthlyCustomerSales)) {
+      const at = { year: Number(period.year), monthIndex: period.monthIndex };
+      const prefix = `${period.year}-${String(period.monthIndex + 1).padStart(2, "0")}`;
+      const kept = await applyStoredMargins(at, asOfDate, "keep", monthlyCustomerSales.filter((row) => row.year === period.year && row.monthIndex === period.monthIndex), dailyCustomerSales.filter((row) => row.date.startsWith(prefix)));
+      if (kept) console.log(`[sales-sync] ${prefix} customers: ${kept}.`);
+    }
   }
   const monthlyReplacePeriods = replacementPeriodsFromMonthlyRows(monthlyCustomerSales);
   const unmappedProductReplacePeriods = isBackfill
