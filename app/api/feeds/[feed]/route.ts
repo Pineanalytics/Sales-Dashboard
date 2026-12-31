@@ -267,8 +267,8 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       if (!detail) return NextResponse.json({ error: `Detail must be one of: ${SALES_VS_ACTUAL_DETAIL.join(", ")}.` }, { status: 400 });
       const { label, months } = resolveRepFeedPeriod(period);
       const [year, month] = months[months.length - 1].split("-").map(Number);
-      const { groups, dashboard } = await loadCountedSales(new Date(`${months[0]}-01T00:00:00Z`), new Date(Date.UTC(year, month, 1)), (principal) => principalAllowed(allowed, principal));
-      const lines = salesVsActualLines(groups, detail);
+      const { groups, orders, dashboard } = await loadCountedSales(new Date(`${months[0]}-01T00:00:00Z`), new Date(Date.UTC(year, month, 1)), (principal) => principalAllowed(allowed, principal));
+      const lines = salesVsActualLines(groups, detail, orders);
       return csvResponse(toCsv(lines, columns, SALES_VS_ACTUAL_BUILDERS), label, dashboard.readAt ?? new Date().toISOString(), lines.length, allowed);
     }
     if (feed.id === EABL_TIMESTAMPS_FEED.id) {

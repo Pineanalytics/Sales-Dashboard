@@ -26,6 +26,9 @@ function SummaryTable({ rows, totals, firstColumn }: { rows: InvoicedVsActualRow
       <Thead>
         <Th>{firstColumn}</Th>
         <Th align="right">Order value</Th>
+        <Th align="right">From orders</Th>
+        <Th align="right">Without order</Th>
+        <Th align="right">Orders not converted</Th>
         <Th align="right">Invoiced incl. VAT</Th>
         <Th align="right">VAT</Th>
         <Th align="right">Invoiced net</Th>
@@ -42,6 +45,9 @@ function SummaryTable({ rows, totals, firstColumn }: { rows: InvoicedVsActualRow
             <>
               <Td className="font-semibold">{r.label}{r.complete ? "" : " *"}</Td>
               <Td align="right">{ksh(r.orderValue)}</Td>
+              <Td align="right">{ksh(r.invoicedFromOrders)}</Td>
+              <Td align="right">{ksh(r.invoicedWithoutOrder)}</Td>
+              <Td align="right">{r.openOrderCount > 0 ? `${ksh(r.openOrders)} (${r.openOrderCount.toLocaleString()})` : "—"}</Td>
               <Td align="right">{ksh(r.invoicedGross)}</Td>
               <Td align="right">{ksh(r.vat)}</Td>
               <Td align="right">{ksh(r.invoicedNet)}</Td>
@@ -151,18 +157,39 @@ export function InvoicedVsActualView() {
         <KpiCard size="md" accent="growth" label="Actual sales" value={ksh(t.actualSales)} sublabel={`${pct(t.actualPctOfNet)} of invoiced net`} />
         <KpiCard size="md" accent="coverage" label="Actual vs invoiced incl. VAT" value={pct(t.actualPctOfGross)} sublabel="What is left after VAT and credit notes" />
         <KpiCard size="md" accent="mission" label="Order value" value={ksh(t.orderValue)} sublabel="Sales orders behind the invoices" />
+        <KpiCard size="md" accent="quarter" label="Orders not converted" value={ksh(t.openOrders)} sublabel={`${t.openOrderCount.toLocaleString()} orders still open in SAP`} />
       </KpiGrid>
 
       <SectionCard title="By month">
         <SummaryTable rows={data.months} totals={t} firstColumn="Month" />
         <p className="mt-2 text-[11px] text-muted">
-          Invoiced incl. VAT is the invoice lines with their VAT; invoiced net leaves the VAT out. Credit notes are the sales credited back. Other adjustments are the small stock-value cap SAP&apos;s sales rule applies to some invoice lines. Actual sales = invoiced net + other adjustments + credit notes. Order value is the value of the sales order for the quantity invoiced, and is blank where no invoice line came from an order.
+          Invoiced incl. VAT is the invoice lines with their VAT; invoiced net leaves the VAT out. Credit notes are the sales credited back. Other adjustments are the small stock-value cap SAP&apos;s sales rule applies to some invoice lines. Actual sales = invoiced net + other adjustments + credit notes. Order value is the value of the sales order for the quantity invoiced, and is blank where no invoice line came from an order. From orders and without order split invoiced net: van, counter and other direct sales have no order. Orders not converted is what is still open on SAP orders placed in that month (number of orders in brackets), excluding VAT; it is not part of sales.
         </p>
       </SectionCard>
 
       <SectionCard title="By principal">
         <SummaryTable rows={data.principals} firstColumn="Principal" />
       </SectionCard>
+
+      {data.biggestOrders.length > 0 ? (
+        <SectionCard title="Orders not yet converted">
+          <TableWrap>
+            <Thead>
+              <Th>Order date</Th><Th>Order</Th><Th>Customer</Th><Th>Rep</Th><Th>Principal</Th><Th align="right">Still to invoice</Th>
+            </Thead>
+            <tbody>
+              {data.biggestOrders.map((o) => (
+                <tr key={o.docEntry} className="hover:bg-background-elevated/60">
+                  <Td>{o.date}</Td><Td>{o.docNum}</Td><Td className="font-semibold">{o.customer}</Td><Td>{o.rep}</Td><Td>{o.principal}</Td><Td align="right">{ksh(o.value)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+          <p className="mt-2 text-[11px] text-muted">
+            {t.openOrderCount > data.biggestOrders.length ? `The ${data.biggestOrders.length} biggest of ${t.openOrderCount.toLocaleString()}. ` : ""}Cancelled orders are left out, and so are orders invoiced under their reference without being closed. An old order still here was most likely never closed in SAP.
+          </p>
+        </SectionCard>
+      ) : null}
     </div>
   );
 }

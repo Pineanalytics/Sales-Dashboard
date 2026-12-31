@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DashboardNote } from "@/components/orderDelivery/InvoicedVsActualView";
-import { buildInvoicedVsActual, invoicedRow, SALES_VS_ACTUAL_BUILDERS, salesVsActualLines, splitCounted, type InvoicedGroup } from "@/lib/invoicedVsActual";
+import { buildInvoicedVsActual, invoicedRow, SALES_VS_ACTUAL_BUILDERS, salesVsActualLines, splitCounted, type InvoicedGroup, type OpenOrder } from "@/lib/invoicedVsActual";
 import { SALES_VS_ACTUAL_COLUMNS, SALES_VS_ACTUAL_FEED } from "@/lib/invoicedVsActualFeed";
 import { powerQueryScript } from "@/lib/dataFeedScript";
 import { toCsv } from "@/lib/repUniverse/build";
+import { OPEN_ORDERS_SQL, toOpenOrderRow } from "../scripts/db-bridge/sales-lines/openOrders";
 
 const group = (over: Partial<InvoicedGroup>): InvoicedGroup => ({
-  month: "2026-11", principal: "Mars-Nairobi", docType: "INVOICE", lines: 10, missing: 0, lineTotal: 1000, vat: 160, salesAmount: 999, orderValue: 990, orderLines: 9, ...over,
+  month: "2026-11", principal: "Mars-Nairobi", docType: "INVOICE", lines: 10, missing: 0, lineTotal: 1000, vat: 160, salesAmount: 999, orderValue: 990, orderLines: 9, fromOrders: 900, ...over,
 });
 
 describe("invoiced vs actual sales", () => {
@@ -81,5 +82,35 @@ describe("the Sales vs Actual Summary report", () => {
     expect(script).toContain('Detail = "Principal"');
     expect(script).toContain("api/feeds/sales-vs-actual");
     expect(script).toContain('{"Actual Sales", type number}');
+  });
+});
+
+describe("orders not yet converted", () => {
+  const order = (over: Partial<OpenOrder>): OpenOrder => ({ month: "2026-11", principal: "Mars-Nairobi", docEntry: 1, docNum: "11", date: "2026-11-05", customer: "Shop", rep: "Rep", value: 100, ...over });
+  const orders = [order({}), order({ principal: "EABL-Nyeri", value: 50 }), order({ docEntry: 2, docNum: "12", principal: "Bic-Nairobi", value: 400 }), order({ docEntry: 3, month: "2026-10", value: 7 })];
+
+  it("splits invoiced net by whether it came from an order, and keeps open orders out of sales", () => {
+    const row = invoicedRow("m", "Nov", [group({})], [order({})]);
+    expect(row).toMatchObject({ invoicedFromOrders: 900, invoicedWithoutOrder: 100, openOrders: 100, openOrderCount: 1, actualSales: 999 });
+  });
+
+  it("counts an order once, and shows a principal with orders and no invoice", () => {
+    const page = buildInvoicedVsActual([group({}), group({ month: "2026-10", missing: 1 })], orders);
+    expect(page.months.map((m) => [m.key, m.openOrders, m.openOrderCount])).toEqual([["2026-10", 7, 1], ["2026-11", 550, 2]]);
+    expect(page.totals).toMatchObject({ openOrders: 550, openOrderCount: 2 });
+    expect(page.principals.find((p) => p.key === "Bic-Nairobi")).toMatchObject({ openOrders: 400, invoicedNet: 0, actualSales: 0 });
+    expect(page.biggestOrders.map((o) => [o.docNum, o.principal, o.value])).toEqual([["12", "Bic-Nairobi", 400], ["11", "Mars-Nairobi, EABL-Nyeri", 150]]);
+  });
+
+  it("does not call a month that is not loaded nothing invoiced", () => {
+    const lines = salesVsActualLines([group({ month: "2026-10", missing: 1 })], "Principal", [order({ month: "2026-10", principal: "Bic-Nairobi" })]);
+    expect(lines.find((l) => l.principal === "Bic-Nairobi")!.row).toMatchObject({ complete: false, invoicedNet: null, openOrders: 100 });
+  });
+
+  it("values only the part of a line not invoiced yet", () => {
+    const line = { docEntry: 1, lineNum: 0, docNum: 9, docDate: new Date("2026-12-01T00:00:00Z"), ref: " oi-1 ", cardCode: "C", customerName: " Shop ", salesEmployee: null, itemCode: "M1", itemName: null, whsCode: "01", quantity: 10, openQty: 4, lineTotal: 1000 };
+    expect(toOpenOrderRow(line, () => "Mars-Nairobi")).toMatchObject({ ref: "OI-1", customerName: "Shop", salesEmployee: "(Unassigned)", openValue: 400, principal: "Mars-Nairobi", docDate: "2026-12-01" });
+    expect(OPEN_ORDERS_SQL).toContain("T0.CANCELED = 'N'");
+    expect(OPEN_ORDERS_SQL).not.toMatch(/\b(INSERT|UPDATE|DELETE|EXEC)\b/i);
   });
 });
