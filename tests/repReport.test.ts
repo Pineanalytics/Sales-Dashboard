@@ -145,9 +145,9 @@ describe("report", () => {
     expect(r.unmapped).toEqual([{ code: "SUN00049", name: "Afripop Lemonade", principal: "Bidco", sfaValue: 70, sapValue: 0 }]);
   });
   it("leaves out SAP lines no principal fits, and says what they are worth", () => {
-    const r = build({ sap: [sap({}), sap({ principal: "Unallocated", itemCode: "TR0075", itemName: "Lip care", value: 40 })] });
+    const r = build({ sap: [sap({}), sap({ principal: "Unallocated", itemCode: "SAF0008", itemName: "Lip care", value: 40 })] });
     expect(r.sales.map((s) => s.actualValue)).toEqual([1000]);
-    expect(r.unmapped).toEqual([{ code: "TR0075", name: "Lip care", principal: null, sfaValue: 0, sapValue: 40 }]);
+    expect(r.unmapped).toEqual([{ code: "SAF0008", name: "Lip care", principal: null, sfaValue: 0, sapValue: 40 }]);
   });
   it("uses the call log, and estimates coverage only for a month without one", () => {
     const month = { field: [field({}), field({ level: "rep", brand: null, outlets: 6 })], noSaleOutlets: [{ rep: "Angela Ngina", outlets: 9 }] };

@@ -28,24 +28,23 @@ describe("planProducts: new SAP items", () => {
     expect(r.create.map((c) => [c.itemNo, c.principal])).toEqual([["SUN00003", "Bidco"], ["SUN00004", "Suntory"]]);
   });
 
-  it("puts Vaseline and VIC under Unilever by name, and still asks about the rest of their series", () => {
-    const trade = { principals: [...principals, { principal: "Unilever-Nairobi", location: "Nairobi", status: "Active" }] };
-    const r = plan({ ...trade, sapItems: [sap("TR0075", { itemName: "VASELINE LIP CARE - ROSY 20G" }), sap("TR0095", { itemName: "VIC COCOA RADIANT BODY OIL 200ML" }), sap("TR0098", { itemName: "REXONA ROLL ON 45ML" })] });
-    expect(r.added.map((a) => [a.itemNo, a.principal, a.why])).toEqual([["TR0075", "Unilever", "Name starts with VASELINE"], ["TR0095", "Unilever", "Name starts with VIC"]]);
-    expect(r.review.map((x) => x.itemNo)).toEqual(["TR0098"]);
-    // With both already held, the series still does not decide for Rexona.
-    const later = plan({ ...trade, products: [product("TR0075", "Unilever", { itemDescription: "VASELINE LIP CARE" })], sapItems: [sap("TR0075", { itemName: "VASELINE LIP CARE" }), sap("TR0098", { itemName: "REXONA ROLL ON 45ML" })] });
-    expect(later.create).toEqual([]);
+  it("puts the TR series under Ukl-Intl by its code rule before any is held, and not the TRAD series", () => {
+    const uklIntl = [...principals, { principal: "Ukl-Intl-Nairobi", location: "Nairobi", status: "Active" }];
+    const r = plan({ principals: uklIntl, sapItems: [sap("TR0075", { itemName: "VASELINE LIP CARE - ROSY 20G" }), sap("TR0098", { itemName: "REXONA ROLL ON 45ML" }), sap("TRAD0009")] });
+    expect(r.added.map((a) => [a.itemNo, a.principal, a.why])).toEqual([["TR0075", "Ukl-Intl", "TR items belong to Ukl-Intl"], ["TR0098", "Ukl-Intl", "TR items belong to Ukl-Intl"]]);
+    expect(r.review.map((x) => x.itemNo)).toEqual(["TRAD0009"]);
+    // Without a principal row it would not be counted, so it is asked about.
+    expect(plan({ sapItems: [sap("TR0075")] }).review[0].detail).toBe("TR items belong to Ukl-Intl, which is not set up under Principals");
   });
 
   it("asks when the series is new, is split, or its principal is not set up", () => {
     const r = plan({
       products: [product("AB1", "Unilever"), product("AB2", "Suntory"), product("ZED1", "Zed")],
-      sapItems: [sap("AB1"), sap("AB2"), sap("ZED1"), sap("AB3"), sap("TR0075"), sap("ZED2")],
-      sales: new Map([["TR0075", 500]]),
+      sapItems: [sap("AB1"), sap("AB2"), sap("ZED1"), sap("AB3"), sap("QQ0075"), sap("ZED2")],
+      sales: new Map([["QQ0075", 500]]),
     });
     expect(r.create).toEqual([]);
-    expect(r.review.map((x) => [x.itemNo, x.kind])).toEqual([["TR0075", "NO_PRINCIPAL"], ["AB3", "NO_PRINCIPAL"], ["ZED2", "NO_PRINCIPAL"]]);
+    expect(r.review.map((x) => [x.itemNo, x.kind])).toEqual([["QQ0075", "NO_PRINCIPAL"], ["AB3", "NO_PRINCIPAL"], ["ZED2", "NO_PRINCIPAL"]]);
     expect(r.review[0]).toMatchObject({ detail: "Neither its code nor its name says whose it is", sales: 500 });
   });
 

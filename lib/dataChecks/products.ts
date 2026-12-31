@@ -1,7 +1,7 @@
 // Keeps Product Master in step with SAP's item list. Pure.
 //
-// Added on its own: a SAP item missing from Product Master whose principal is certain, by a name rule (Afripop is Bidco's) or because every
-// item of its code series already belongs to one principal, and which the dashboard has a principal row for.
+// Added on its own: a SAP item missing from Product Master whose principal is certain, and which the dashboard has a principal row for. Certain is
+// a name rule (Afripop is Bidco's), a code series that already belongs to one principal, or, for a series not held yet, a code rule.
 // Updated on its own: the name, always. The pack size and cost price only when SAP changed them and the stored value was SAP's own: some are
 // set by hand on purpose (SAP has 1 for Bennet's packs of 24) and cases are worked out from them.
 // The principal of an existing item is never changed. Everything unclear is listed for a person to decide.
@@ -72,10 +72,11 @@ const show = (n: number) => String(Math.round(n * 100) / 100);
 /** The principal of a new item, or why it is not certain. */
 export function placeNewItem(code: string, name: string, bySeries: Map<string, Map<string, number>>): { principal: string; why: string } | { principal: null; why: string } {
   const rule = allocatePrincipal(code, name);
-  if (rule.rule?.field === "name") return { principal: rule.principal, why: `Name starts with ${rule.rule.prefix.trim()}` };
+  if (rule.rule?.field === "name") return { principal: rule.principal, why: `Name starts with ${rule.rule.prefix}` };
   const prefix = series(code);
   const counts = [...(bySeries.get(prefix) ?? [])].sort((a, b) => b[1] - a[1]);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
+  if (total === 0 && rule.rule) return { principal: rule.principal, why: `${rule.rule.prefix} items belong to ${rule.principal}` };
   if (total === 0) return { principal: null, why: "Neither its code nor its name says whose it is" };
   if (counts[0][1] / total < SERIES_SHARE) return { principal: null, why: `${prefix} items are split between ${counts.map(([p]) => p).join(", ")}` };
   return { principal: counts[0][0], why: `${prefix} items belong to ${counts[0][0]}` };
