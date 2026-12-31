@@ -2845,6 +2845,31 @@ model SalesLine {
   @@index([principal, docDate])
 }
 
+// SAP sales order lines still open, as they stand now, with the part not invoiced yet (scripts/db-bridge/sales-lines/openOrders.ts).
+// Replaced whole on each sales-lines run. Read by Order vs Delivery > Invoiced vs actual sales and its data feed.
+model OpenOrderLine {
+  docEntry          Int
+  lineNum           Int
+  docNum            String
+  docDate           DateTime @db.Date
+  ref               String? // NumAtCard, trimmed and in capitals
+  cardCode          String
+  customerName      String
+  salesEmployee     String
+  itemCode          String
+  itemName          String
+  whsCode           String?
+  principal         String // dashboard principal key, e.g. "Mars-Nairobi"
+  quantity          Float
+  openQty           Float
+  openValue         Float // excluding VAT, for openQty
+  invoicedElsewhere Boolean  @default(false) // an invoice carries this reference and item without a link to the order: not counted
+  syncedAt          DateTime
+
+  @@id([docEntry, lineNum])
+  @@index([docDate])
+}
+
 // The months SalesLine holds in full: written when a month's upload is finalised.
 model SalesLineMonth {
   year       String

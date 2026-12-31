@@ -22,9 +22,9 @@ const monthText = (n: number) => `${Math.floor(n / 12)}-${String((n % 12) + 1).p
 const monthStart = (n: number) => new Date(Date.UTC(Math.floor(n / 12), n % 12, 1));
 
 function csv(data: ReturnType<typeof buildInvoicedVsActual>): string {
-  const header = ["View", "Name", "Order Value", "Invoiced incl VAT", "VAT", "Invoiced Net", "Credit Notes", "Other Adjustments", "Actual Sales", "Actual % of Invoiced incl VAT", "Actual % of Invoiced Net", "Credit Notes % of Invoiced Net", "Status"];
+  const header = ["View", "Name", "Order Value", "Invoiced From Orders", "Invoiced Without Order", "Orders Not Converted", "Orders Not Converted (Count)", "Invoiced incl VAT", "VAT", "Invoiced Net", "Credit Notes", "Other Adjustments", "Actual Sales", "Actual % of Invoiced incl VAT", "Actual % of Invoiced Net", "Credit Notes % of Invoiced Net", "Status"];
   const line = (view: string, r: InvoicedVsActualRow) =>
-    [view, r.label, r.orderValue ?? "", r.invoicedGross ?? "", r.vat ?? "", r.invoicedNet ?? "", r.creditNotes, r.adjustments ?? "", r.actualSales, r.actualPctOfGross ?? "", r.actualPctOfNet ?? "", r.creditPctOfNet ?? "", rowStatus(r)]
+    [view, r.label, r.orderValue ?? "", r.invoicedFromOrders ?? "", r.invoicedWithoutOrder ?? "", r.openOrders, r.openOrderCount, r.invoicedGross ?? "", r.vat ?? "", r.invoicedNet ?? "", r.creditNotes, r.adjustments ?? "", r.actualSales, r.actualPctOfGross ?? "", r.actualPctOfNet ?? "", r.creditPctOfNet ?? "", rowStatus(r)]
       .map((v) => csvCell(v as string | number)).join(",");
   return [header.map(csvCell).join(","), ...data.months.map((r) => line("Month", r)), line("Total", data.totals), ...data.principals.map((r) => line("Principal", r))].join("\r\n");
 }
@@ -50,8 +50,8 @@ export async function GET(req: NextRequest) {
   try {
     const scope = await resolveScopeForSession(session.user.role, session.user.teamLeaderId, session.user.allowedPrincipals, session.user.supervisorId);
     const allowed = scope ? principalMatcher(scope.principals) : null;
-    const { groups, dashboard } = await loadCountedSales(monthStart(from), monthStart(to + 1), (principal) => !allowed || allowed(principal));
-    const data = buildInvoicedVsActual(groups);
+    const { groups, orders, dashboard } = await loadCountedSales(monthStart(from), monthStart(to + 1), (principal) => !allowed || allowed(principal));
+    const data = buildInvoicedVsActual(groups, orders);
 
     if (params.get("format") === "csv") {
       const name = `invoiced-vs-actual-sales-${monthText(from)}-to-${monthText(to)}.csv`;

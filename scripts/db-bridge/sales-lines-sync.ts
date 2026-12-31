@@ -9,7 +9,8 @@
 //   npm run sales-lines:sync -- --changed [...]       only the days whose documents changed (sales-lines/changes.ts), each month whole once a day
 //   npm run sales-lines:sync -- --dry-run [...]       read + build + print totals, upload nothing
 //
-// Every run then places the stored lines again, so they follow a change to Product Master (sales-lines/principals.ts).
+// Every run then places the stored lines again, so they follow a change to Product Master (sales-lines/principals.ts), and
+// replaces the list of SAP sales orders not yet invoiced (sales-lines/openOrders.ts).
 // Run every 30 minutes for the last 2 months with --changed by the sap-sync-worker, right after the SFA-outlet sales; older months are a manual run.
 try {
   process.loadEnvFile(process.env.SFA_ENV_FILE ?? ".env");
@@ -26,6 +27,7 @@ import { sfaMonthLabel, sfaWindowFor } from "./sfa/syncMonth";
 import { monthRange } from "./sfa/monthRange";
 import type { WarehouseRow } from "./transform/buildMonthlySales";
 import { daysToRead, readWindows } from "./sales-lines/changes";
+import { readOpenOrders, saveOpenOrders } from "./sales-lines/openOrders";
 import { placeStoredLines } from "./sales-lines/principals";
 import { splitSfaCustomer, type SalesLineRecord } from "@/lib/salesLines";
 
@@ -100,6 +102,13 @@ async function main() {
   }
   console.log(`[sales-lines] ${dryRun ? "DRY RUN: " : ""}${moves.length === 0 ? "every stored line is under its principal." : `${moves.length} item groups moved to their principal.`}`);
   for (const [key, sales] of totals) console.log(`[sales-lines]   ${key}: sales ${Math.round(sales).toLocaleString("en-KE")}`);
+
+  const orders = await withConnection(config, (pool) => readOpenOrders(pool, products, warehouses));
+  const value = Math.round(orders.reduce((sum, row) => sum + row.openValue, 0)).toLocaleString("en-KE");
+  // There is always an order open: an empty list is a bad read.
+  if (orders.length === 0) console.warn("[sales-lines] Orders not converted: SAP returned none; the stored list is left as it is.");
+  else if (dryRun) console.log(`[sales-lines] DRY RUN: ${orders.length} open order lines, ${value}.`);
+  else console.log(`[sales-lines] Orders not converted: ${orders.length} open lines, ${value}; ${await saveOpenOrders(orders)} of them invoiced under their reference and not counted.`);
 }
 
 main()
