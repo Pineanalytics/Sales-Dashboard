@@ -43,6 +43,7 @@ const SECTIONS = [
       { href: "/admin/products", title: "Product master", description: "Item, principal and pack-size reference.", initials: "PM" },
       { href: "/admin/warehouses", title: "Warehouses", description: "Warehouse and location reference.", initials: "WH" },
       { href: "/admin/key-account-reps", title: "Key account reps", description: "Channel and Team Leader reference.", initials: "KA" },
+      { href: "/admin/data-checks", title: "Data checks", description: "Product Master against SAP, and sales the dashboard is missing.", initials: "DC" },
       { href: "/admin/report-queries", title: "Report Queries", description: "Power Query scripts and keys for Excel and SharePoint workbooks.", initials: "RQ" },
       { href: "/admin/dataset", title: "Data & sync", description: "Snapshots, uploads and sync health.", initials: "DS" },
     ],
