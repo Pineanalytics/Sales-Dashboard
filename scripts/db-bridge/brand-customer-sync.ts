@@ -26,12 +26,11 @@
 //   npm run brand-customer:sync -- --from=2026-01 --to=2026-08
 //   npm run brand-customer:sync -- --skip-sfa [...]    SAP billing accounts only, not the SFA customer names
 //   npm run brand-customer:sync -- --dry-run [...]    read + build, upload nothing
-//   npm run brand-customer:sync -- --match-main-margins [...]  bring closed months' profit to the main sales tables' margin
-//   npm run brand-customer:sync -- --recost-history [...]      re-cost closed months at today's SAP purchase prices
 //
-// Closed months keep their stored profit: only the change in a row's revenue is costed, at the principal's stored margin (customerMargins.ts).
-// Reload the main sales tables first (`npm run sales:sync -- --month=YYYY-MM --skip-brand-customer`), since that margin comes from them.
-// The SFA customer names are not covered: their profit is still costed at today's prices, so add --skip-sfa to leave a closed month's alone.
+// A closed month's profit always ends at the main sales tables' margin: the upload routes bring it there as they save (lib/salesTables.ts).
+// Before that, rows keep their stored profit and only the change in a row's revenue is costed (customerMargins.ts), so customers keep their
+// differences. --match-main-margins starts from today's SAP costs instead; --recost-history leaves them as read. To re-cost a closed month
+// itself, reload the main tables first (`npm run sales:sync -- --month=YYYY-MM --recost-history`).
 //
 // Not scheduled. Run by hand, e.g. inside the sap-sync-worker container.
 try {

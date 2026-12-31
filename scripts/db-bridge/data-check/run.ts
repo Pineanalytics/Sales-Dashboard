@@ -1,5 +1,6 @@
 // The daily product and sales check (lib/dataChecks): brings Product Master in step with SAP's item list, then compares SAP's sales with the
-// dashboard's and keeps what is missing, and why, for Admin > Data checks. Postgres only: SAP's items and invoice lines are the copies the
+// dashboard's and keeps what is missing, and why, for Admin > Data checks. It also keeps the dashboard's own sales tables in step: closed
+// months' cost and profit follow the main table, and any table whose totals still differ from it is listed (lib/salesTables.ts). Postgres only: SAP's items and invoice lines are the copies the
 // sap-items and sales-lines jobs keep.
 //
 //   npm run data-check                 check, update Product Master and keep the result
@@ -17,6 +18,7 @@ import { planProducts, type ProductPlan } from "../../../lib/dataChecks/products
 import { checkSales, type SalesGroup } from "../../../lib/dataChecks/sales";
 import type { ProductCheck } from "../../../lib/dataChecks/types";
 import { monthsBack, nairobiDay } from "../../../lib/dataChecks/window";
+import { alignClosedMonths, compareSalesTables } from "../../../lib/salesTables";
 
 /** Months of sales compared: this one and the five before. */
 const MONTHS = 6;
@@ -114,6 +116,16 @@ async function main() {
     current: until > monthStart ? { month: thisMonth, to: new Date(until.getTime() - 86_400_000).toISOString().slice(0, 10) } : null,
     linesReadAt: linesReadAt?.toISOString() ?? null,
   });
+
+  if (!DRY) {
+    const periods = await prisma.salesRecord.findMany({ distinct: ["year", "monthIndex"], select: { year: true, monthIndex: true } });
+    const aligned = await prisma.$transaction((tx) => alignClosedMonths(tx, periods, undefined, now), { timeout: 300_000 });
+    const changed = Object.entries(aligned).filter(([, rows]) => rows > 0);
+    console.log(`[data-check] Closed months' profit: ${changed.length > 0 ? changed.map(([table, rows]) => `${table} ${rows} rows brought to the main table`).join(", ") : "already in step"}.`);
+  }
+  sales.tables = await compareSalesTables(prisma, now);
+  console.log(`[data-check] Sales tables: ${sales.tables.length === 0 ? "all agree with the main one" : `${sales.tables.length} differences from the main one`}.`);
+  for (const t of sales.tables.slice(0, 20)) console.log(`[data-check]   ${t.month} ${t.table}, ${t.principal}: sales ${money(t.sales)}, profit ${money(t.profit)}`);
 
   if (!DRY) {
     await prisma.dataCheckRun.create({ data: { id: randomUUID(), ranAt: now, products: productCheck as unknown as Prisma.InputJsonValue, sales: sales as unknown as Prisma.InputJsonValue } });

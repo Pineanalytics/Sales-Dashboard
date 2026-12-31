@@ -272,6 +272,8 @@ async function main() {
   }
   console.log(`[sales-sync] Unmapped Product Master upload succeeded. Saved ${unmappedProductsBody.rows} rows across ${unmappedProductsBody.replacePeriods} complete month(s).`);
 
+  // Every month read whole is replaced whole: a rep's old name, or a day SAP no longer has, must not stay behind and be counted twice.
+  const salesReplacePeriods = unmappedProductReplacePeriods;
   const rows = monthlySales.map((r) => ({
     year: r.year,
     month: r.month,
@@ -287,7 +289,7 @@ async function main() {
   const response = await fetch(`${appUrl}/api/sales/upload`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-upload-api-key": apiKey },
-    body: JSON.stringify({ rows }),
+    body: JSON.stringify({ rows, replacePeriods: salesReplacePeriods }),
   });
 
   const body = await response.json();
@@ -309,7 +311,7 @@ async function main() {
   const dailyResponse = await fetch(`${appUrl}/api/sales/upload-daily`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-upload-api-key": apiKey },
-    body: JSON.stringify({ rows: dailyRows }),
+    body: JSON.stringify({ rows: dailyRows, replacePeriods: salesReplacePeriods }),
   });
 
   const dailyBody = await dailyResponse.json();
@@ -322,7 +324,7 @@ async function main() {
   const repResponse = await fetch(`${appUrl}/api/sales/upload-reps`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-upload-api-key": apiKey },
-    body: JSON.stringify({ monthlyRows: monthlyRepSales, dailyRows: dailyRepSales }),
+    body: JSON.stringify({ monthlyRows: monthlyRepSales, dailyRows: dailyRepSales, replacePeriods: salesReplacePeriods }),
   });
   const repBody = await repResponse.json();
   if (!repResponse.ok) {
@@ -332,7 +334,7 @@ async function main() {
     console.error(`[sales-sync] Rep-level upload rejected (HTTP ${repResponse.status}); continuing with customer/brand sync: ${JSON.stringify(repBody)}`);
   } else {
     console.log(
-      `[sales-sync] Rep-level upload succeeded. Saved ${repBody.monthlyRows} monthly and ${repBody.dailyRows} daily rows; ${repBody.unmatchedMonthlyRows} monthly rows remain unmatched to Employee Roaster.`
+      `[sales-sync] Rep-level upload succeeded. Saved ${repBody.monthlyRows} monthly and ${repBody.dailyRows} daily rows; ${repBody.unmatchedMonthlyRows} monthly rows remain unmatched to Employee Roaster. ${repBody.removed} leftover rows removed.`
     );
   }
 

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AdminBadge, AdminCard, AdminDisclosure, adminTable, searchText } from "@/components/admin/AdminPage";
 import { AdminTableSearch } from "@/components/admin/AdminTableSearch";
 import type { DataChecksView } from "@/lib/dataChecks/load";
-import type { ProductReviewKind, SalesFinding, SalesMonthCheck } from "@/lib/dataChecks/types";
+import type { ProductReviewKind, SalesFinding, SalesMonthCheck, TableFinding } from "@/lib/dataChecks/types";
 
 export const monthLabel = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", month: "short", year: "numeric" });
 const dayLabel = (value: string) => new Date(value).toLocaleDateString("en-GB", { timeZone: "Africa/Nairobi", day: "numeric", month: "short" });
@@ -83,6 +83,8 @@ export function DataChecks({ checks, month: asked }: { checks: DataChecksView | 
           </table>
         </div>
       </AdminCard>
+
+      {sales.tables ? <TablesInStep tables={sales.tables} running={sales.months.find((m) => m.to !== null)?.month} /> : null}
 
       {month ? (
         <AdminCard title={`What makes up ${monthLabel(month.month)}`} description={month.to ? `Compared up to ${dayLabel(month.to)}, the last full day in the SAP lines.` : undefined} flush>
@@ -192,6 +194,34 @@ export function DataChecks({ checks, month: asked }: { checks: DataChecksView | 
         </div>
       </AdminCard>
     </>
+  );
+}
+
+/** The daily, rep and customer tables are views of the same sales, so each must add up to the main one. */
+function TablesInStep({ tables, running }: { tables: TableFinding[]; running?: string }) {
+  if (tables.length === 0) return <AdminCard title="Daily, rep and customer sales">Every table adds up to the main sales figures, in sales and in profit, for every month.</AdminCard>;
+  return (
+    <AdminCard title="Daily, rep and customer sales" description="These tables do not add up to the main sales figures. KES above or below them." flush>
+      <div className="max-h-96 overflow-auto">
+        <table className={adminTable.table}>
+          <thead className={`${adminTable.head} sticky top-0`}>
+            <tr><th className={adminTable.th}>Month</th><th className={adminTable.th}>Table</th><th className={adminTable.th}>Principal</th><th className={adminTable.thRight}>Sales</th><th className={adminTable.thRight}>Profit</th><th className={adminTable.th}>What to do</th></tr>
+          </thead>
+          <tbody>
+            {tables.map((t) => (
+              <tr key={`${t.month}|${t.table}|${t.principal}`}>
+                <td className={`${adminTable.td} whitespace-nowrap`}>{monthLabel(t.month)}</td>
+                <td className={`${adminTable.td} whitespace-nowrap font-semibold`}>{t.table}</td>
+                <td className={adminTable.td}>{t.principal}</td>
+                <td className={`${adminTable.tdRight} tabular-nums`}>{money(t.sales)}</td>
+                <td className={`${adminTable.tdRight} tabular-nums`}>{money(t.profit)}</td>
+                <td className={adminTable.td}>{t.month === running ? "None yet. The next sales refresh replaces the month" : "Reload the month"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </AdminCard>
   );
 }
 

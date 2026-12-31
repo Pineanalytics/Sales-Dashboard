@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { replaceableMonths, replaceMonths } from "@/lib/salesTables";
+import { readReplacementPeriods } from "@/lib/salesReplacement";
 import { auth } from "@/auth";
 import { invalidateDatasetCache } from "@/lib/datasetStore";
 
@@ -22,13 +24,13 @@ interface SalesUploadRow {
   grossProfit: number;
 }
 
-async function upsertChunk(rows: SalesUploadRow[]) {
+async function upsertChunk(db: Prisma.TransactionClient, rows: SalesUploadRow[]) {
   const values = rows.map(
     (row) =>
       Prisma.sql`(${randomUUID()}, ${row.year}, ${row.month}, ${row.monthIndex}, ${row.location}, ${row.principal}, ${row.revenue}, ${row.cogs}, ${row.grossProfit}, now(), now())`
   );
 
-  await prisma.$executeRaw`
+  await db.$executeRaw`
     INSERT INTO "SalesRecord" (id, year, month, "monthIndex", location, principal, revenue, cogs, "grossProfit", "createdAt", "updatedAt")
     VALUES ${Prisma.join(values)}
     ON CONFLICT (year, month, principal)
@@ -96,14 +98,19 @@ export async function POST(req: NextRequest) {
   if (!rows.every(isValidRow)) {
     return NextResponse.json({ error: "One or more rows are missing required fields." }, { status: 400 });
   }
+  const replacePeriods = readReplacementPeriods((body as { replacePeriods?: unknown })?.replacePeriods);
+  if (!replacePeriods) return NextResponse.json({ error: "Replacement periods must contain a valid year and monthIndex." }, { status: 400 });
 
   try {
     const validRows = rows as SalesUploadRow[];
-    for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
-      await upsertChunk(validRows.slice(i, i + CHUNK_SIZE));
-    }
+    const removed = await prisma.$transaction(async (tx) => {
+      for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+        await upsertChunk(tx, validRows.slice(i, i + CHUNK_SIZE));
+      }
+      return replaceMonths(tx, "SalesRecord", replaceableMonths(replacePeriods, validRows));
+    }, { timeout: 120_000 });
     invalidateDatasetCache();
-    return NextResponse.json({ count: validRows.length }, { status: 200 });
+    return NextResponse.json({ count: validRows.length, removed }, { status: 200 });
   } catch (err) {
     console.error("Failed to upsert Sales rows", err);
     return NextResponse.json({ error: "Failed to save Sales data." }, { status: 500 });
