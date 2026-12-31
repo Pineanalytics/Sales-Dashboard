@@ -26,6 +26,12 @@
 //   npm run brand-customer:sync -- --from=2026-01 --to=2026-08
 //   npm run brand-customer:sync -- --skip-sfa [...]    SAP billing accounts only, not the SFA customer names
 //   npm run brand-customer:sync -- --dry-run [...]    read + build, upload nothing
+//   npm run brand-customer:sync -- --match-main-margins [...]  bring closed months' profit to the main sales tables' margin
+//   npm run brand-customer:sync -- --recost-history [...]      re-cost closed months at today's SAP purchase prices
+//
+// Closed months keep their stored profit: only the change in a row's revenue is costed, at the principal's stored margin (customerMargins.ts).
+// Reload the main sales tables first (`npm run sales:sync -- --month=YYYY-MM --skip-brand-customer`), since that margin comes from them.
+// The SFA customer names are not covered: their profit is still costed at today's prices, so add --skip-sfa to leave a closed month's alone.
 //
 // Not scheduled. Run by hand, e.g. inside the sap-sync-worker container.
 try {
@@ -35,6 +41,7 @@ try {
 }
 
 import { loadConfigFromEnv, withConnection } from "./sql";
+import { applyStoredMargins } from "./customerMargins";
 import { fetchYtdRaw } from "./queries/ytdRaw";
 import { fetchDailySalesRaw } from "./queries/dailySalesRaw";
 import { loadPrincipals, loadProducts, loadWarehouses } from "./reference/loadFromDb";
@@ -92,6 +99,7 @@ async function main() {
   if (!apiKey && !dryRun) throw new Error("Missing UPLOAD_API_KEY.");
   const appUrl = process.env.PL_BRIDGE_APP_URL || DEFAULT_APP_URL;
 
+  const margins = flag("recost-history") ? null : flag("match-main-margins") ? "match" : "keep";
   const asOf = new Date();
   const asOfYear = asOf.getUTCFullYear();
   const targets = selectTargets(asOf);
@@ -116,9 +124,11 @@ async function main() {
       const monthly = buildMonthlyCustomerSales(ytdRows, products, warehouses, principals);
       for (const { period, rows } of groupByMonth(monthly, (row) => ({ year: Number(row.year), monthIndex: row.monthIndex })).values()) {
         const label = `${period.year}-${String(period.monthIndex + 1).padStart(2, "0")} monthly`;
+        const kept = margins && (await applyStoredMargins(period, asOf, margins, rows, []));
+        if (kept) console.log(`[brand-customer] ${label}: ${kept}.`);
         const revenue = rows.reduce((sum, row) => sum + row.revenue, 0);
         if (dryRun) {
-          console.log(`[brand-customer] ${label}: ${rows.length} rows, revenue ${Math.round(revenue)} (not uploaded)`);
+          console.log(`[brand-customer] ${label}: ${rows.length} rows, revenue ${Math.round(revenue)}, gross profit ${Math.round(rows.reduce((sum, row) => sum + row.grossProfit, 0))} (not uploaded)`);
           continue;
         }
         const saved = await post(appUrl, apiKey!, label, {
@@ -147,9 +157,11 @@ async function main() {
       const dailyRaw = await withConnection(config, (pool) => fetchDailySalesRaw(pool, start, end));
       const daily = buildDailyCustomerSales(dailyRaw, products, warehouses, principals);
       const label = `${read.start.slice(0, 7)} daily`;
+      const kept = margins && (await applyStoredMargins({ year: asOfYear, monthIndex: read.monthIndex }, asOf, margins, [], daily));
+      if (kept) console.log(`[brand-customer] ${label}: ${kept}.`);
       const revenue = daily.reduce((sum, row) => sum + row.revenue, 0);
       if (dryRun) {
-        console.log(`[brand-customer] ${label}: ${daily.length} rows, revenue ${Math.round(revenue)} (not uploaded)`);
+        console.log(`[brand-customer] ${label}: ${daily.length} rows, revenue ${Math.round(revenue)}, gross profit ${Math.round(daily.reduce((sum, row) => sum + row.grossProfit, 0))} (not uploaded)`);
         continue;
       }
       const saved = await post(appUrl, apiKey!, label, {
