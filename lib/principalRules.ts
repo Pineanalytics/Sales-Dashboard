@@ -1,7 +1,8 @@
 // Item-code/name rules that propose a principal for a SAP item. Adapted from the
 // desktop "SAP B1 Detailed Sales Extraction" tool (PRINCIPALS / NAME_PRINCIPALS).
-// These rules only ever SUGGEST: the Product Master stays authoritative for the
-// existing sales pipeline, and an admin approves any change to it.
+// The Product Master stays authoritative for the existing sales pipeline: the
+// rules never change an item it holds. The daily data check (lib/dataChecks)
+// uses the name rules to place SAP items that it does not hold yet.
 import { normalizePrincipalKey } from "@/lib/normalize";
 
 export interface PrincipalRule {
@@ -15,6 +16,9 @@ export interface PrincipalRule {
 // item-code series (Bidco's Afripop is coded SUN…, in Suntory's range).
 export const DEFAULT_PRINCIPAL_RULES: PrincipalRule[] = [
   { principal: "Bidco", field: "name", prefix: "AFRIPOP" },
+  // Unilever's TR series ("Trade R") also holds brands not confirmed yet, so only these two are placed, by name.
+  { principal: "Unilever", field: "name", prefix: "VASELINE" },
+  { principal: "Unilever", field: "name", prefix: "VIC " },
   { principal: "Bic", field: "code", prefix: "BIC" },
   { principal: "Delmonte", field: "code", prefix: "DEL" },
   { principal: "DKT", field: "code", prefix: "DKT" },

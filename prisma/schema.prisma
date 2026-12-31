@@ -3505,3 +3505,23 @@ model RepTargetAuditLog {
 
   @@index([month, principal, timestamp])
 }
+
+// What SAP's item list said about each item the last time the daily data check ran (lib/dataChecks/products.ts): tells a change in SAP, which
+// Product Master follows, from a value set by hand, which it keeps.
+model ProductSapSeen {
+  itemNo        String   @id
+  packSize      Float?
+  purchasePrice Float? // including VAT, as SAP's Purchase Price list has it
+  seenAt        DateTime
+}
+
+// One row per run of the daily data check: the products it added and updated, and the SAP sales missing from the dashboard with the reason.
+// The shapes are ProductCheck and SalesCheck in lib/dataChecks/types.ts.
+model DataCheckRun {
+  id       String   @id @default(cuid())
+  ranAt    DateTime @default(now())
+  products Json
+  sales    Json
+
+  @@index([ranAt])
+}

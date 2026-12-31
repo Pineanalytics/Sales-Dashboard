@@ -145,7 +145,7 @@ services:
       # The worker and API share this private Docker network; keep bridge
       # uploads server-to-server rather than traversing the public proxy.
       PL_BRIDGE_APP_URL: http://pinefrost-analytics-app:3000
-      CONTINUOUS_SYNC_JOBS: active-outlets,customer-outlets,sfa-orders,mars-pine-sales
+      CONTINUOUS_SYNC_JOBS: active-outlets,data-check,customer-outlets,sfa-orders,mars-pine-sales
       # Incremental passes keep the dashboard current hourly. The bridge
       # itself promotes one pass to a bounded full safety refresh about every
       # 22 hours, so this does not turn into an hourly YTD rebuild. Running on
@@ -153,6 +153,9 @@ services:
       # dashboard stale until the following day.
       ACTIVE_OUTLETS_INTERVAL_SECONDS: 3600
       ACTIVE_OUTLETS_RUN_ON_START: "true"
+      # Product and sales check: after the 21:30 invoice-line sync, on what is already in Postgres. Not run on start.
+      DATA_CHECK_DAILY_AT: "22:00"
+      DATA_CHECK_RUN_ON_START: "false"
       # Customer outlets: links the day's invoice references to outlets, after the 21:30 invoice-line sync. This container
       # runs on Nairobi time. Not run on start.
       CUSTOMER_OUTLETS_DAILY_AT: "22:15"

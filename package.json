@@ -37,6 +37,7 @@
     "active-outlets:sync": "tsx scripts/db-bridge/active-outlets/run.ts",
     "timestamps:sync": "tsx scripts/db-bridge/timestamps/run.ts",
     "eabl-call-performance:sync": "tsx scripts/db-bridge/eabl-call-performance/run.ts",
+    "data-check": "tsx scripts/db-bridge/data-check/run.ts",
     "eabl-customers:sync": "tsx scripts/db-bridge/eabl-call-performance/sync-customers.ts",
     "sales-returns:sync": "tsx scripts/db-bridge/sales-returns/run.ts",
     "sales-returns:probe-schema": "tsx scripts/db-bridge/sales-returns/probe-schema.ts",

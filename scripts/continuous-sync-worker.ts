@@ -82,6 +82,9 @@ const jobs: Record<JobName, JobDefinition> = {
   // Mars sales by month, customer and item (MarsPineSale) for its data feed: the previous and current month, once a day. A history load is a
   // separate, approved manual run.
   "mars-pine-sales": { name: "mars-pine-sales", entry: "scripts/db-bridge/mars-pine-sales/sync.ts", intervalEnv: "MARS_PINE_SALES_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "MARS_PINE_SALES_DAILY_AT", runOnStartEnv: "MARS_PINE_SALES_RUN_ON_START", nodeOptions: "--max-old-space-size=600" },
+  // Product Master against SAP's item list, and SAP's sales against the dashboard's (Admin > Data checks). Reads and writes Postgres only. Once a
+  // day after the invoice lines, and before midnight, so an item added on a month's last day is in the month's last sales refresh.
+  "data-check": { name: "data-check", entry: "scripts/db-bridge/data-check/run.ts", intervalEnv: "DATA_CHECK_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "DATA_CHECK_DAILY_AT", runOnStartEnv: "DATA_CHECK_RUN_ON_START" },
   "customer-outlets": { name: "customer-outlets", entry: "scripts/db-bridge/customer-outlets/sync.ts", intervalEnv: "CUSTOMER_OUTLETS_INTERVAL_SECONDS", defaultSeconds: 86_400, dailyAtEnv: "CUSTOMER_OUTLETS_DAILY_AT", runOnStartEnv: "CUSTOMER_OUTLETS_RUN_ON_START", args: ["--months=2"] },
 };
 

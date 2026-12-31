@@ -34,6 +34,7 @@ const destinations: AdminDestination[] = [
   { href: "/admin/products", label: "Product master", group: "Reference", keywords: "product item pack size principal", roles: ["ADMIN"] },
   { href: "/admin/warehouses", label: "Warehouses", group: "Reference", keywords: "warehouse location reference", roles: ["ADMIN"] },
   { href: "/admin/key-account-reps", label: "Key account reps", group: "Reference", keywords: "key account rep channel team leader", roles: ["ADMIN"] },
+  { href: "/admin/data-checks", label: "Data checks", group: "Operations", keywords: "product match sku missing missed sales sap reconciliation recon unmapped principal warehouse gap", roles: ["ADMIN"] },
   { href: "/admin/report-queries", label: "Report Queries", group: "Operations", keywords: "sharepoint excel power query script extraction live data feed key report", roles: ["ADMIN"] },
   { href: "/admin/dataset", label: "Data & sync", group: "Operations", keywords: "dataset upload snapshot sync health stock", roles: ["ADMIN"] },
 ];
