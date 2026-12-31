@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { alignClosedMonths, replaceableMonths, replaceDays } from "@/lib/salesTables";
+import { periodsOfDays, readReplacementPeriods } from "@/lib/salesReplacement";
 import { auth } from "@/auth";
 
 export const runtime = "nodejs";
@@ -19,13 +21,13 @@ interface DailySalesUploadRow {
   grossProfit: number;
 }
 
-async function upsertChunk(rows: DailySalesUploadRow[]) {
+async function upsertChunk(db: Prisma.TransactionClient, rows: DailySalesUploadRow[]) {
   const values = rows.map(
     (row) =>
       Prisma.sql`(${randomUUID()}, ${row.date}::date, ${row.location}, ${row.principal}, ${row.revenue}, ${row.cogs}, ${row.grossProfit}, now(), now())`
   );
 
-  await prisma.$executeRaw`
+  await db.$executeRaw`
     INSERT INTO "DailySalesActual" (id, date, location, principal, revenue, cogs, "grossProfit", "createdAt", "updatedAt")
     VALUES ${Prisma.join(values)}
     ON CONFLICT (date, principal, location)
@@ -88,13 +90,20 @@ export async function POST(req: NextRequest) {
   if (!rows.every(isValidRow)) {
     return NextResponse.json({ error: "One or more rows are missing required fields." }, { status: 400 });
   }
+  const replacePeriods = readReplacementPeriods((body as { replacePeriods?: unknown })?.replacePeriods);
+  if (!replacePeriods) return NextResponse.json({ error: "Replacement periods must contain a valid year and monthIndex." }, { status: 400 });
 
   try {
     const validRows = rows as DailySalesUploadRow[];
-    for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
-      await upsertChunk(validRows.slice(i, i + CHUNK_SIZE));
-    }
-    return NextResponse.json({ count: validRows.length }, { status: 200 });
+    const removed = await prisma.$transaction(async (tx) => {
+      for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+        await upsertChunk(tx, validRows.slice(i, i + CHUNK_SIZE));
+      }
+      const gone = await replaceDays(tx, "DailySalesActual", replaceableMonths(replacePeriods, periodsOfDays(validRows)));
+      await alignClosedMonths(tx, replacePeriods, ["DailySalesActual"]);
+      return gone;
+    }, { timeout: 120_000 });
+    return NextResponse.json({ count: validRows.length, removed }, { status: 200 });
   } catch (err) {
     console.error("Failed to upsert Daily Sales rows", err);
     return NextResponse.json({ error: "Failed to save Daily Sales data." }, { status: 500 });

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { periodsOfDays, readReplacementPeriods } from "@/lib/salesReplacement";
+import { alignClosedMonths, replaceableMonths, replaceDays, replaceMonths } from "@/lib/salesTables";
 
 export const runtime = "nodejs";
 
@@ -111,12 +113,12 @@ function invalidDailyFields(value: unknown): string[] {
   ].filter(Boolean) as string[];
 }
 
-async function upsertMonthlyChunk(rows: MonthlyRepSalesUploadRow[]) {
+async function upsertMonthlyChunk(db: Prisma.TransactionClient, rows: MonthlyRepSalesUploadRow[]) {
   const values = rows.map(
     (row) =>
       Prisma.sql`(${randomUUID()}, ${row.year}, ${row.month}, ${row.monthIndex}, ${row.location}, ${row.principal}, ${row.sapName}, ${row.employeeCode}, ${row.employeeName}, ${row.cases}, ${row.revenue}, ${row.cogs}, ${row.grossProfit}, now(), now())`
   );
-  await prisma.$executeRaw`
+  await db.$executeRaw`
     INSERT INTO "SalesRepActual" (id, year, month, "monthIndex", location, principal, "sapName", "employeeCode", "employeeName", cases, revenue, cogs, "grossProfit", "createdAt", "updatedAt")
     VALUES ${Prisma.join(values)}
     ON CONFLICT (year, month, principal, "sapName")
@@ -133,12 +135,12 @@ async function upsertMonthlyChunk(rows: MonthlyRepSalesUploadRow[]) {
   `;
 }
 
-async function upsertDailyChunk(rows: DailyRepSalesUploadRow[]) {
+async function upsertDailyChunk(db: Prisma.TransactionClient, rows: DailyRepSalesUploadRow[]) {
   const values = rows.map(
     (row) =>
       Prisma.sql`(${randomUUID()}, ${row.date}::date, ${row.location}, ${row.principal}, ${row.sapName}, ${row.employeeCode}, ${row.employeeName}, ${row.cases}, ${row.revenue}, ${row.cogs}, ${row.grossProfit}, now(), now())`
   );
-  await prisma.$executeRaw`
+  await db.$executeRaw`
     INSERT INTO "DailySalesRepActual" (id, date, location, principal, "sapName", "employeeCode", "employeeName", cases, revenue, cogs, "grossProfit", "createdAt", "updatedAt")
     VALUES ${Prisma.join(values)}
     ON CONFLICT (date, principal, "sapName")
@@ -179,11 +181,21 @@ export async function POST(req: NextRequest) {
     }, { status: 400 });
   }
 
+  const replacePeriods = readReplacementPeriods((body as { replacePeriods?: unknown })?.replacePeriods);
+  if (!replacePeriods) return NextResponse.json({ error: "Replacement periods must contain a valid year and monthIndex." }, { status: 400 });
+
   try {
-    for (let index = 0; index < monthlyRows.length; index += CHUNK_SIZE) await upsertMonthlyChunk(monthlyRows.slice(index, index + CHUNK_SIZE));
-    for (let index = 0; index < dailyRows.length; index += CHUNK_SIZE) await upsertDailyChunk(dailyRows.slice(index, index + CHUNK_SIZE));
+    // A rep renamed or moved in SAP comes back under the new name, so the month's rows are replaced, not only added to.
+    const removed = await prisma.$transaction(async (tx) => {
+      for (let index = 0; index < monthlyRows.length; index += CHUNK_SIZE) await upsertMonthlyChunk(tx, monthlyRows.slice(index, index + CHUNK_SIZE));
+      for (let index = 0; index < dailyRows.length; index += CHUNK_SIZE) await upsertDailyChunk(tx, dailyRows.slice(index, index + CHUNK_SIZE));
+      const months = await replaceMonths(tx, "SalesRepActual", replaceableMonths(replacePeriods, monthlyRows));
+      const days = await replaceDays(tx, "DailySalesRepActual", replaceableMonths(replacePeriods, periodsOfDays(dailyRows)));
+      await alignClosedMonths(tx, replacePeriods, ["SalesRepActual", "DailySalesRepActual"]);
+      return months + days;
+    }, { timeout: 120_000 });
     const unmatchedMonthlyRows = (monthlyRows as MonthlyRepSalesUploadRow[]).filter((row) => !row.employeeCode).length;
-    return NextResponse.json({ monthlyRows: monthlyRows.length, dailyRows: dailyRows.length, unmatchedMonthlyRows }, { status: 200 });
+    return NextResponse.json({ monthlyRows: monthlyRows.length, dailyRows: dailyRows.length, unmatchedMonthlyRows, removed }, { status: 200 });
   } catch (err) {
     console.error("Failed to upsert rep-level SAP sales rows", err);
     return NextResponse.json({ error: "Failed to save rep-level SAP sales data." }, { status: 500 });

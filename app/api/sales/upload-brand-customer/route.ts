@@ -3,6 +3,8 @@ import { timingSafeEqual, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { invalidateDatasetCache } from "@/lib/datasetStore";
+import { isReplacementPeriod, type ReplacementPeriod } from "@/lib/salesReplacement";
+import { alignClosedMonths } from "@/lib/salesTables";
 
 export const runtime = "nodejs";
 
@@ -36,11 +38,6 @@ interface DailyCustomerSalesUploadRow {
  * partial patch. Customer/brand rows can disappear when an invoice is
  * corrected or reversed; those old rows must be removed before the refreshed
  * detail is saved or the Customer & Brand total will drift above SalesRecord. */
-interface ReplacementPeriod {
-  year: string;
-  monthIndex: number;
-}
-
 function hasValidApiKey(req: NextRequest): boolean {
   const expected = process.env.UPLOAD_API_KEY;
   if (!expected) return false;
@@ -75,12 +72,6 @@ function isDailyRow(value: unknown): value is DailyCustomerSalesUploadRow {
     isText(row.date) && isText(row.principal) && isText(row.brand) && isText(row.sapName) && isText(row.customerName) &&
     isNumber(row.cases) && isNumber(row.revenue) && isNumber(row.grossProfit)
   );
-}
-
-function isReplacementPeriod(value: unknown): value is ReplacementPeriod {
-  if (typeof value !== "object" || value === null) return false;
-  const period = value as Record<string, unknown>;
-  return isText(period.year) && typeof period.monthIndex === "number" && Number.isInteger(period.monthIndex) && period.monthIndex >= 0 && period.monthIndex <= 11;
 }
 
 function uniqueReplacementPeriods(periods: ReplacementPeriod[]): ReplacementPeriod[] {
@@ -160,14 +151,17 @@ export async function POST(req: NextRequest) {
       // Delete the authoritative scope first, then insert the full replacement
       // inside one transaction. If any chunk fails, Postgres rolls the delete
       // back too, so the dashboard never serves a half-refreshed month.
+      // Sales of a principal that has been switched off are not in the upload, and are kept.
+      const switchedOff = (await tx.principal.findMany({ where: { status: { not: "Active" } }, select: { principal: true } })).map((row) => row.principal);
       if (monthlyScopes.length > 0) {
         await tx.brandCustomerActual.deleteMany({
-          where: { OR: monthlyScopes.map((period) => ({ year: period.year, monthIndex: period.monthIndex })) },
+          where: { principal: { notIn: switchedOff }, OR: monthlyScopes.map((period) => ({ year: period.year, monthIndex: period.monthIndex })) },
         });
       }
       if (dailyScopes.length > 0) {
         await tx.dailyBrandCustomerActual.deleteMany({
           where: {
+            principal: { notIn: switchedOff },
             OR: dailyScopes.map((period) => {
               const { start, end } = periodDateRange(period);
               return { date: { gte: start, lt: end } };
@@ -178,6 +172,8 @@ export async function POST(req: NextRequest) {
 
       for (let index = 0; index < monthlyRows.length; index += CHUNK_SIZE) await upsertMonthlyChunk(tx, monthlyRows.slice(index, index + CHUNK_SIZE));
       for (let index = 0; index < dailyRows.length; index += CHUNK_SIZE) await upsertDailyChunk(tx, dailyRows.slice(index, index + CHUNK_SIZE));
+      await alignClosedMonths(tx, monthlyScopes, ["BrandCustomerActual"]);
+      await alignClosedMonths(tx, dailyScopes, ["DailyBrandCustomerActual"]);
     }, { timeout: 120_000 });
     invalidateDatasetCache();
     return NextResponse.json({ monthlyRows: monthlyRows.length, dailyRows: dailyRows.length }, { status: 200 });

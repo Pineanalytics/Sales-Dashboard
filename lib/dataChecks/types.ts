@@ -71,10 +71,21 @@ export interface RepFinding {
   amount: number;
 }
 
+/** A principal and month where one of the dashboard's sales tables differs from the main one. Amounts are the table less the main one. */
+export interface TableFinding {
+  month: string;
+  table: string;
+  principal: string;
+  sales: number;
+  profit: number;
+}
+
 export interface SalesCheck {
   linesReadAt: string | null;
   months: SalesMonthCheck[];
   findings: SalesFinding[];
   /** Counted under the principal, but under no rep on the roster. */
   reps: RepFinding[];
+  /** Missing on checks kept from before the tables were compared. */
+  tables?: TableFinding[];
 }

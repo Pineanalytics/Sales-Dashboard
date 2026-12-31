@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { alignClosedMonths } from "@/lib/salesTables";
 
 export const runtime = "nodejs";
 
@@ -171,6 +172,8 @@ export async function POST(req: NextRequest) {
         documents += removedDocs.count;
         monthlyRows += removedRows.count;
       }
+      // This job re-reads last month every half hour at today's purchase prices; a closed month keeps the main table's margin.
+      await prisma.$transaction((tx) => alignClosedMonths(tx, periods, ["SfaCustomerActual", "SalesDocument"]), { timeout: 60_000 });
       return NextResponse.json({ prunedDocuments: documents, prunedMonthlyRows: monthlyRows });
     } catch (err) {
       console.error("Failed to finalize SFA sales periods", err);
