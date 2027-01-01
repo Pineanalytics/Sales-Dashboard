@@ -239,7 +239,8 @@ export async function GET(req: NextRequest, context: RouteContext<"/api/feeds/[f
       const shares = marsTierShares(params.get("gold"), params.get("silver"));
       if (!shares) return NextResponse.json({ error: "GoldShare and SilverShare must be percentages that add up to 100 or less." }, { status: 400 });
       const tiered = columns.some((column) => column === "Customer Tier" || column === "Customer Rank");
-      const data = await openMarsPineSales(period, detail, tiered ? shares : null);
+      const byRep = columns.some((column) => column === "Sales Rep" || column === "User Code");
+      const data = await openMarsPineSales(period, detail, tiered ? shares : null, byRep);
       if (!data.syncedAt) return NextResponse.json({ error: "Mars sales have not been loaded yet (mars-pine-sales job)." }, { status: 503 });
       const body = csvByMonth(data.batches(), csvHeader(columns, MARS_SALES_BUILDERS), (rows) => csvRows(rows, columns, MARS_SALES_BUILDERS), feed.id);
       return csvStreamResponse(body, data.label, data.syncedAt.toISOString());

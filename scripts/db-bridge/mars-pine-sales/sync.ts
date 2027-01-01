@@ -47,6 +47,8 @@ const COLUMN_TYPES: Record<keyof MarsSaleRow, "int" | "text" | "float8"> = {
   marsYear: "int",
   marsPeriod: "int",
   saleType: "text",
+  repCode: "text",
+  repName: "text",
   salesTeam: "text",
   stockpoint: "text",
   customerId: "text",
@@ -152,7 +154,12 @@ async function main() {
           return [Number(r.p_id), { code, name: text(r.p_name), ...details, scale: Number(r.p_scale) || 0, unitsPerCase: Number(r.p_unitper) || 0 }];
         })
       ),
-      users: new Map((await select("SELECT id, salesgroup, category, company, region FROM pine.users")).map((r) => [Number(r.id), { region: text(r.region), salesTeam: text(r.salesgroup), category: text(r.category), stockpoint: text(r.company) }])),
+      users: new Map(
+        (await select("SELECT id, first_name, last_name, salesgroup, category, company, region FROM pine.users")).map((r) => [
+          Number(r.id),
+          { name: [text(r.first_name), text(r.last_name)].filter(Boolean).join(" "), region: text(r.region), salesTeam: text(r.salesgroup), category: text(r.category), stockpoint: text(r.company) },
+        ])
+      ),
       outlets: new Map(
         (await select("SELECT o_id, o_name, o_typename, o_channel, o_region, o_county, o_location, o_status FROM pine.outlets")).map((r) => [
           Number(r.o_id),

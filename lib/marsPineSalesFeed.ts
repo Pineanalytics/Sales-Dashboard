@@ -30,6 +30,7 @@ export function marsTierShares(gold: string | null, silver: string | null): Mars
 }
 
 const MEASURES = ["units", "cases", "ssu", "volumeKg", "revenue"] as const;
+const REP_FIELDS = ["repCode", "repName"] as const satisfies readonly (keyof MarsSaleRow)[];
 const LINE_FIELDS = [
   "year", "month", "marsYear", "marsPeriod", "saleType", "salesTeam", "stockpoint", "customerId", "customerName", "customerType", "channel", "tradeChannel", "pineChannel",
   "mainRegion", "region", "territory", "location", "outletStatus",
@@ -41,9 +42,10 @@ const PARTS = 4;
 
 const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(", ");
 
-function selectList(detail: MarsSalesDetail): { fields: Prisma.Sql; groupBy: Prisma.Sql } {
-  const kept = [...LINE_FIELDS, ...KEPT[detail]];
-  const blank = ITEM_FIELDS.filter((name) => !KEPT[detail].includes(name)).map((name) => `'' AS "${name}"`);
+/** `byRep`: keep the rep on each line (only when the script asks for a rep column, so other scripts keep their row counts). */
+function selectList(detail: MarsSalesDetail, byRep: boolean): { fields: Prisma.Sql; groupBy: Prisma.Sql } {
+  const kept = [...LINE_FIELDS, ...(byRep ? REP_FIELDS : []), ...KEPT[detail]];
+  const blank = [...(byRep ? [] : REP_FIELDS), ...ITEM_FIELDS.filter((name) => !KEPT[detail].includes(name))].map((name) => `'' AS "${name}"`);
   return {
     fields: Prisma.raw([quoted(kept), ...blank, ...MEASURES.map((name) => `SUM("${name}")::float8 AS "${name}"`)].join(", ")),
     groupBy: Prisma.raw(quoted(kept)),
@@ -69,18 +71,19 @@ async function loadTiers(mars: boolean, years: number[], shares: MarsTierShares)
   return marsCustomerTiers([...sales.values()], shares);
 }
 
-/** `shares` = null when the script asks for no tier column: ranking every customer is then skipped. */
+/** `shares` = null when the script asks for no tier column: ranking every customer is then skipped. `byRep`: a line per selling rep. */
 export async function openMarsPineSales(
   period: string,
   detail: MarsSalesDetail,
-  shares: MarsTierShares | null = null
+  shares: MarsTierShares | null = null,
+  byRep = false
 ): Promise<{ label: string; syncedAt: Date | null; batches: () => AsyncGenerator<MarsFeedRow[]> }> {
   const { where, mars, years, name: periodName } = marsSalesPeriod(period);
   const [stored, latest] = await Promise.all([
     prisma.marsPineSale.groupBy({ by: ["year", "month"], where, orderBy: [{ year: "asc" }, { month: "asc" }] }),
     prisma.marsPineSale.aggregate({ where, _max: { syncedAt: true } }),
   ]);
-  const { fields, groupBy } = selectList(detail);
+  const { fields, groupBy } = selectList(detail, byRep);
   async function* batches(): AsyncGenerator<MarsFeedRow[]> {
     const tiers = shares && stored.length ? await loadTiers(mars, years, shares) : null;
     for (const { year, month } of stored) {
