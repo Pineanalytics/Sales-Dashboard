@@ -68,6 +68,8 @@ export function mainRegion(userRegion: string): string {
 }
 
 export interface MarsUser {
+  /** The rep's name in Pine (first and last name). */
+  name?: string;
   region: string;
   salesTeam: string;
   category: string;
@@ -118,6 +120,9 @@ export interface MarsSaleRow {
   marsYear: number;
   marsPeriod: number;
   saleType: string;
+  /** The selling rep's Pine user id, which is also their roster / user code. */
+  repCode: string;
+  repName: string;
   salesTeam: string;
   stockpoint: string;
   customerId: string;
@@ -144,7 +149,7 @@ export interface MarsSaleRow {
 
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
 
-/** Sums lines to one row per calendar month, Mars year and period, sale type, team, stockpoint, main region, customer and item. Lines outside the Mars calendar, of
+/** Sums lines to one row per calendar month, Mars year and period, sale type, rep (and so team, stockpoint and main region), customer and item. Lines outside the Mars calendar, of
  *  another principal's product, or by a user the extract leaves out, are dropped. */
 export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLookups): MarsSaleRow[] {
   const rows = new Map<string, MarsSaleRow>();
@@ -157,7 +162,7 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
     if (MARS_EXCLUDED_USERS.has(line.userId) || user.category !== REP_CATEGORY || !MARS_TEAMS.includes(user.salesTeam)) continue;
     const year = Number(line.day.slice(0, 4));
     const month = Number(line.day.slice(5, 7));
-    const key = [year, month, fiscal, period, line.saleType, user.salesTeam, user.stockpoint, mainRegion(user.region), line.customerId, product.code].join("|");
+    const key = [year, month, fiscal, period, line.saleType, line.userId, user.salesTeam, user.stockpoint, mainRegion(user.region), line.customerId, product.code].join("|");
     let row = rows.get(key);
     if (!row) {
       const outlet = lookups.outlets.get(line.customerId);
@@ -167,6 +172,8 @@ export function summarizeMarsLines(lines: Iterable<MarsLine>, lookups: MarsLooku
         marsYear: fiscal,
         marsPeriod: period,
         saleType: line.saleType,
+        repCode: String(line.userId),
+        repName: user.name?.trim() || `User ${line.userId}`,
         salesTeam: user.salesTeam,
         stockpoint: user.stockpoint,
         customerId: String(line.customerId),
@@ -265,6 +272,8 @@ export const MARS_SALES_BUILDERS: Record<string, (row: MarsFeedRow) => string | 
   "Sales Type": (r) => r.saleType,
   "Sales Level": (r) => salesLevel(r.salesTeam),
   "Sales Team": (r) => r.salesTeam,
+  "Sales Rep": (r) => r.repName,
+  "User Code": (r) => r.repCode,
   Stockpoint: (r) => r.stockpoint,
   "Customer ID": (r) => r.customerId,
   "Customer Name": (r) => r.customerName,

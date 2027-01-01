@@ -3460,6 +3460,9 @@ model MarsPineSale {
   marsYear      Int
   marsPeriod    Int      @default(0) // 1 to 13; 0 = stored before the period was kept
   saleType      String // Van sale | Order
+  // The selling rep: Pine user id (their roster / user code) and name. Blank on months stored before the rep was kept (resync them).
+  repCode       String   @default("")
+  repName       String   @default("")
   salesTeam     String
   stockpoint    String
   customerId    String

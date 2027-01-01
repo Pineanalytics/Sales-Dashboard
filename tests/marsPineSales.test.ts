@@ -4,7 +4,9 @@ import { channelGroup, gramsPerUnit, mainRegion, MARS_SALES_BUILDERS, marsCustom
 
 const lookups: MarsLookups = {
   users: new Map([
-    [10, { region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
+    [10, { name: "Jane Wanjiru", region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
+    [13, { name: " Peter Otieno ", region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
+    [14, { name: "", region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
     [11, { region: "Isiolo", salesTeam: "TDR", category: "12", stockpoint: "NAIROBI" }],
     [12, { region: "Nairobi", salesTeam: "Admins", category: "12", stockpoint: "NAIROBI" }],
     [1, { region: "Nairobi", salesTeam: "DSR", category: "12", stockpoint: "NAIROBI" }],
@@ -36,6 +38,17 @@ describe("Mars Pine sales", () => {
   it("groups customer types into channels, and takes the trade channel from the list, else the team", () => {
     expect(["Wholesaler", "Supermarket", "Minimarts", "Retail Shop", "Kiosk", "Chemist", ""].map(channelGroup)).toEqual(["Wholesale", "LMT", "LMT", "Small retailers", "Small retailers", "Other outlets", "Unknown"]);
     expect([tradeChannel(-1, "DSR"), tradeChannel(-1, "TDR")]).toEqual(["Independent", "Retail"]);
+  });
+
+  it("keeps the selling rep on each row: a line per rep, with their Pine user code and name", () => {
+    const rows = summarizeMarsLines([line(), line(), line({ userId: 13 }), line({ userId: 14 })], lookups);
+    expect(rows.map((row) => [MARS_SALES_BUILDERS["Sales Rep"](row), MARS_SALES_BUILDERS["User Code"](row), row.units])).toEqual([
+      ["Jane Wanjiru", "10", 32],
+      ["Peter Otieno", "13", 16],
+      ["User 14", "14", 16],
+    ]);
+    expect(MARS_SALES_COLUMNS.slice(MARS_SALES_COLUMNS.indexOf("Sales Team"), MARS_SALES_COLUMNS.indexOf("Sales Team") + 3)).toEqual(["Sales Team", "Sales Rep", "User Code"]);
+    expect(MARS_SALES_COLUMNS.every((column) => column in MARS_SALES_BUILDERS)).toBe(true);
   });
 
   it("takes the main region from the rep, counting Isiolo under Central", () => {

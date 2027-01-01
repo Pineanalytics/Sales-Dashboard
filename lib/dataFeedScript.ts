@@ -777,6 +777,8 @@ export const MARS_SALES_COLUMNS = [
   "Sales Type",
   "Sales Level",
   "Sales Team",
+  "Sales Rep",
+  "User Code",
   "Stockpoint",
   "Customer ID",
   "Customer Name",
@@ -834,6 +836,7 @@ export const MARS_SALES_FEED: DataFeedDefinition = {
   ],
   notes: [
     "Main Region is the selling rep's region (Nairobi, Central, Eastern); Region, Territory and Location are the customer's area in Pine.",
+    "Sales Rep and User Code are the rep who made the sale or order (User Code is their Pine user id, the code on the roster and targets). Asking for either gives a line per rep, so a customer served by two reps in a month has two lines.",
     "Year, Month and Month Start are the normal calendar; Mars Year and Mars Period (P01 to P13) are the Mars fiscal calendar. A month that crosses two Mars periods has a line for each, so both calendars add up exactly.",
     "A calendar period holds whole calendar years, so its Mars Year 2025 is short the three days 29-31 Dec 2024: choose a Mars year for exact Mars year totals.",
     "Customer Tier and Customer Rank are by revenue, separately for Direct (Primary: DSR, KAMs) and Indirect (Secondary: MBSR, TDR), and separately for each year (the Mars year when a Mars year is chosen). A customer who buys from both has a tier in each, so keep Sales Level in the PivotTable.",
